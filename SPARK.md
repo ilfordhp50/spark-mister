@@ -1,0 +1,117 @@
+# Spark for MiSTer — project notes
+
+Read this first in every session. Keep it updated as decisions are made.
+
+**Commits and PRs:** don't add any Claude attribution (no Co-Authored-By trailer, no "Generated with Claude Code" footer, no session link).
+
+**When asked to "start Stage 1":** first research how the Zaparoo frontend draws to the MiSTer framebuffer and launches games, recommend Qt vs. SDL2, then build the Stage 1 skeleton (see Stages) with a GitHub Actions build for armv7. Work in small steps Casey can test on the MiSTer.
+
+## What Spark is
+A colorful, controller-friendly, "games first" front end for MiSTer FPGA (DE10-Nano). Built by Casey (GitHub: ilfordhp50, also maintains the Ember MeshCore firmware fork). Personal project, public on GitHub as a portfolio piece. License: GPL-3.0.
+
+Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're back in your last game. Games up front, systems and settings secondary.
+
+## Architecture (decided)
+- Spark is a **separate app** that runs on top of an **unmodified** official MiSTer install. No fork of Main_MiSTer.
+- Starts at boot from MiSTer's startup script, draws its own UI to the framebuffer (same approach as the Zaparoo frontend; Hans says they use Qt).
+- Target: **640×480 @ 60 Hz (480p60)**, 4:3. Large text, few items per screen, couch distance.
+- Runs on the DE10-Nano's ARM Cortex-A9 (armv7). Games run on the FPGA, so Spark never affects gameplay. Spark goes idle while a game runs.
+- Launches games by telling MiSTer Main what to load (MiSTer's command interface / MGL files). **To verify:** exact mechanism Zaparoo uses.
+- In-game menu (F12) stays MiSTer's own OSD in this approach.
+- **Safe mode is required from day one:** hold a button at boot to skip Spark and land in the stock MiSTer menu.
+- UI toolkit: Qt (per Hans) vs. SDL2 on the framebuffer. **To decide** after looking at Zaparoo's frontend.
+
+## Distribution and updates
+- Loose files: a `spark/` folder + launcher in `Scripts/` + one line in the startup script.
+- Install by dropping `downloader_spark.ini` on the card and running update_all (same as 1Retro), or a zip from GitHub Releases.
+- A GitHub Action builds Spark for armv7 on every release and publishes a small database file. update_all picks up new versions, and Spark has a "Check for updates" button reading the same file.
+- Later: a ready-to-flash `.img` (Ms. Fusion + Spark), built by a GitHub Action.
+- Built-in "Uninstall Spark" option.
+- Rough size: app 30–60 MB (Qt libraries are most of it), game fingerprint DB 20–50 MB, box art ~15–25 KB per cover at 480p.
+
+## Stages
+1. **Minimum version:** boot into Spark, 480p home screen (Continue playing row + All games / Systems / Favorites / Settings), game list per system from `/media/fat/games/<SYSTEM>`, launch a game with A, safe mode, loading screen.
+2. **Basics:** favorites, box art, themes, settings, controller setup, startup options.
+3. **Extras, one at a time:** 1Retro, web upload page, RetroAchievements, setup wizard, and the rest of the list.
+
+## Integrations (research done)
+- **1Retro cloud saves:** use `/media/fat/Scripts/1retro-mister` (Hans confirmed). Link URL = `https://device.1retro.com/<device code>`. Spark draws the QR code and shows the code in big letters. Codes expire after **15 minutes** (show a countdown + "Get a new code"). JSON output isn't there yet; Hans says it's easy to add. Logs: `/media/fat/1retro/daemon.log`. Free tier: 50 MB, 5 devices. **First step:** run `1retro-mister --help` over SSH and send the output to Hans.
+- **RetroAchievements:** odelot's fork (`odelot/Main_MiSTer` + modified cores), experimental. Stock cores silently disable RA, so both can coexist → on/off switch with a clear "experimental, modified cores" notice and confirmation. Casual mode by default; hardcore blocks save states on most cores. Credentials in `retroachievements.cfg` (plain text) → enter them from the web upload page. Popup options: position, sound, progress popups; F6 shows the list. Save-state compatibility between modified and stock cores is untested.
+- **Box art:** libretro thumbnails first (free, no account), then update_all's Game Artwork DBs, then ScreenScraper (optional, needs an account). Resize to Spark's size in the background.
+- **mister-fpga-blitter** (gmcnaught): FPGA 2D compositor at 320×240. Not used now; maybe for a future "smooth mode".
+
+## Casey's setup
+- DE10-Nano MiSTer with an SDRAM board, 256 GB SanDisk Ultra card, fresh Ms. Fusion install + update_all (Main v261203, Linux v260912).
+- Games in `games/<SYSTEM>`: PSX (CHDs, boot.rom/boot1.rom/boot2.rom), SNES, NES, Genesis, SMS, GAMEBOY, GBA (boot.rom), TGFX16, NeoGeo (BIOS extracted), ATARI2600, mame.
+- Controller: 8BitDo (SNES style). Keyboard available.
+- Network: TP-Link Archer T2U Nano (AC600) arriving 2026-12-11 → F12 → Scripts → wifi.
+- The MiSTer clock currently shows UTC (fix: time zone setting, item 18).
+
+## Design references
+- Mockups canvas (13 screens, 1280×720 concepts + a 480p home): https://claude.ai/artifact/K5gNxdSUcQkh9EhWEdaQgT
+- Look: dark navy (#0D0E1A), panels #161829/#1D1F36, lines #2A2D48, amber accent #FFB547, Inter + Silkscreen ("Spark" wordmark with a 4-point spark icon). Themes: Midnight Amber, Deep Ocean, Neon Arcade, Phosphor, Daylight.
+- Casey's own system icons (muOS-style pack) are available for the Systems screen.
+
+## Full to-do list
+Controller fixes
+• Bigger text for couch distance (18 px minimum at 720p)
+• Same X/Y actions on every screen (Y = search, X = favorite)
+• On-screen keyboard for search
+• Clearer two-pane settings (Right = into options, B = back)
+• Hold-to-Home shortcut from anywhere, in-game too
+
+Quitting
+• Quit to menu lands back in the game list, same game highlighted
+• "Returning to…" message while it switches (mockup 7)
+
+New screens and features
+1. Friendly error screens (missing BIOS, empty game folder)
+2. Visual controller setup with a button test (mockup 10)
+3. Disc picker for multi-disc games
+4. Recently played history
+5. Custom collections (RPGs, Party games…)
+6. Updates screen with progress bar and what's new
+7. Box art screensaver
+8. Library settings: "Hide empty folders" toggle (hides systems with no games) + "Choose folders to hide" checklist
+9. Controller settings: Global controls (main layout + button test) and Per-system controls (Using global / Custom, Reset to global); in-game Controller buttons jumps to that system's page (mockup 9)
+10. Web upload page: drag and drop games from a phone or PC, auto-sorted into the right folder, BIOS detection, auto-detects the system (file type, inside zips, header, arcade name match, fingerprint) and only asks when it truly can't tell, PIN protected (mockup 11)
+11. 1Retro cloud saves, built in: one "Turn on cloud saves" button installs 1Retro (no ini files), shows a QR to link, turns on sync. Settings → Cloud saves (link status, Sync now, background sync, sync at boot, screenshots, link/sign out) using 1Retro's own tool; quitting a game waits for the save to sync (mockups 12 and 7)
+   • Hans: 1retro-mister is the right tool. JSON output is still to come; link URL is device.1retro.com/<device code>; Spark draws the QR code and shows the code in big letters. Codes expire after 15 minutes: show a countdown and a "Get a new code" button
+   • This weekend: once online, SSH in and run /media/fat/Scripts/1retro-mister --help, then send the output to Hans
+
+Ideas from Hans (1FPGA): games first, like an appliance
+12. First-run setup wizard: Wi-Fi, pick your systems, scan the SD card for games
+13. Startup options: start in the game library, resume the last game, or a specific game
+14. Custom shortcuts: controller combo for the menu (e.g. L2 + L1), resume last game, per-game quick launch
+15. One entry per game when you have several versions (USA, Japan…), pick the version inside
+16. Game tags from the game database (2-player, RPG…) to filter by
+17. Network settings in the menu: pick Wi-Fi, see the IP address, quick speed test
+18. Automatic time and time zone (the MiSTer clock currently shows UTC)
+19. Menu text size setting
+
+Box art
+20. Built-in box art downloader: uses each game's fingerprint, pulls from libretro thumbnails first (free, no account), then update_all's artwork databases, then ScreenScraper as an optional extra (needs your free account). Downloads in the background and shrinks each image to Spark's size
+
+Startup
+21. Spark loading screen: logo with a small spinner while Spark starts, plus a matching Spark wallpaper set as MiSTer's own background so the first second or two already looks like Spark
+22. Safe mode: hold a button at boot to skip Spark and land in the stock MiSTer menu, so a crash or bad update never locks you out
+
+Extras
+23. Play time tracking: how long you've played each game, shown with the Continue playing row
+24. Settings backup: save and restore themes, shortcuts and favorites, e.g. when swapping SD cards
+25. RetroAchievements: an on/off switch using odelot's RetroAchievements fork. Turning it on shows a clear notice first: it uses modified cores and is experimental, and you confirm before anything changes. Stock cores stay on the card, and turning it off switches back to them. Unlock pop-ups show in-game; Spark adds a sign-in button and shows badges and unlock progress on each game
+   • Default to casual mode; hardcore is an opt-in (it blocks save states on most systems, by design)
+   • Test save states and saves between modified and stock cores before trusting them; mention it in the notice
+   • Sign-in (username + password) entered from the web upload page, not the controller; explain it's saved on the card
+   • Pop-up settings in Spark: position (left/center/right), unlock sound, progress pop-ups; F6 shows the achievement list
+   • Hardcore: NES, SNES, Mega Drive, N64, PS1, Master System, Game Boy/GBC, GBA. Casual only: Neo Geo, Atari, Saturn
+
+Install and updates
+26. Install options: loose files first (a spark/ folder + one startup line), installed by dropping downloader_spark.ini on the card and running update_all, or from a zip on GitHub Releases. Later: a ready-to-flash .img (Ms. Fusion + Spark) that boots straight into Spark, built automatically by a GitHub Action
+27. Updates from GitHub: a GitHub Action builds Spark on every release and publishes a small database file; update_all picks up new versions automatically, and Spark has its own "Check for updates" button that reads the same file. Built-in "Uninstall Spark" option in settings
+
+
+## Open questions
+- Exactly how Zaparoo's frontend draws to the screen and launches games (and whether we can reuse its approach or code).
+- Qt vs. SDL2 on the DE10-Nano: size, startup time, input handling.
+- Output of `1retro-mister --help`.
