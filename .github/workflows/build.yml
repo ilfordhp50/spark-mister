@@ -1,0 +1,91 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mister:
+    name: MiSTer (armv7)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the ARM cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-arm-linux-gnueabihf qemu-user zip
+
+      - name: Build
+        run: |
+          cmake -S . -B build/mister -DSPARK_PLATFORM=mister \
+                -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
+          cmake --build build/mister -j"$(nproc)"
+          file build/mister/spark
+
+      # Runs the ARM binary under QEMU with no screen: scans a pretend SD card,
+      # opens a list, "plays" a game and comes back.
+      - name: Smoke test
+        run: |
+          tools/make-fake-sd.sh "$RUNNER_TEMP/sd"
+          qemu-arm build/mister/spark --headless --root "$RUNNER_TEMP/sd" \
+            --keys "a,down,a,wait,wait,wait" --screenshot "$RUNNER_TEMP/smoke.bmp" | tee smoke.log
+          grep -q "load_core" smoke.log
+          test -s "$RUNNER_TEMP/sd/spark/recent.txt"
+
+      - name: Package
+        run: tools/package.sh build/mister dist-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-mister
+          path: dist-out/spark-*-mister.zip
+
+  desktop:
+    name: Desktop + screenshots
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev imagemagick
+      - name: Build
+        run: |
+          cmake -S . -B build/desktop -DSPARK_PLATFORM=desktop
+          cmake --build build/desktop -j"$(nproc)"
+      - name: Screenshots
+        run: |
+          tools/make-fake-sd.sh "$RUNNER_TEMP/sd"
+          mkdir -p shots
+          build/desktop/spark --headless --root "$RUNNER_TEMP/sd" --keys \
+            "shot:shots/1-home.bmp,a,shot:shots/2-all-games.bmp,down,down,a,wait,wait,wait,b,up,shot:shots/3-continue.bmp,down,right,a,shot:shots/4-systems.bmp,down,a,shot:shots/5-snes.bmp"
+          for f in shots/*.bmp; do convert "$f" "${f%.bmp}.png" && rm "$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mister, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spark-mister
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" spark-*-mister.zip \
+            --repo "$GITHUB_REPOSITORY" --title "Spark $GITHUB_REF_NAME" --generate-notes

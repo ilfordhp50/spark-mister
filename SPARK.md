@@ -13,13 +13,15 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 
 ## Architecture (decided)
 - Spark is a **separate app** that runs on top of an **unmodified** official MiSTer install. No fork of Main_MiSTer.
-- Starts at boot from MiSTer's startup script, draws its own UI to the framebuffer (same approach as the Zaparoo frontend; Hans says they use Qt).
+- Starts at boot from MiSTer's startup script, draws its own UI to the framebuffer.
 - Target: **640×480 @ 60 Hz (480p60)**, 4:3. Large text, few items per screen, couch distance.
 - Runs on the DE10-Nano's ARM Cortex-A9 (armv7). Games run on the FPGA, so Spark never affects gameplay. Spark goes idle while a game runs.
-- Launches games by telling MiSTer Main what to load (MiSTer's command interface / MGL files). **To verify:** exact mechanism Zaparoo uses.
+- Launches games by writing an MGL to `/tmp/spark/launch.mgl` and sending `load_core <file>` to `/dev/MiSTer_cmd` (verified: same as Zaparoo Core). Waits for `/tmp/CORENAME` to leave and return to `MENU`, then takes the screen back.
+- **Getting on screen with stock Main (decided):** press F9 on a uinput virtual keyboard (Main's console mode, needs `fb_terminal=1`, the default), confirm tty1 is active, send `fb_cmd1 8888 1 640 480`, set tty1 to KD_GRAPHICS, draw into `/dev/fb0`. Controller arrives as keys from Main (A=Enter, B=Esc, X=Space, Y=Tab, L/R=PgUp/PgDn). F12 hands the screen back. Details: `docs/research.md`.
 - In-game menu (F12) stays MiSTer's own OSD in this approach.
 - **Safe mode is required from day one:** hold a button at boot to skip Spark and land in the stock MiSTer menu.
-- UI toolkit: Qt (per Hans) vs. SDL2 on the framebuffer. **To decide** after looking at Zaparoo's frontend.
+- **UI toolkit (decided): SDL2 + C++17.** SDL's software renderer + SDL_ttf at 640×480, pixels copied to `/dev/fb0` by Spark. One static armv7 binary, 2.9 MB. Qt rejected (size, start-up, cross-compiling). Zaparoo's frontend turned out to be Rust + Slint (not Qt), PolyForm Noncommercial (can't reuse its code), and needs a forked Main + custom menu core, so it isn't a model for "unmodified MiSTer".
+- Code layout: `src/platform_mister.cpp` (fb0, evdev, uinput, Main), `src/platform_desktop.cpp` (SDL window for PC work), `src/platform_headless.cpp` (screenshots/CI), `src/app.cpp` (screens), `src/library.cpp` (systems, scan, recent), `src/gfx.cpp` (drawing).
 
 ## Distribution and updates
 - Loose files: a `spark/` folder + launcher in `Scripts/` + one line in the startup script.
@@ -27,12 +29,20 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 - A GitHub Action builds Spark for armv7 on every release and publishes a small database file. update_all picks up new versions, and Spark has a "Check for updates" button reading the same file.
 - Later: a ready-to-flash `.img` (Ms. Fusion + Spark), built by a GitHub Action.
 - Built-in "Uninstall Spark" option.
-- Rough size: app 30–60 MB (Qt libraries are most of it), game fingerprint DB 20–50 MB, box art ~15–25 KB per cover at 480p.
+- Rough size: app ~3 MB (static SDL2 build), game fingerprint DB 20–50 MB, box art ~15–25 KB per cover at 480p.
+- Current install layout: `/media/fat/spark/` (spark, spark_boot.sh, licenses), `/media/fat/Scripts/spark.sh` (run now), `/media/fat/Scripts/spark_autostart.sh` (toggles a line in `/media/fat/linux/user-startup.sh`). Log: `/tmp/spark.log`.
 
 ## Stages
 1. **Minimum version:** boot into Spark, 480p home screen (Continue playing row + All games / Systems / Favorites / Settings), game list per system from `/media/fat/games/<SYSTEM>`, launch a game with A, safe mode, loading screen.
 2. **Basics:** favorites, box art, themes, settings, controller setup, startup options.
 3. **Extras, one at a time:** 1Retro, web upload page, RetroAchievements, setup wizard, and the rest of the list.
+
+### Stage 1 status (Dec 2026)
+Built, not yet tested on hardware. Test plan: `docs/testing-stage1.md`.
+- Done: splash with safe-mode window (B), 480p home (Continue playing row of 3 + All games / Systems / Favorites (placeholder) / Settings), lists per system and all games (zips read, region tags dimmed), launch via MGL, "Starting…" + "Returning to Spark…", back to the same game in the list, recent.txt, Settings (Rescan, Exit to MiSTer menu, About), autostart toggle, `safe_mode` file, crash wrapper (`spark --release` hands the screen back with F12), single-instance lock, CI build + QEMU smoke test + screenshots, release zip on `v*` tags.
+- Systems: NES, SNES, Genesis, SMS, GB, GBC, GBA, TG16, PSX (.cue/.chd), Neo Geo (.neo only), Atari 2600 (via Atari7800 core + setname, per Zaparoo's catalog — check on hardware), Arcade (`_Arcade/*.mra`).
+- Known gaps: Neo Geo folder/zip romsets; `games/mame` not used (arcade = MRAs); opening Main's OSD from Spark hides Spark until a game is played or F9 pressed; no clock.
+- To check on hardware: framebuffer pixel format (Spark reads it from the driver), boot timing, the F9 retry loop at boot, Atari 2600 core choice.
 
 ## Integrations (research done)
 - **1Retro cloud saves:** use `/media/fat/Scripts/1retro-mister` (Hans confirmed). Link URL = `https://device.1retro.com/<device code>`. Spark draws the QR code and shows the code in big letters. Codes expire after **15 minutes** (show a countdown + "Get a new code"). JSON output isn't there yet; Hans says it's easy to add. Logs: `/media/fat/1retro/daemon.log`. Free tier: 50 MB, 5 devices. **First step:** run `1retro-mister --help` over SSH and send the output to Hans.
@@ -112,6 +122,7 @@ Install and updates
 
 
 ## Open questions
-- Exactly how Zaparoo's frontend draws to the screen and launches games (and whether we can reuse its approach or code).
-- Qt vs. SDL2 on the DE10-Nano: size, startup time, input handling.
+- ~~How Zaparoo's frontend draws and launches~~ → answered in `docs/research.md` (approach reusable, code not: license).
+- ~~Qt vs. SDL2~~ → SDL2 + C++.
 - Output of `1retro-mister --help`.
+- Hardware results of Stage 1 (see the test plan).

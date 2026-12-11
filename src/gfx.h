@@ -1,0 +1,89 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Small drawing helpers on top of SDL's renderer: rounded panels, cached
+// text, the Spark mark. Everything is drawn at 640x480.
+#pragma once
+
+#include <SDL.h>
+#include <SDL_ttf.h>
+
+#include <list>
+#include <string>
+#include <unordered_map>
+
+namespace spark {
+
+struct Color {
+    uint8_t r, g, b, a = 255;
+    static constexpr Color hex(unsigned rgb, uint8_t a = 255) {
+        return {uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb), a};
+    }
+    Color with_alpha(uint8_t na) const { return {r, g, b, na}; }
+};
+
+// Midnight Amber, from the mockups.
+namespace theme {
+constexpr Color bg = Color::hex(0x0D0E1A);
+constexpr Color panel = Color::hex(0x161829);
+constexpr Color panel_hi = Color::hex(0x1D1F36);
+constexpr Color line = Color::hex(0x2A2D48);
+constexpr Color accent = Color::hex(0xFFB547);
+constexpr Color text = Color::hex(0xF2F3FA);
+constexpr Color text_dim = Color::hex(0x9A9DBD);
+constexpr Color text_faint = Color::hex(0x5D6085);
+constexpr Color danger = Color::hex(0xFF6B6B);
+}  // namespace theme
+
+enum class Font { Body, Semi, Heavy, Pixel };
+enum class Align { Left, Center, Right };
+
+class Gfx {
+public:
+    explicit Gfx(SDL_Renderer* r);
+    ~Gfx();
+    bool load_fonts(std::string& error);
+
+    SDL_Renderer* renderer() const { return r_; }
+
+    void clear(Color c);
+    void rect(int x, int y, int w, int h, Color c);
+    void round_rect(int x, int y, int w, int h, int radius, Color c);
+    // A rounded outline `thickness` pixels wide, drawn inside the box.
+    void round_frame(int x, int y, int w, int h, int radius, int thickness, Color c);
+
+    // Draws text; returns its width. max_w > 0 cuts it with an ellipsis.
+    int text(const std::string& s, Font f, int size, int x, int y, Color c,
+             Align align = Align::Left, int max_w = 0);
+    int text_width(const std::string& s, Font f, int size);
+    int line_height(Font f, int size);
+
+    // The four-point spark, centred on (cx, cy).
+    void spark_icon(int cx, int cy, int size, Color c);
+    // An arc spinner; t in seconds.
+    void spinner(int cx, int cy, int radius, double t, Color c);
+    // A round controller-button badge with a letter, then a label. Returns width.
+    int button_hint(int x, int y, const char* button, const std::string& label);
+
+    // Drop cached text textures (call when the frame is done if too many).
+    void trim_cache();
+
+private:
+    TTF_Font* font(Font f, int size);
+    SDL_Texture* corner(int radius);
+    std::string ellipsize(const std::string& s, Font f, int size, int max_w);
+
+    SDL_Renderer* r_;
+    std::unordered_map<int, TTF_Font*> fonts_;    // key: font * 1000 + size
+    std::unordered_map<int, SDL_Texture*> corners_;
+    struct Cached {
+        SDL_Texture* tex;
+        int w, h;
+        std::list<std::string>::iterator lru;
+    };
+    std::unordered_map<std::string, Cached> text_cache_;
+    std::list<std::string> lru_;
+};
+
+}  // namespace spark

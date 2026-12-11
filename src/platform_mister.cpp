@@ -1,0 +1,464 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Spark on a real MiSTer, next to an unmodified Main_MiSTer.
+//
+// How Spark gets on screen (the same approach Zaparoo Core uses with stock
+// Main, see docs/research.md):
+//   1. Main owns the video output. Its "Linux framebuffer" (/dev/fb0) is only
+//      shown while Main's console mode is on. Main turns that on when it sees
+//      F9 on a keyboard while the menu core is loaded (MiSTer.ini
+//      fb_terminal=1, the default), and switches to tty1.
+//   2. Spark creates a virtual keyboard with /dev/uinput and presses F9 on it,
+//      retrying until tty1 is active.
+//   3. Spark asks Main for a 640x480 32-bit framebuffer ("fb_cmd1 ..." on
+//      /dev/MiSTer_cmd, what the vmode tool does), puts tty1 in graphics mode
+//      so the text console stays quiet, and draws into /dev/fb0.
+//   4. While console mode is on, Main turns the controller into keys on its own
+//      virtual keyboard: D-pad = arrows, A = Enter, B = Esc, X = Space,
+//      Y = Tab, L/R = Page Up/Down. Spark reads those (and real keyboards)
+//      from /dev/input/event*.
+//   5. To start a game Spark writes an .mgl file and sends "load_core <file>"
+//      on /dev/MiSTer_cmd. Main loads the core and the screen goes to it.
+//      Spark sleeps and watches /tmp/CORENAME; when it reads MENU again the
+//      player has quit, and Spark takes the screen back (step 2).
+//   6. Whenever Spark isn't on screen Main grabs every input device, so a
+//      hidden Spark never sees key presses meant for the MiSTer menu.
+#include "platform.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+#include <linux/kd.h>
+#include <linux/uinput.h>
+#include <linux/vt.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <thread>
+
+namespace spark {
+
+namespace {
+
+constexpr const char* kCmdFifo = "/dev/MiSTer_cmd";
+constexpr const char* kCoreName = "/tmp/CORENAME";
+constexpr const char* kActiveVt = "/sys/class/tty/tty0/active";
+constexpr const char* kUinputName = "Spark virtual keys";
+constexpr int kConsoleVt = 1;  // the VT Main shows on F9
+constexpr int kParkVt = 3;     // switched to first, so the move to tty1 proves F9 worked
+
+void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+std::string read_line(const char* path) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return "";
+    char buf[256] = {};
+    if (!std::fgets(buf, sizeof(buf), f)) buf[0] = 0;
+    std::fclose(f);
+    std::string s = buf;
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+bool send_main_command(const std::string& cmd) {
+    // Non-blocking open fails if Main isn't listening, instead of hanging.
+    int fd = open(kCmdFifo, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        std::fprintf(stderr, "spark: can't open %s: %s\n", kCmdFifo, std::strerror(errno));
+        return false;
+    }
+    std::string line = cmd + "\n";
+    bool ok = write(fd, line.data(), line.size()) == ssize_t(line.size());
+    close(fd);
+    std::fprintf(stderr, "spark: -> Main: %s%s\n", cmd.c_str(), ok ? "" : " (write failed)");
+    return ok;
+}
+
+int active_vt() {
+    std::string s = read_line(kActiveVt);  // "tty1"
+    return s.rfind("tty", 0) == 0 ? std::atoi(s.c_str() + 3) : -1;
+}
+
+void activate_vt(int n) {
+    int fd = open("/dev/tty0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    ioctl(fd, VT_ACTIVATE, n);
+    close(fd);
+}
+
+void set_vt_mode(int vt, int mode) {
+    std::string path = "/dev/tty" + std::to_string(vt);
+    int fd = open(path.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    ioctl(fd, KDSETMODE, mode);
+    close(fd);
+}
+
+Button map_key(int code) {
+    switch (code) {
+        case KEY_UP: return Button::Up;
+        case KEY_DOWN: return Button::Down;
+        case KEY_LEFT: return Button::Left;
+        case KEY_RIGHT: return Button::Right;
+        case KEY_ENTER: case KEY_KPENTER: return Button::A;
+        case KEY_ESC: case KEY_BACKSPACE: return Button::B;
+        case KEY_SPACE: return Button::X;
+        case KEY_TAB: return Button::Y;
+        case KEY_PAGEUP: return Button::L;
+        case KEY_PAGEDOWN: return Button::R;
+        default: return Button::None;
+    }
+}
+
+class MisterPlatform : public Platform {
+public:
+    ~MisterPlatform() override {
+        unmap_fb();
+        for (auto& kv : inputs_) close(kv.second);
+        if (uinput_ >= 0) {
+            ioctl(uinput_, UI_DEV_DESTROY);
+            close(uinput_);
+        }
+        if (ren_) SDL_DestroyRenderer(ren_);
+        if (surf_) SDL_FreeSurface(surf_);
+    }
+
+    bool init(std::string& error) override {
+        surf_ = SDL_CreateRGBSurfaceWithFormat(0, kScreenW, kScreenH, 32, SDL_PIXELFORMAT_ARGB8888);
+        ren_ = surf_ ? SDL_CreateSoftwareRenderer(surf_) : nullptr;
+        if (!ren_) {
+            error = std::string("renderer: ") + SDL_GetError();
+            return false;
+        }
+        if (!create_uinput(error)) return false;
+        if (!wait_for_menu(60000)) {
+            error = "MiSTer Main isn't running the menu (no MENU in /tmp/CORENAME)";
+            return false;
+        }
+        // Launched from the Scripts menu: Main has already shown the console.
+        bool already_shown = std::getenv("SPARK_FB_READY") != nullptr;
+        script_session_ = already_shown;
+        return claim(already_shown, error);
+    }
+
+    SDL_Renderer* renderer() override { return ren_; }
+
+    void present() override {
+        if (!fb_) return;
+        const auto* src = static_cast<const uint8_t*>(surf_->pixels);
+        int w = std::min<int>(kScreenW, int(var_.xres));
+        int h = std::min<int>(kScreenH, int(var_.yres));
+        int ox = (int(var_.xres) - w) / 2, oy = (int(var_.yres) - h) / 2;
+        // Word-sized stores only: some MiSTer kernels need the framebuffer
+        // mapped as device memory, where unaligned (memcpy-style) access faults.
+        if (var_.bits_per_pixel == 32) {
+            bool swap_rb = var_.red.offset == 0;  // memory order R,G,B,A
+            // If the driver reports the wrong order, colors come out swapped
+            // (amber looks blue): SPARK_SWAP_RB=1 flips it.
+            if (std::getenv("SPARK_SWAP_RB")) swap_rb = !swap_rb;
+            for (int y = 0; y < h; ++y) {
+                const auto* s = reinterpret_cast<const uint32_t*>(src + y * surf_->pitch);
+                auto* d = reinterpret_cast<volatile uint32_t*>(fb_ + (oy + y) * fix_.line_length) + ox;
+                if (swap_rb)
+                    for (int x = 0; x < w; ++x) {
+                        uint32_t p = s[x];
+                        d[x] = (p & 0xFF00FF00u) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16);
+                    }
+                else
+                    for (int x = 0; x < w; ++x) d[x] = s[x] | 0xFF000000u;
+            }
+        } else if (var_.bits_per_pixel == 16) {
+            for (int y = 0; y < h; ++y) {
+                const auto* s = reinterpret_cast<const uint32_t*>(src + y * surf_->pitch);
+                auto* d = reinterpret_cast<volatile uint32_t*>(fb_ + (oy + y) * fix_.line_length + ox * 2);
+                for (int x = 0; x + 1 < w; x += 2) {
+                    auto to565 = [](uint32_t p) {
+                        return ((p >> 8) & 0xF800) | ((p >> 5) & 0x07E0) | ((p >> 3) & 0x001F);
+                    };
+                    d[x / 2] = to565(s[x]) | (to565(s[x + 1]) << 16);
+                }
+            }
+        }
+    }
+
+    std::vector<ButtonEvent> poll() override {
+        std::vector<ButtonEvent> out;
+        auto now = std::chrono::steady_clock::now();
+        if (now >= next_scan_) {
+            scan_inputs();
+            next_scan_ = now + std::chrono::seconds(1);
+        }
+        input_event ev[32];
+        for (auto it = inputs_.begin(); it != inputs_.end();) {
+            ssize_t n = read(it->second, ev, sizeof(ev));
+            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                close(it->second);  // unplugged
+                it = inputs_.erase(it);
+                continue;
+            }
+            for (ssize_t i = 0; n > 0 && i < n / ssize_t(sizeof(input_event)); ++i) {
+                if (ev[i].type != EV_KEY) continue;
+                Button b = map_key(ev[i].code);
+                if (b != Button::None) out.push_back({b, ev[i].value != 0, ev[i].value == 2});
+            }
+            ++it;
+        }
+        return out;
+    }
+
+    bool launch(const std::string& path, std::string& error) override {
+        release_screen();
+        // Main restarts when it loads a core, which ends the Scripts session;
+        // from here on Spark runs on its own.
+        script_session_ = false;
+        if (!send_main_command("load_core " + path)) {
+            error = "Couldn't talk to MiSTer Main (" + std::string(kCmdFifo) + ").";
+            std::string ignored;
+            claim(false, ignored);
+            return false;
+        }
+        return true;
+    }
+
+    HostState host_state() override {
+        std::string core = read_line(kCoreName);
+        if (core.empty()) return HostState::Unknown;
+        return core == "MENU" ? HostState::Menu : HostState::Game;
+    }
+
+    bool reclaim_screen(std::string& error) override {
+        // Main restarts itself when it goes back to the menu; give it a
+        // moment to settle and find our virtual keyboard again.
+        sleep_ms(1500);
+        return claim(false, error);
+    }
+
+    void exit_to_mister_menu() override {
+        release_screen();
+        // Started from the Scripts menu: just end, and Main shows its usual
+        // "Press any key to continue". Otherwise F12 hands the screen back to
+        // Main and opens its menu.
+        if (script_session_) return;
+        tap(KEY_F12);
+        sleep_ms(300);
+    }
+
+private:
+    bool create_uinput(std::string& error) {
+        uinput_ = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (uinput_ < 0) {
+            error = std::string("can't open /dev/uinput: ") + std::strerror(errno);
+            return false;
+        }
+        ioctl(uinput_, UI_SET_EVBIT, EV_KEY);
+        ioctl(uinput_, UI_SET_EVBIT, EV_SYN);
+        ioctl(uinput_, UI_SET_KEYBIT, KEY_F9);
+        ioctl(uinput_, UI_SET_KEYBIT, KEY_F12);
+        uinput_user_dev dev{};
+        std::snprintf(dev.name, sizeof(dev.name), "%s", kUinputName);
+        dev.id.bustype = BUS_VIRTUAL;
+        dev.id.vendor = 0x5350;  // "SP"
+        dev.id.product = 0x4b31;
+        dev.id.version = 1;
+        if (write(uinput_, &dev, sizeof(dev)) != ssize_t(sizeof(dev)) || ioctl(uinput_, UI_DEV_CREATE) < 0) {
+            error = std::string("can't create the virtual keyboard: ") + std::strerror(errno);
+            return false;
+        }
+        sleep_ms(500);  // let udev and Main notice the new device
+        return true;
+    }
+
+    void emit(int type, int code, int value) {
+        input_event ev{};
+        ev.type = uint16_t(type);
+        ev.code = uint16_t(code);
+        ev.value = value;
+        if (write(uinput_, &ev, sizeof(ev)) < 0) std::perror("spark: uinput write");
+    }
+
+    void tap(int key) {
+        emit(EV_KEY, key, 1);
+        emit(EV_SYN, SYN_REPORT, 0);
+        sleep_ms(60);
+        emit(EV_KEY, key, 0);
+        emit(EV_SYN, SYN_REPORT, 0);
+    }
+
+    bool wait_for_menu(int timeout_ms) {
+        for (int t = 0; t < timeout_ms; t += 250) {
+            struct stat st {};
+            if (stat(kCmdFifo, &st) == 0 && read_line(kCoreName) == "MENU") return true;
+            sleep_ms(250);
+        }
+        return false;
+    }
+
+    // Get Spark on screen: console mode on, 640x480 framebuffer, tty quiet.
+    bool claim(bool already_shown, std::string& error) {
+        if (!already_shown) {
+            if (active_vt() == kConsoleVt) activate_vt(kParkVt);
+            sleep_ms(100);
+            int wait = 100;
+            bool shown = false;
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (std::chrono::steady_clock::now() < deadline) {
+                tap(KEY_F9);
+                sleep_ms(wait);
+                wait = std::min(wait * 3 / 2, 700);
+                if (active_vt() == kConsoleVt) {
+                    shown = true;
+                    break;
+                }
+            }
+            if (!shown) {
+                error = "MiSTer Main didn't switch to the Linux framebuffer. Is fb_terminal=0 in MiSTer.ini?";
+                return false;
+            }
+        }
+        vt_ = active_vt() > 0 ? active_vt() : kConsoleVt;
+        set_vt_mode(vt_, KD_GRAPHICS);
+
+        // 640x480, 32-bit; Main scales it to the output and centres it.
+        send_main_command("fb_cmd1 8888 1 " + std::to_string(kScreenW) + " " + std::to_string(kScreenH));
+        for (int i = 0; i < 20; ++i) {
+            sleep_ms(50);
+            if (map_fb() && var_.xres == unsigned(kScreenW) && var_.yres == unsigned(kScreenH)) break;
+        }
+        if (!fb_) {
+            error = "Couldn't open /dev/fb0.";
+            return false;
+        }
+        std::fprintf(stderr, "spark: framebuffer %ux%u, %u bpp, red at bit %u, stride %u\n", var_.xres, var_.yres,
+                     var_.bits_per_pixel, var_.red.offset, fix_.line_length);
+        // Drop key presses that queued up while Spark was hidden.
+        poll();
+        return true;
+    }
+
+    void release_screen() {
+        unmap_fb();
+        if (vt_ > 0) set_vt_mode(vt_, KD_TEXT);
+    }
+
+    bool map_fb() {
+        unmap_fb();
+        fb_fd_ = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+        if (fb_fd_ < 0) return false;
+        if (ioctl(fb_fd_, FBIOGET_VSCREENINFO, &var_) < 0 || ioctl(fb_fd_, FBIOGET_FSCREENINFO, &fix_) < 0) {
+            unmap_fb();
+            return false;
+        }
+        fb_len_ = size_t(fix_.line_length) * var_.yres;
+        void* p = mmap(nullptr, fb_len_, PROT_READ | PROT_WRITE, MAP_SHARED, fb_fd_, 0);
+        if (p == MAP_FAILED && errno == ENODEV && fix_.smem_start) {
+            // Some MiSTer kernels' framebuffer driver can't be mmapped; map
+            // the same physical memory through /dev/mem instead.
+            mem_fd_ = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
+            if (mem_fd_ >= 0) {
+                long page = sysconf(_SC_PAGESIZE);
+                unsigned long base = fix_.smem_start & ~(unsigned long)(page - 1);
+                mem_off_ = size_t(fix_.smem_start - base);
+                p = mmap(nullptr, fb_len_ + mem_off_, PROT_READ | PROT_WRITE, MAP_SHARED, mem_fd_, off_t(base));
+            }
+        }
+        if (p == MAP_FAILED) {
+            std::fprintf(stderr, "spark: mmap /dev/fb0: %s\n", std::strerror(errno));
+            unmap_fb();
+            return false;
+        }
+        map_base_ = static_cast<uint8_t*>(p);
+        fb_ = map_base_ + mem_off_;
+        return true;
+    }
+
+    void unmap_fb() {
+        if (map_base_) munmap(map_base_, fb_len_ + mem_off_);
+        if (fb_fd_ >= 0) close(fb_fd_);
+        if (mem_fd_ >= 0) close(mem_fd_);
+        map_base_ = fb_ = nullptr;
+        fb_fd_ = mem_fd_ = -1;
+        mem_off_ = 0;
+    }
+
+    void scan_inputs() {
+        DIR* d = opendir("/dev/input");
+        if (!d) return;
+        while (dirent* e = readdir(d)) {
+            if (std::strncmp(e->d_name, "event", 5) != 0) continue;
+            std::string path = std::string("/dev/input/") + e->d_name;
+            if (inputs_.count(path) || ignored_.count(path)) continue;
+            int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) continue;
+            char name[256] = {};
+            ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+            if (std::strcmp(name, kUinputName) == 0) {  // our own F9/F12 keyboard
+                close(fd);
+                ignored_[path] = true;
+                continue;
+            }
+            inputs_[path] = fd;
+        }
+        closedir(d);
+    }
+
+    SDL_Surface* surf_ = nullptr;
+    SDL_Renderer* ren_ = nullptr;
+    int uinput_ = -1;
+    int vt_ = -1;
+    bool script_session_ = false;
+    int fb_fd_ = -1, mem_fd_ = -1;
+    uint8_t* map_base_ = nullptr;
+    uint8_t* fb_ = nullptr;
+    size_t fb_len_ = 0, mem_off_ = 0;
+    fb_var_screeninfo var_{};
+    fb_fix_screeninfo fix_{};
+    std::map<std::string, int> inputs_;
+    std::map<std::string, bool> ignored_;
+    std::chrono::steady_clock::time_point next_scan_{};
+};
+
+}  // namespace
+
+std::unique_ptr<Platform> make_mister_platform() { return std::make_unique<MisterPlatform>(); }
+
+// Used by "spark --release" after a crash: put the console back and hand the
+// screen to Main, so a broken Spark never leaves the player stuck.
+void mister_release_screen() {
+    set_vt_mode(kConsoleVt, KD_TEXT);
+    if (read_line(kCoreName) != "MENU") return;
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return;
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_KEYBIT, KEY_F12);
+    uinput_user_dev dev{};
+    std::snprintf(dev.name, sizeof(dev.name), "%s", kUinputName);
+    dev.id.bustype = BUS_VIRTUAL;
+    if (write(fd, &dev, sizeof(dev)) == ssize_t(sizeof(dev)) && ioctl(fd, UI_DEV_CREATE) == 0) {
+        sleep_ms(1000);
+        input_event ev[4]{};
+        ev[0].type = EV_KEY; ev[0].code = KEY_F12; ev[0].value = 1;
+        ev[1].type = EV_SYN;
+        ev[2].type = EV_KEY; ev[2].code = KEY_F12; ev[2].value = 0;
+        ev[3].type = EV_SYN;
+        if (write(fd, ev, sizeof(ev[0]) * 2) > 0) {
+            sleep_ms(60);
+            if (write(fd, ev + 2, sizeof(ev[0]) * 2) < 0) std::perror("spark: uinput");
+        }
+        sleep_ms(300);
+        ioctl(fd, UI_DEV_DESTROY);
+    }
+    close(fd);
+}
+
+}  // namespace spark

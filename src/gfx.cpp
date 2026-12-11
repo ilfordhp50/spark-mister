@@ -1,0 +1,248 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gfx.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+extern const uint8_t font_Inter_Regular_ttf[];
+extern const size_t font_Inter_Regular_ttf_size;
+extern const uint8_t font_Inter_SemiBold_ttf[];
+extern const size_t font_Inter_SemiBold_ttf_size;
+extern const uint8_t font_Inter_ExtraBold_ttf[];
+extern const size_t font_Inter_ExtraBold_ttf_size;
+extern const uint8_t font_Silkscreen_Regular_ttf[];
+extern const size_t font_Silkscreen_Regular_ttf_size;
+
+namespace spark {
+
+namespace {
+constexpr size_t kTextCacheMax = 400;
+}
+
+Gfx::Gfx(SDL_Renderer* r) : r_(r) { SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND); }
+
+Gfx::~Gfx() {
+    for (auto& kv : text_cache_) SDL_DestroyTexture(kv.second.tex);
+    for (auto& kv : corners_) SDL_DestroyTexture(kv.second);
+    for (auto& kv : fonts_) TTF_CloseFont(kv.second);
+}
+
+bool Gfx::load_fonts(std::string& error) {
+    if (!TTF_WasInit() && TTF_Init() != 0) {
+        error = std::string("Font engine failed: ") + TTF_GetError();
+        return false;
+    }
+    if (!font(Font::Body, 18) || !font(Font::Pixel, 24)) {
+        error = std::string("Couldn't load fonts: ") + TTF_GetError();
+        return false;
+    }
+    return true;
+}
+
+TTF_Font* Gfx::font(Font f, int size) {
+    int key = int(f) * 1000 + size;
+    auto it = fonts_.find(key);
+    if (it != fonts_.end()) return it->second;
+    const uint8_t* data = nullptr;
+    size_t len = 0;
+    switch (f) {
+        case Font::Body: data = font_Inter_Regular_ttf; len = font_Inter_Regular_ttf_size; break;
+        case Font::Semi: data = font_Inter_SemiBold_ttf; len = font_Inter_SemiBold_ttf_size; break;
+        case Font::Heavy: data = font_Inter_ExtraBold_ttf; len = font_Inter_ExtraBold_ttf_size; break;
+        case Font::Pixel: data = font_Silkscreen_Regular_ttf; len = font_Silkscreen_Regular_ttf_size; break;
+    }
+    SDL_RWops* rw = SDL_RWFromConstMem(data, int(len));
+    TTF_Font* font = rw ? TTF_OpenFontRW(rw, 1, size) : nullptr;
+    if (font) TTF_SetFontHinting(font, TTF_HINTING_LIGHT);
+    fonts_[key] = font;
+    return font;
+}
+
+void Gfx::clear(Color c) {
+    SDL_SetRenderDrawColor(r_, c.r, c.g, c.b, 255);
+    SDL_RenderClear(r_);
+}
+
+void Gfx::rect(int x, int y, int w, int h, Color c) {
+    if (w <= 0 || h <= 0) return;
+    SDL_SetRenderDrawColor(r_, c.r, c.g, c.b, c.a);
+    SDL_Rect rc{x, y, w, h};
+    SDL_RenderFillRect(r_, &rc);
+}
+
+// A white, anti-aliased quarter disc (or quarter ring when thickness > 0) for
+// the top-left corner; the other corners are drawn flipped.
+SDL_Texture* Gfx::corner(int radius) {
+    auto it = corners_.find(radius);
+    if (it != corners_.end()) return it->second;
+    int rad = radius % 1000, thick = radius / 1000;
+    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, rad, rad, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (!s) return nullptr;
+    auto* px = static_cast<uint32_t*>(s->pixels);
+    const int ss = 4;  // 4x4 supersampling
+    for (int y = 0; y < rad; ++y) {
+        for (int x = 0; x < rad; ++x) {
+            int hits = 0;
+            for (int sy = 0; sy < ss; ++sy)
+                for (int sx = 0; sx < ss; ++sx) {
+                    double dx = rad - (x + (sx + 0.5) / ss);
+                    double dy = rad - (y + (sy + 0.5) / ss);
+                    double d = std::sqrt(dx * dx + dy * dy);
+                    bool in = d <= rad && (thick == 0 || d >= rad - thick);
+                    hits += in;
+                }
+            uint32_t a = uint32_t(hits * 255 / (ss * ss));
+            px[y * (s->pitch / 4) + x] = (a << 24) | 0xFFFFFF;
+        }
+    }
+    SDL_Texture* t = SDL_CreateTextureFromSurface(r_, s);
+    SDL_FreeSurface(s);
+    if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    corners_[radius] = t;
+    return t;
+}
+
+static void draw_corners(SDL_Renderer* r, SDL_Texture* t, int x, int y, int w, int h, int rad, Color c) {
+    if (!t) return;
+    SDL_SetTextureColorMod(t, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(t, c.a);
+    SDL_Rect tl{x, y, rad, rad}, tr{x + w - rad, y, rad, rad};
+    SDL_Rect bl{x, y + h - rad, rad, rad}, br{x + w - rad, y + h - rad, rad, rad};
+    SDL_RenderCopyEx(r, t, nullptr, &tl, 0, nullptr, SDL_FLIP_NONE);
+    SDL_RenderCopyEx(r, t, nullptr, &tr, 0, nullptr, SDL_FLIP_HORIZONTAL);
+    SDL_RenderCopyEx(r, t, nullptr, &bl, 0, nullptr, SDL_FLIP_VERTICAL);
+    SDL_RenderCopyEx(r, t, nullptr, &br, 0, nullptr, SDL_RendererFlip(SDL_FLIP_HORIZONTAL | SDL_FLIP_VERTICAL));
+}
+
+void Gfx::round_rect(int x, int y, int w, int h, int radius, Color c) {
+    int rad = std::min(radius, std::min(w, h) / 2);
+    if (rad <= 0) return rect(x, y, w, h, c);
+    rect(x + rad, y, w - 2 * rad, h, c);
+    rect(x, y + rad, rad, h - 2 * rad, c);
+    rect(x + w - rad, y + rad, rad, h - 2 * rad, c);
+    draw_corners(r_, corner(rad), x, y, w, h, rad, c);
+}
+
+void Gfx::round_frame(int x, int y, int w, int h, int radius, int t, Color c) {
+    int rad = std::min(radius, std::min(w, h) / 2);
+    if (rad < t) rad = t;
+    rect(x + rad, y, w - 2 * rad, t, c);
+    rect(x + rad, y + h - t, w - 2 * rad, t, c);
+    rect(x, y + rad, t, h - 2 * rad, c);
+    rect(x + w - t, y + rad, t, h - 2 * rad, c);
+    draw_corners(r_, corner(t * 1000 + rad), x, y, w, h, rad, c);
+}
+
+std::string Gfx::ellipsize(const std::string& s, Font f, int size, int max_w) {
+    if (max_w <= 0 || text_width(s, f, size) <= max_w) return s;
+    std::string cut = s;
+    while (!cut.empty()) {
+        // Drop one UTF-8 character at a time.
+        do cut.pop_back();
+        while (!cut.empty() && (static_cast<unsigned char>(cut.back()) & 0xC0) == 0x80);
+        if (!cut.empty() && (static_cast<unsigned char>(cut.back()) & 0xC0) == 0xC0) cut.pop_back();
+        while (!cut.empty() && cut.back() == ' ') cut.pop_back();
+        std::string t = cut + "\xE2\x80\xA6";  // ellipsis
+        if (text_width(t, f, size) <= max_w) return t;
+    }
+    return "\xE2\x80\xA6";
+}
+
+int Gfx::text_width(const std::string& s, Font f, int size) {
+    TTF_Font* fn = font(f, size);
+    int w = 0, h = 0;
+    if (fn && !s.empty()) TTF_SizeUTF8(fn, s.c_str(), &w, &h);
+    return w;
+}
+
+int Gfx::line_height(Font f, int size) {
+    TTF_Font* fn = font(f, size);
+    return fn ? TTF_FontHeight(fn) : size;
+}
+
+int Gfx::text(const std::string& str, Font f, int size, int x, int y, Color c, Align align, int max_w) {
+    if (str.empty()) return 0;
+    std::string s = ellipsize(str, f, size, max_w);
+    std::string key = std::to_string(int(f) * 1000 + size) + '|' + s;
+    auto it = text_cache_.find(key);
+    if (it == text_cache_.end()) {
+        TTF_Font* fn = font(f, size);
+        if (!fn) return 0;
+        SDL_Surface* surf = TTF_RenderUTF8_Blended(fn, s.c_str(), SDL_Color{255, 255, 255, 255});
+        if (!surf) return 0;
+        SDL_Texture* t = SDL_CreateTextureFromSurface(r_, surf);
+        int w = surf->w, h = surf->h;
+        SDL_FreeSurface(surf);
+        if (!t) return 0;
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        lru_.push_front(key);
+        it = text_cache_.emplace(key, Cached{t, w, h, lru_.begin()}).first;
+    } else {
+        lru_.splice(lru_.begin(), lru_, it->second.lru);
+    }
+    Cached& ct = it->second;
+    int dx = x;
+    if (align == Align::Center) dx = x - ct.w / 2;
+    if (align == Align::Right) dx = x - ct.w;
+    SDL_SetTextureColorMod(ct.tex, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(ct.tex, c.a);
+    SDL_Rect dst{dx, y, ct.w, ct.h};
+    SDL_RenderCopy(r_, ct.tex, nullptr, &dst);
+    return ct.w;
+}
+
+void Gfx::trim_cache() {
+    while (text_cache_.size() > kTextCacheMax) {
+        auto it = text_cache_.find(lru_.back());
+        if (it != text_cache_.end()) {
+            SDL_DestroyTexture(it->second.tex);
+            text_cache_.erase(it);
+        }
+        lru_.pop_back();
+    }
+}
+
+void Gfx::spark_icon(int cx, int cy, int size, Color c) {
+    // Four long points on the axes, pinched in between.
+    const float R = size / 2.0f, r = size * 0.13f;
+    SDL_FPoint pts[8];
+    for (int i = 0; i < 8; ++i) {
+        float a = float(i) * float(M_PI) / 4.0f - float(M_PI) / 2.0f;
+        float d = (i % 2 == 0) ? R : r;
+        pts[i] = {cx + d * std::cos(a), cy + d * std::sin(a)};
+    }
+    SDL_Vertex v[24];
+    SDL_Color col{c.r, c.g, c.b, c.a};
+    for (int i = 0; i < 8; ++i) {
+        v[i * 3 + 0] = {{float(cx), float(cy)}, col, {0, 0}};
+        v[i * 3 + 1] = {pts[i], col, {0, 0}};
+        v[i * 3 + 2] = {pts[(i + 1) % 8], col, {0, 0}};
+    }
+    SDL_RenderGeometry(r_, nullptr, v, 24, nullptr, 0);
+}
+
+void Gfx::spinner(int cx, int cy, int radius, double t, Color c) {
+    const int dots = 10;
+    double base = t * 1.6;  // turns per second
+    for (int i = 0; i < dots; ++i) {
+        double a = (base - i * 0.07) * 2 * M_PI;
+        int x = cx + int(std::lround(radius * std::cos(a)));
+        int y = cy + int(std::lround(radius * std::sin(a)));
+        int d = std::max(3, radius / 4 - i / 3);
+        uint8_t alpha = uint8_t(255 * (dots - i) / dots);
+        round_rect(x - d / 2, y - d / 2, d, d, d / 2, c.with_alpha(alpha));
+    }
+}
+
+int Gfx::button_hint(int x, int y, const char* button, const std::string& label) {
+    const int d = 24;
+    round_rect(x, y, d, d, d / 2, theme::text.with_alpha(230));
+    text(button, Font::Heavy, 14, x + d / 2, y + (d - line_height(Font::Heavy, 14)) / 2, theme::bg, Align::Center);
+    int w = text(label, Font::Semi, 16, x + d + 8, y + (d - line_height(Font::Semi, 16)) / 2, theme::text_dim);
+    return d + 8 + w;
+}
+
+}  // namespace spark

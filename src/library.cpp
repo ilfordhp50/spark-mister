@@ -1,0 +1,316 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "library.h"
+
+#include "zip.h"
+
+#include <dirent.h>
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <functional>
+#include <unordered_map>
+
+namespace spark {
+
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool iequals(const std::string& a, const std::string& b) { return lower(a) == lower(b); }
+
+std::string ext_of(const std::string& name) {
+    size_t dot = name.find_last_of('.');
+    size_t slash = name.find_last_of('/');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+    return lower(name.substr(dot));
+}
+
+std::string base_no_ext(const std::string& path) {
+    size_t slash = path.find_last_of('/');
+    std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
+    size_t dot = base.find_last_of('.');
+    return dot == std::string::npos ? base : base.substr(0, dot);
+}
+
+struct Entry {
+    std::string name;
+    bool dir;
+};
+
+std::vector<Entry> list_dir(const std::string& path) {
+    std::vector<Entry> out;
+    DIR* d = opendir(path.c_str());
+    if (!d) return out;
+    while (dirent* e = readdir(d)) {
+        std::string n = e->d_name;
+        if (n.empty() || n[0] == '.') continue;  // ., .., hidden and macOS ._ files
+        bool is_dir = e->d_type == DT_DIR;
+        if (e->d_type == DT_UNKNOWN) {
+            struct stat st {};
+            if (stat((path + "/" + n).c_str(), &st) == 0) is_dir = S_ISDIR(st.st_mode);
+        }
+        out.push_back({n, is_dir});
+    }
+    closedir(d);
+    return out;
+}
+
+const LoadRule* rule_for(const System& s, const std::string& ext) {
+    for (const auto& r : s.rules)
+        for (const auto& e : r.extensions)
+            if (e == ext) return &r;
+    return nullptr;
+}
+
+std::string xml_escape(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            default: out += c;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+// Core paths, slots and delays follow Zaparoo Core's MiSTer catalog
+// (GPL-3.0, github.com/ZaparooProject/zaparoo-core, mister/catalog), which is
+// tested against these cores. Folders are matched without regard to case.
+const std::vector<System>& Library::systems() {
+    static const std::vector<System> list = {
+        {"NES", "Nintendo (NES)", "NES", {"NES"}, "_Console/NES", "",
+         {{{".nes"}, 'f', 0, 2}}, false, 0xE5484D},
+        {"SNES", "Super Nintendo", "SNES", {"SNES"}, "_Console/SNES", "",
+         {{{".sfc", ".smc", ".bin", ".bs"}, 'f', 1, 2}}, false, 0x8E7CF0},
+        {"Genesis", "Genesis / Mega Drive", "MD", {"Genesis", "MegaDrive"}, "_Console/MegaDrive", "",
+         {{{".bin", ".gen", ".md"}, 'f', 1, 1}}, false, 0x3E8BFF},
+        {"MasterSystem", "Master System", "SMS", {"SMS"}, "_Console/SMS", "",
+         {{{".sms"}, 'f', 1, 1}}, false, 0x2FB5C9},
+        {"Gameboy", "Game Boy", "GB", {"GAMEBOY"}, "_Console/Gameboy", "",
+         {{{".gb"}, 'f', 1, 2}}, false, 0x7DBE4A},
+        {"GameboyColor", "Game Boy Color", "GBC", {"GAMEBOY", "GBC"}, "_Console/Gameboy", "GBC",
+         {{{".gbc"}, 'f', 1, 2}}, false, 0x3CC49A},
+        {"GBA", "Game Boy Advance", "GBA", {"GBA"}, "_Console/GBA", "",
+         {{{".gba"}, 'f', 0, 2}}, false, 0x6C6CF0},
+        {"TurboGrafx16", "TurboGrafx-16", "TG16", {"TGFX16"}, "_Console/TurboGrafx16", "",
+         {{{".pce", ".bin"}, 'f', 0, 1}}, false, 0xFF8A3D},
+        {"PSX", "PlayStation", "PS1", {"PSX"}, "_Console/PSX", "",
+         {{{".cue", ".chd"}, 's', 1, 1}, {{".exe"}, 'f', 1, 1}}, false, 0x9AA3D6},
+        {"NeoGeo", "Neo Geo", "NEO", {"NEOGEO"}, "_Console/NeoGeo", "",
+         {{{".neo"}, 'f', 1, 1}}, false, 0xFFC940},
+        {"Atari2600", "Atari 2600", "2600", {"ATARI2600", "Atari2600", "ATARI7800"}, "_Console/Atari7800", "Atari2600",
+         {{{".a26"}, 'f', 1, 1}}, false, 0xD9783B},
+        {"Arcade", "Arcade", "ARC", {}, "", "", {{{".mra"}, 'f', 0, 0}}, true, 0xFF5CA8},
+    };
+    return list;
+}
+
+Library::Library(std::string root) : root_(std::move(root)) {}
+
+void split_title(const std::string& name, std::string& title, std::string& tags) {
+    size_t cut = std::string::npos;
+    for (size_t i = 1; i < name.size(); ++i) {
+        if ((name[i] == '(' || name[i] == '[') && name[i - 1] == ' ') {
+            cut = i;
+            break;
+        }
+    }
+    if (cut == std::string::npos) {
+        title = name;
+        tags.clear();
+    } else {
+        title = name.substr(0, cut - 1);
+        tags = name.substr(cut);
+    }
+    std::replace(title.begin(), title.end(), '_', ' ');
+    while (!title.empty() && title.back() == ' ') title.pop_back();
+    if (title.empty()) title = name;
+}
+
+void Library::scan() {
+    scanning_ = true;
+    found_ = 0;
+    std::vector<Game> found;
+
+    auto add = [&](int sys, const std::string& path, const std::string& ext) {
+        Game g;
+        split_title(base_no_ext(path), g.title, g.tags);
+        g.path = path;
+        g.ext = ext;
+        g.system = sys;
+        found.push_back(std::move(g));
+        ++found_;
+    };
+
+    const auto top = list_dir(games_dir());
+    const auto& sys = systems();
+    for (int si = 0; si < int(sys.size()); ++si) {
+        const System& s = sys[si];
+        if (s.arcade) {
+            // Arcade games are the .mra files in _Arcade (not its subfolders,
+            // which hold alternatives and core files).
+            for (const auto& e : list_dir(root_ + "/_Arcade"))
+                if (!e.dir && ext_of(e.name) == ".mra") add(si, root_ + "/_Arcade/" + e.name, ".mra");
+            continue;
+        }
+        std::vector<std::string> done;  // folder names already walked for this system
+        for (const auto& folder : s.folders) {
+            for (const auto& e : top) {
+                if (!e.dir || !iequals(e.name, folder)) continue;
+                if (std::find(done.begin(), done.end(), lower(e.name)) != done.end()) continue;
+                done.push_back(lower(e.name));
+
+                std::function<void(const std::string&, int)> walk = [&](const std::string& dir, int depth) {
+                    for (const auto& f : list_dir(dir)) {
+                        std::string p = dir + "/" + f.name;
+                        if (f.dir) {
+                            if (depth < 4) walk(p, depth + 1);
+                            continue;
+                        }
+                        std::string ext = ext_of(f.name);
+                        if (ext == ".zip") {
+                            std::vector<std::string> inner;
+                            if (zip_list(p, inner))
+                                for (const auto& n : inner) {
+                                    std::string ie = ext_of(n);
+                                    if (rule_for(s, ie)) add(si, p + "/" + n, ie);
+                                }
+                        } else if (rule_for(s, ext)) {
+                            add(si, p, ext);
+                        }
+                    }
+                };
+                walk(games_dir() + "/" + e.name, 0);
+            }
+        }
+    }
+
+    // Sort by title, ignoring case, so lists read naturally.
+    std::stable_sort(found.begin(), found.end(), [](const Game& a, const Game& b) {
+        std::string la = lower(a.title), lb = lower(b.title);
+        if (la != lb) return la < lb;
+        return a.tags < b.tags;
+    });
+    games_ = std::move(found);
+    scanning_ = false;
+}
+
+std::vector<int> Library::games_for(int system) const {
+    std::vector<int> out;
+    for (int i = 0; i < int(games_.size()); ++i)
+        if (games_[i].system == system) out.push_back(i);
+    return out;
+}
+
+int Library::count_for(int system) const {
+    int n = 0;
+    for (const auto& g : games_) n += g.system == system;
+    return n;
+}
+
+std::vector<int> Library::all_sorted() const {
+    std::vector<int> out(games_.size());
+    for (int i = 0; i < int(out.size()); ++i) out[i] = i;
+    return out;
+}
+
+std::string Library::find_core(const System& s) const {
+    // "_Console/NES" -> newest "_Console/NES_YYYYMMDD.rbf" (or "NES.rbf").
+    size_t slash = s.rbf.find_last_of('/');
+    std::string dir = s.rbf.substr(0, slash);
+    std::string prefix = lower(s.rbf.substr(slash + 1));
+    std::string best;
+    for (const auto& e : list_dir(root_ + "/" + dir)) {
+        if (e.dir || ext_of(e.name) != ".rbf") continue;
+        std::string stem = lower(base_no_ext(e.name));
+        if (stem == prefix || stem.rfind(prefix + "_", 0) == 0)
+            if (best.empty() || e.name > best) best = e.name;
+    }
+    if (best.empty()) return "";
+    return dir + "/" + base_no_ext(best);
+}
+
+std::string Library::prepare_launch(const Game& g, const std::string& temp_dir, std::string& error) const {
+    const System& s = systems()[g.system];
+    if (s.arcade) return g.path;  // Main loads .mra files directly
+
+    std::string core = find_core(s);
+    if (core.empty()) {
+        error = "The " + s.name + " core isn't installed.\nLooked for " + s.rbf + "_*.rbf on the SD card.";
+        return "";
+    }
+    const LoadRule* r = rule_for(s, g.ext);
+    if (!r) {
+        error = "Spark doesn't know how to load " + g.ext + " files yet.";
+        return "";
+    }
+
+    std::string mgl = "<mistergamedescription>\n\t<rbf>" + xml_escape(core) + "</rbf>\n";
+    if (!s.setname.empty()) mgl += "\t<setname>" + xml_escape(s.setname) + "</setname>\n";
+    // Main resolves the path relative to the core's games folder; climbing
+    // out to / and back down makes an absolute path work from any folder.
+    mgl += "\t<file delay=\"" + std::to_string(r->delay) + "\" type=\"" + std::string(1, r->type) +
+           "\" index=\"" + std::to_string(r->index) + "\" path=\"../../../../.." + xml_escape(g.path) + "\"/>\n";
+    mgl += "</mistergamedescription>\n";
+
+    mkdir(temp_dir.c_str(), 0755);
+    std::string out = temp_dir + "/launch.mgl";
+    std::ofstream f(out, std::ios::trunc);
+    if (!f || !(f << mgl)) {
+        error = "Couldn't write " + out;
+        return "";
+    }
+    return out;
+}
+
+void Library::load_recent(const std::string& spark_dir) {
+    recent_.clear();
+    std::ifstream f(spark_dir + "/recent.txt");
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t tab = line.find('\t');
+        if (tab != std::string::npos) recent_.emplace_back(line.substr(0, tab), line.substr(tab + 1));
+    }
+}
+
+void Library::add_recent(const Game& g, const std::string& spark_dir) {
+    const std::string& id = systems()[g.system].id;
+    recent_.erase(std::remove_if(recent_.begin(), recent_.end(),
+                                 [&](const auto& r) { return r.second == g.path; }),
+                  recent_.end());
+    recent_.insert(recent_.begin(), {id, g.path});
+    if (recent_.size() > 20) recent_.resize(20);
+
+    mkdir(spark_dir.c_str(), 0755);
+    std::string tmp = spark_dir + "/recent.txt.new";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        for (const auto& r : recent_) f << r.first << '\t' << r.second << '\n';
+    }
+    std::rename(tmp.c_str(), (spark_dir + "/recent.txt").c_str());
+}
+
+std::vector<int> Library::recent() const {
+    std::unordered_map<std::string, int> by_path;
+    for (int i = 0; i < int(games_.size()); ++i) by_path.emplace(games_[i].path, i);
+    std::vector<int> out;
+    for (const auto& r : recent_) {
+        auto it = by_path.find(r.second);
+        if (it != by_path.end()) out.push_back(it->second);
+    }
+    return out;
+}
+
+}  // namespace spark
