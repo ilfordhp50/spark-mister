@@ -12,6 +12,17 @@ games. The MiSTer's own menu (F12) is still there in every game.
 > coming back after a game, safe mode. Box art, favorites and themes are next.
 > See [SPARK.md](SPARK.md) for the plan.
 
+## Screenshots
+
+These are Spark's real 640×480 screens, drawn by the program itself (from a
+pretend SD card). On the MiSTer they're scaled up and shown in 4:3.
+
+| Home | All games |
+| --- | --- |
+| ![Home screen with Continue playing and the four tiles](docs/screenshots/home.png) | ![All games, with a system badge on each game](docs/screenshots/all-games.png) |
+| **Systems** | **One system** |
+| ![Systems that have games, with counts](docs/screenshots/systems.png) | ![Super Nintendo game list](docs/screenshots/snes.png) |
+
 ## Try it
 
 1. Get `spark-X.Y.Z-mister.zip` from the latest **Build** run (Actions tab) or a
