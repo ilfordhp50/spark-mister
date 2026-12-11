@@ -1,0 +1,66 @@
+# Spark
+
+A colorful, controller-friendly, games-first front end for
+[MiSTer FPGA](https://github.com/MiSTer-devel). Turn it on, press A, and you're
+back in your last game.
+
+Spark runs on top of an **unmodified** MiSTer install: it's one small program
+in `/media/fat/spark/` that draws its own 480p screen and asks MiSTer to load
+games. The MiSTer's own menu (F12) is still there in every game.
+
+> Stage 1: home screen, Continue playing, game lists per system, launching,
+> coming back after a game, safe mode. Box art, favorites and themes are next.
+> See [SPARK.md](SPARK.md) for the plan.
+
+## Try it
+
+1. Get `spark-X.Y.Z-mister.zip` from the latest **Build** run (Actions tab) or a
+   release, and unzip it at the root of the SD card.
+2. On the MiSTer: F12 → Scripts → **spark**.
+3. To start Spark at boot: F12 → Scripts → **spark_autostart** (run it again to
+   turn it off). Press **B** while the logo shows to get the MiSTer menu instead.
+
+Games are read from `/media/fat/games/<SYSTEM>` (zips included) and arcade
+games from `/media/fat/_Arcade/*.mra`.
+
+Step-by-step checks: [docs/testing-stage1.md](docs/testing-stage1.md).
+
+## Build
+
+On a PC, for development (Ubuntu: `sudo apt install cmake g++ libsdl2-dev libsdl2-ttf-dev`):
+
+```bash
+cmake -S . -B build/desktop && cmake --build build/desktop -j
+tools/make-fake-sd.sh /tmp/fakesd
+build/desktop/spark --root /tmp/fakesd
+```
+
+Keys: arrows, Enter = A, Esc = B, Page Up/Down = L/R.
+
+For the MiSTer (Ubuntu: `sudo apt install g++-arm-linux-gnueabihf`):
+
+```bash
+cmake -S . -B build/mister -DSPARK_PLATFORM=mister -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
+cmake --build build/mister -j
+tools/package.sh build/mister out/
+```
+
+That downloads and builds SDL2 and SDL2_ttf as static libraries, and gives one
+self-contained ARM binary. GitHub Actions does the same on every push and
+attaches the zip to releases (push a `v*` tag).
+
+Screenshots without a screen: `spark --headless --root DIR --keys "a,down,shot:list.bmp"`.
+
+## How it works
+
+See [docs/research.md](docs/research.md). In short: Spark presses F9 on a
+virtual keyboard so MiSTer Main shows the Linux framebuffer, draws into
+`/dev/fb0`, reads the controller as the keys Main sends, and starts games by
+writing an `.mgl` file and sending `load_core` to `/dev/MiSTer_cmd`. When
+`/tmp/CORENAME` says `MENU` again, the game is over and Spark comes back.
+
+## License
+
+GPL-3.0-or-later. Fonts: Inter and Silkscreen (SIL Open Font License). Built
+with SDL2 and SDL2_ttf (zlib license) and FreeType (FreeType License). License
+texts are in `LICENSES/` and in the release zip.
