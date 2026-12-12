@@ -44,6 +44,7 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 - Box art: downloaded in the background with curl from thumbnails.libretro.com (`<System>/Named_Boxarts/<file name>.png`, also tries the name cut after the first `(...)`), into `spark/boxart/<system id>/`; not-found names in `spark/boxart/missing.txt`. Paused while a game runs; stops after 3 network failures; falls back to `curl -k` if the MiSTer's certificates don't work. Decoded (stb_image) and shrunk on a worker thread. Shown on Continue playing cards and in a preview panel next to game lists. `SPARK_ART_BASE` overrides the server (tests). Neo Geo `.neo` names and arcade MRA names may not match libretro's.
 - Themes: Midnight Amber, Deep Ocean, Neon Arcade, Phosphor, Daylight (palettes from the theme mockup), applied at once.
 - Rig scenario `controller-setup` checks a swapped A/B layout on the real Main.
+- Controller setup drawing follows the mockup for now; Casey wants to redo it later.
 - Not done yet: box art download needs checking on hardware (network, certificates, speed); per-system theme/accent options; more controller buttons (Select, L2/R2) aren't used by Spark yet.
 
 ### Stage 1 status (Dec 2026)
