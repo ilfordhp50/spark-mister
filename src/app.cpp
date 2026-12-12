@@ -53,6 +53,7 @@ App::App(Platform& platform, bool fast_start) : p_(platform), lib_(platform.root
 App::~App() {
     if (scan_thread_.joinable()) scan_thread_.join();
     if (pad_body_) SDL_DestroyTexture(pad_body_);
+    if (pad_back_) SDL_DestroyTexture(pad_back_);
 }
 
 double App::since(Clock::time_point t) const {
@@ -745,10 +746,13 @@ void App::draw_pad_setup() {
     int done_w = 584 * std::min(pad_step_, kPadStepCount) / kPadStepCount;
     if (done_w > 0) g_->round_rect(28, 64, std::max(6, done_w), 6, 3, testing ? green : theme::accent);
 
-    // Drawing units -> screen.
-    const double sc = 0.38;
-    auto X = [&](double x) { return int(320 + (x - 655) * sc + 0.5); };
-    auto Y = [&](double y) { return int(80 + (y - 6) * sc + 0.5); };
+    // Drawing units -> screen. The drawing (front view above, back view
+    // below) fills the left; what to do is on the right.
+    const double sc = 0.334;
+    auto X = [&](double x) { return int(16 + (x - 80) * sc + 0.5); };
+    auto Y = [&](double y) {  // front view 10..715, back view 900..1190
+        return y < 800 ? int(78 + (y - 10) * sc + 0.5) : int(320 + (y - 900) * sc + 0.5);
+    };
     auto S = [&](double v) { return std::max(1, int(v * sc + 0.5)); };
 
     auto mapped = [&](Button b) {
@@ -769,148 +773,205 @@ void App::draw_pad_setup() {
     const Color faint_ink = mix(theme::text_faint, theme::panel, 0.2);
     struct Look { Color fill, ring, label; int ring_w; };
     auto look = [&](Button b) -> Look {
-        if (b == Button::None) return {body, faint_ink, theme::text_faint, 1};  // not used by Spark
+        if (b == Button::None) return {body, ink, theme::text_faint, 1};  // not used by Spark
         if (testing) {
             if (lit(b)) return {theme::accent, white, theme::on_accent, 2};
             if (mapped(b)) return {green, green, dark, 1};
-            return {body, ink, theme::text_dim, 2};
+            return {body, ink, theme::text_dim, 1};
         }
-        if (b == kPadSteps[pad_step_]) return {theme::accent, white, theme::on_accent, 3};
+        if (b == kPadSteps[pad_step_]) return {theme::accent, white, theme::on_accent, 2};
         if (mapped(b)) return {green, green, dark, 1};
-        return {body, ink, theme::text_dim, 2};
+        return {body, ink, theme::text_dim, 1};
     };
-    auto button = [&](Button b, double x, double y, double w, double h, double r, const char* label,
-                      int font_size) {
+    auto label_at = [&](const char* text, double cx, double cy, int size, Color c) {
+        int lh = g_->line_height(Font::Heavy, size);
+        g_->text(text, Font::Heavy, size, X(cx), Y(cy) - lh / 2, c, Align::Center);
+    };
+    auto button = [&](Button b, double x, double y, double w, double h, double r, const char* label, int size) {
         Look l = look(b);
         g_->round_rect(X(x), Y(y), S(w), S(h), S(r), l.ring);
         g_->round_rect(X(x) + l.ring_w, Y(y) + l.ring_w, S(w) - 2 * l.ring_w, S(h) - 2 * l.ring_w,
                        std::max(1, S(r) - l.ring_w), l.fill);
-        if (label && *label) {
-            int lh = g_->line_height(Font::Heavy, font_size);
-            g_->text(label, Font::Heavy, font_size, X(x + w / 2), Y(y + h / 2) - lh / 2, l.label, Align::Center);
+        if (label && *label) label_at(label, x + w / 2, y + h / 2, size, l.label);
+    };
+    auto circle = [&](Button b, double cx, double cy, double r, const char* label, int size) {
+        button(b, cx - r, cy - r, 2 * r, 2 * r, r, label, size);
+    };
+    auto ring = [&](double cx, double cy, double r, Color c) {
+        g_->round_frame(X(cx - r), Y(cy - r), S(2 * r), S(2 * r), S(r), 1, c);
+    };
+    auto frame = [&](double x, double y, double w, double h, double r, Color c) {
+        g_->round_frame(X(x), Y(y), S(w), S(h), S(r), 1, c);
+    };
+    // Any outline (drawing units), smoothed, filled, with a border.
+    auto poly = [&](const std::vector<SDL_FPoint>& pts, Color fill, Color border, float bw) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (auto& p : pts) {
+            x0 = std::min(x0, p.x); y0 = std::min(y0, p.y);
+            x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+        }
+        int sx = X(x0) - 2, sy = Y(y0) - 2;
+        std::vector<SDL_FPoint> q;
+        for (auto& p : pts) q.push_back({float(X(p.x) - sx), float(Y(p.y) - sy)});
+        int w = X(x1) - sx + 3, h = Y(y1) - sy + 3;
+        if (SDL_Texture* t = g_->shape(q, w, h, fill, border, bw)) {
+            SDL_Rect dst{sx, sy, w, h};
+            SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
+            SDL_DestroyTexture(t);
         }
     };
-    auto circle = [&](Button b, double cx, double cy, double r, const char* label, int font_size) {
-        button(b, cx - r, cy - r, 2 * r, 2 * r, r, label, font_size);
-    };
-    auto ring = [&](double cx, double cy, double r, Color c, int w) {  // an outline circle
-        g_->round_frame(X(cx - r), Y(cy - r), S(2 * r), S(2 * r), S(r), w, c);
-    };
+    // ---- Front view ----
+    // Shoulder humps (seen from the front; the back view shows which is which).
+    button(Button::None, 245, 18, 188, 150, 62, nullptr, 0);
+    button(Button::None, 877, 18, 188, 150, 62, nullptr, 0);
 
-    // Triggers (L2/R2) behind the shoulder buttons (L1/R1), behind the body.
-    // Wide, flat bars along the top edge, like on a real pad.
-    button(Button::L2, 222, 6, 216, 96, 18, nullptr, 0);
-    button(Button::R2, 872, 6, 216, 96, 18, nullptr, 0);
-    button(Button::L, 196, 62, 268, 96, 20, nullptr, 0);
-    button(Button::R, 846, 62, 268, 96, 20, nullptr, 0);
-
-    // The body, drawn once per theme (smoothed).
+    // The bodies (front and back), drawn once per theme, smoothed.
     unsigned key = (unsigned(body.r) << 16 | unsigned(body.g) << 8 | body.b) ^ (unsigned(ink.r) << 24) ^
                    (unsigned(ink.g) << 4) ^ ink.b;
     const int bw = S(1150), bh = S(720);
-    if (!pad_body_ || pad_body_key_ != key) {
+    const int bbw = S(1160), bbh = S(300);
+    if (!pad_body_ || !pad_back_ || pad_body_key_ != key) {
         if (pad_body_) SDL_DestroyTexture(pad_body_);
+        if (pad_back_) SDL_DestroyTexture(pad_back_);
         auto polys = pad_body();
-        for (auto& poly : polys)
-            for (auto& p : poly) p = {float((p.x - 80) * sc), float((p.y - 0) * sc)};
-        pad_body_ = g_->shapes(polys, bw, bh, body, ink, 2 * 2.0f);
+        for (auto& poly_pts : polys)
+            for (auto& p : poly_pts) p = {float((p.x - 80) * sc), float((p.y - 0) * sc)};
+        pad_body_ = g_->shapes(polys, bw, bh, body, ink, 4.0f);
+        std::vector<SDL_FPoint> back = smooth({{150, 935},  {400, 918},  {910, 918},  {1160, 935}, {1205, 1010},
+                                               {1228, 1105}, {1222, 1160}, {1150, 1188}, {1010, 1190}, {905, 1150},
+                                               {880, 1138}, {430, 1138}, {405, 1150}, {300, 1190},  {160, 1188},
+                                               {88, 1160},  {82, 1105},  {105, 1010}},
+                                              3);
+        for (auto& p : back) p = {float((p.x - 75) * sc), float((p.y - 900) * sc)};
+        pad_back_ = g_->shapes({back}, bbw, bbh, body, ink, 4.0f);
         pad_body_key_ = key;
     }
     if (pad_body_) {
         SDL_Rect dst{X(80), Y(0), bw, bh};
         SDL_RenderCopy(p_.renderer(), pad_body_, nullptr, &dst);
     }
-    // Labels on the parts that show above the body.
-    struct Tag { Button b; double cx, cy; const char* text; };
-    for (const Tag& t : {Tag{Button::L2, 330, 34, "L2"}, Tag{Button::R2, 980, 34, "R2"},
-                         Tag{Button::L, 330, 88, "L1"}, Tag{Button::R, 980, 88, "R1"}}) {
-        int lh = g_->line_height(Font::Heavy, 13);
-        g_->text(t.text, Font::Heavy, 13, X(t.cx), Y(t.cy) - lh / 2, look(t.b).label, Align::Center);
-    }
+    label_at("L", 339, 72, 13, theme::text_dim);
+    label_at("R", 971, 72, 13, theme::text_dim);
 
-    // The round areas around the D-pad and face buttons.
-    ring(330, 300, 170, faint_ink, 1);
-    ring(980, 300, 170, faint_ink, 1);
+    // Round areas around the D-pad and face buttons.
+    ring(330, 300, 172, faint_ink);
+    ring(980, 300, 172, faint_ink);
 
-    // D-pad: a plus-shaped plate, four buttons, little arrows.
-    for (const auto& r : plus_plate(330, 290, 126, 44)) {
-        g_->round_rect(X(r[0].x), Y(r[0].y), S(r[1].x - r[0].x), S(r[2].y - r[0].y), S(8), faint_ink);
-    }
-    for (const auto& r : plus_plate(330, 290, 124, 42)) {
-        g_->round_rect(X(r[0].x) + 1, Y(r[0].y) + 1, S(r[1].x - r[0].x) - 2, S(r[2].y - r[0].y) - 2, S(7), body);
-    }
-    button(Button::Up, 296, 172, 68, 84, 12, nullptr, 0);
-    button(Button::Down, 296, 324, 68, 84, 12, nullptr, 0);
-    button(Button::Left, 212, 256, 84, 68, 12, nullptr, 0);
-    button(Button::Right, 364, 256, 84, 68, 12, nullptr, 0);
+    // D-pad: a plus-shaped plate with arrows, and four pointed buttons.
+    for (const auto& r : plus_plate(330, 290, 124, 48))
+        frame(r[0].x, r[0].y, r[1].x - r[0].x, r[2].y - r[0].y, 4, faint_ink);
+
     {
-        // a small arrow on each D-pad button
-        SDL_Color c{theme::text_faint.r, theme::text_faint.g, theme::text_faint.b, 255};
-        auto tri = [&](double x0, double y0, double x1, double y1, double x2, double y2) {
-            SDL_Vertex v[3] = {{{float(X(x0)), float(Y(y0))}, c, {0, 0}},
-                               {{float(X(x1)), float(Y(y1))}, c, {0, 0}},
-                               {{float(X(x2)), float(Y(y2))}, c, {0, 0}}};
-            SDL_RenderGeometry(p_.renderer(), nullptr, v, 3, nullptr, 0);
-        };
-        auto shows = [&](Button b) { return look(b).fill.r == body.r && look(b).fill.g == body.g; };
-        if (shows(Button::Up)) tri(330, 196, 316, 220, 344, 220);
-        if (shows(Button::Down)) tri(330, 384, 316, 360, 344, 360);
-        if (shows(Button::Left)) tri(236, 290, 260, 276, 260, 304);
-        if (shows(Button::Right)) tri(424, 290, 400, 276, 400, 304);
+        // Up, pointing at the middle; the others are it turned.
+        const std::vector<SDL_FPoint> up = {{-34, -112}, {34, -112}, {34, -40}, {0, -10}, {-34, -40}};
+        const Button dirs[4] = {Button::Up, Button::Right, Button::Down, Button::Left};
+        for (int k = 0; k < 4; ++k) {
+            std::vector<SDL_FPoint> pts;
+            for (auto p : up) {
+                float x = p.x, y = p.y;
+                for (int t = 0; t < k; ++t) std::swap(x, y), x = -x;  // turn 90 degrees
+                pts.push_back({330 + x, 290 + y});
+            }
+            Look l = look(dirs[k]);
+            poly(pts, l.fill, l.ring, float(l.ring_w * 2));
+        }
     }
 
-    // Face buttons on their plate.
-    for (const auto& r : plus_plate(980, 290, 130, 48))
-        g_->round_rect(X(r[0].x), Y(r[0].y), S(r[1].x - r[0].x), S(r[2].y - r[0].y), S(8), faint_ink);
-    for (const auto& r : plus_plate(980, 290, 128, 46))
-        g_->round_rect(X(r[0].x) + 1, Y(r[0].y) + 1, S(r[1].x - r[0].x) - 2, S(r[2].y - r[0].y) - 2, S(7), body);
-    circle(Button::X, 980, 205, 40, "X", 15);
-    circle(Button::B, 980, 375, 40, "B", 15);
-    circle(Button::Y, 895, 290, 40, "Y", 15);
-    circle(Button::A, 1065, 290, 40, "A", 15);
+    // Face buttons on their plate: X top, Y left, A right, B bottom.
+    for (const auto& r : plus_plate(980, 292, 132, 48))
+        frame(r[0].x, r[0].y, r[1].x - r[0].x, r[2].y - r[0].y, 4, faint_ink);
+    circle(Button::X, 980, 207, 40, "X", 13);
+    circle(Button::B, 980, 377, 40, "B", 13);
+    circle(Button::Y, 893, 292, 40, "Y", 13);
+    circle(Button::A, 1067, 292, 40, "A", 13);
 
-    // Select, Start and the middle button (with the Spark mark).
-    g_->text("SELECT", Font::Semi, 10, X(560), Y(232), theme::text_faint, Align::Center);
-    g_->text("START", Font::Semi, 10, X(750), Y(232), theme::text_dim, Align::Center);
-    button(Button::None, 530, 272, 60, 26, 8, nullptr, 0);
-    button(Button::Start, 720, 272, 60, 26, 8, nullptr, 0);
-    circle(Button::None, 655, 350, 36, nullptr, 0);
-    g_->spark_icon(X(655), Y(350), S(40), theme::text_faint);
+    // Name plate, Select, Start, and the middle button with the Spark mark.
+    g_->text("SPARK", Font::Pixel, 13, X(655), Y(192), theme::text_dim, Align::Center);
+    g_->text("SELECT", Font::Semi, 9, X(560), Y(244), theme::text_faint, Align::Center);
+    g_->text("START", Font::Semi, 9, X(752), Y(244), theme::text_dim, Align::Center);
+    button(Button::None, 536, 280, 50, 24, 4, nullptr, 0);
+    {
+        Look l = look(Button::Start);
+        poly({{724, 278}, {760, 284}, {784, 292}, {760, 300}, {724, 306}}, l.fill, l.ring, float(l.ring_w * 2));
+    }
+    circle(Button::None, 655, 352, 34, nullptr, 0);
+    g_->spark_icon(X(655), Y(352), S(38), theme::text_dim);
 
     // Sticks.
-    for (double cx : {490.0, 820.0}) {
-        ring(cx, 455, 88, faint_ink, 1);
-        circle(Button::None, cx, 455, 68, nullptr, 0);
+    ring(490, 452, 82, ink);
+    ring(822, 452, 82, ink);
+
+    // ---- Back view: shoulder buttons (1) and triggers (2) ----
+    if (pad_back_) {
+        SDL_Rect dst{X(75), Y(900), bbw, bbh};
+        SDL_RenderCopy(p_.renderer(), pad_back_, nullptr, &dst);
+    }
+    frame(430, 945, 450, 192, 10, ink);                 // middle block
+    frame(617, 1020, 76, 38, 6, ink);                   // port
+    g_->text("SPARK", Font::Pixel, 11, X(520), Y(985), theme::text_faint, Align::Center);
+    for (int side = 0; side < 2; ++side) {
+        double x = side == 0 ? 235 : 880;
+        frame(x, 942, 195, 118, 12, ink);                // housing
+        button(side == 0 ? Button::L : Button::R, x + 26, 972, 143, 70, 14, side == 0 ? "L1" : "R1", 12);
+        button(side == 0 ? Button::L2 : Button::R2, x + 26, 1080, 143, 100, 26, side == 0 ? "L2" : "R2", 12);
     }
 
-    // What to do.
+    // ---- What to do (right) ----
+    const int px = 412, pw = 212;
+    g_->round_rect(px, 96, pw, 316, 16, theme::panel);
+    auto wrap = [&](const std::string& text, Font f, int size, int y, Color c) {
+        std::string line;
+        size_t p = 0;
+        int lh = g_->line_height(f, size);
+        while (p <= text.size()) {
+            size_t sp = text.find(' ', p);
+            std::string word = text.substr(p, sp == std::string::npos ? std::string::npos : sp - p);
+            std::string trial = line.empty() ? word : line + " " + word;
+            if (!line.empty() && g_->text_width(trial, f, size) > pw - 32) {
+                g_->text(line, f, size, px + 16, y, c);
+                y += lh;
+                line = word;
+            } else {
+                line = trial;
+            }
+            if (sp == std::string::npos) break;
+            p = sp + 1;
+        }
+        if (!line.empty()) {
+            g_->text(line, f, size, px + 16, y, c);
+            y += lh;
+        }
+        return y;
+    };
+    int y = 116;
     if (!testing) {
-        std::string name = pad_step_name(kPadSteps[pad_step_]);
-        int w1 = g_->text_width("Press ", Font::Heavy, 28), w2 = g_->text_width(name, Font::Heavy, 28);
-        int x0 = kScreenW / 2 - (w1 + w2) / 2;
-        g_->text("Press ", Font::Heavy, 28, x0, 372, theme::text);
-        g_->text(name, Font::Heavy, 28, x0 + w1, 372, theme::accent);
-        if (pad_note_.empty())
-            g_->text(pad_id_.empty() ? "Use the controller you want to set up. Hold any button 2 s to skip one."
-                                     : "Hold any button for 2 seconds to skip one your controller doesn't have.",
-                     Font::Body, 15, kScreenW / 2, 412, theme::text_faint, Align::Center, 600);
+        y = wrap("Press the button you want for", Font::Body, 15, y, theme::text_dim) + 4;
+        y = wrap(pad_step_name(kPadSteps[pad_step_]), Font::Heavy, 26, y, theme::accent) + 10;
+        y = wrap(pad_id_.empty() ? "Use the controller you want to set up."
+                                 : "Hold any button for 2 seconds to skip one your controller doesn't have.",
+                 Font::Body, 14, y, theme::text_faint);
     } else {
-        g_->text("All buttons set", Font::Heavy, 28, kScreenW / 2, 372, green, Align::Center);
-        if (pad_note_.empty())
-            g_->text(mapped(Button::Start) ? "Press anything and it lights up. Start saves; hold B to start over."
-                                           : "Press anything and it lights up. Keyboard Enter saves.",
-                     Font::Body, 15, kScreenW / 2, 412, theme::text_dim, Align::Center, 600);
+        y = wrap("All buttons set", Font::Heavy, 26, y, green) + 8;
+        y = wrap(mapped(Button::Start) ? "Press anything and it lights up. Start saves; hold B to start over."
+                                       : "Press anything and it lights up. Keyboard Enter saves.",
+                 Font::Body, 14, y, theme::text_dim);
     }
-    if (!pad_note_.empty())
-        g_->text(pad_note_, Font::Semi, 16, kScreenW / 2, 412, theme::danger, Align::Center, 600);
+    if (!pad_note_.empty()) wrap(pad_note_, Font::Semi, 14, y + 8, theme::danger);
 
     auto held_b = pad_map_.find(pad_held_);
     bool show_hold = !testing || (held_b != pad_map_.end() && held_b->second == Button::B);
     if (pad_held_ >= 0 && !pad_held_used_ && show_hold) {  // hold-to-skip / start-over progress
         double t = std::min(1.0, since(pad_held_since_) / kPadSkipHold);
-        g_->round_rect(220, 426, 200, 5, 2, theme::line);
-        g_->round_rect(220, 426, std::max(5, int(200 * t)), 5, 2, theme::accent);
+        g_->round_rect(px + 16, 340, pw - 32, 5, 2, theme::line);
+        g_->round_rect(px + 16, 340, std::max(5, int((pw - 32) * t)), 5, 2, theme::accent);
     }
+    // Legend.
+    int lx = px + 16;
+    for (auto [c, name] : {std::pair<Color, const char*>{green, "Set"}, {theme::accent, "Now"}, {theme::line, "To do"}}) {
+        g_->round_rect(lx, 382, 12, 12, 6, c);
+        lx += 18 + g_->text(name, Font::Body, 14, lx + 18, 379, theme::text_dim) + 14;
+    }
+
     if (testing) draw_help({{"Start", "Save"}, {"Hold B", "Start over"}, {"Esc", "Cancel"}});
     else draw_help({{"Hold", "Skip this button"}, {"Esc", "Cancel without saving"}});
 }
