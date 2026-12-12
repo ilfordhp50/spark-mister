@@ -47,6 +47,7 @@ enum class Screen {
     Hotkeys,    // in-game hotkeys: the combos, and changing them
     ArtFinder,  // pick a game's box art from names like it in the collection
     GameInfo,   // a game's details: picture, facts, description (View::system = the game)
+    Search,     // an on-screen keyboard; results as you type
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -218,6 +219,13 @@ private:
     void open_info(int game);
     void handle_info(Button b);
     void draw_info();
+    void open_search();
+    void handle_search(Button b);
+    void draw_search();
+    void update_search();
+    std::string search_q_;
+    int search_key_ = 14;            // the key the frame is on (row * 10 + column)
+    std::vector<int> search_hits_;   // game indexes, best first
     std::vector<std::string> info_lines_;  // the description, wrapped
     int info_lines_game_ = -1;
     void handle_art_finder(Button b);
