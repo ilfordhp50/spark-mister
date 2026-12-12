@@ -4,6 +4,8 @@
 #include "app.h"
 
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 #include <cctype>
 #include <map>
 #include <cstdlib>
@@ -156,6 +158,13 @@ int App::run() {
         }
 
         Screen s = top().screen;
+        if (s != Screen::InGame && s != Screen::Launching &&
+            Clock::now() - net_at_ >= std::chrono::milliseconds(1000)) {
+            sample_net();
+            if (s == Screen::Settings && top().system >= 0 &&
+                std::string(kSetGroups[top().system].name) == "Network")
+                dirty_ = true;
+        }
         if (art_status_shown() && Clock::now() >= next_status_frame_) {
             next_status_frame_ = Clock::now() + std::chrono::milliseconds(120);
             dirty_ = true;
@@ -2172,6 +2181,110 @@ void App::draw_list() {
     }
 }
 
+// ---- Network activity ---------------------------------------------------------
+
+void App::sample_net() {
+    Clock::time_point now = Clock::now();
+    std::ifstream f("/proc/net/dev");
+    std::string line, iface;
+    long long rx = 0, tx = 0, best = -1;
+    while (std::getline(f, line)) {
+        size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        std::string name = line.substr(0, colon);
+        name.erase(0, name.find_first_not_of(' '));
+        if (name == "lo") continue;
+        std::istringstream in(line.substr(colon + 1));
+        long long v[16] = {};
+        for (long long& x : v) in >> x;
+        rx += v[0];
+        tx += v[8];
+        if (v[0] + v[8] > best) best = v[0] + v[8], iface = name;
+    }
+    if (net_rx_ >= 0) {
+        double s = std::chrono::duration<double>(now - net_at_).count();
+        if (s > 0.2 && s < 10)
+            net_history_.push_back({std::max(0.0, (rx - net_rx_) / s), std::max(0.0, (tx - net_tx_) / s)});
+        else net_history_.clear();  // after a game: start the graph again
+        while (net_history_.size() > 60) net_history_.pop_front();
+    }
+    net_rx_ = rx;
+    net_tx_ = tx;
+    net_iface_ = iface;
+    net_at_ = now;
+}
+
+namespace {
+// Bytes a second -> "1.2 Mb/s", as the upload page shows it.
+std::string net_rate(double bps) {
+    double b = bps * 8;
+    char s[32];
+    if (b >= 1e6) std::snprintf(s, sizeof s, b >= 1e8 ? "%.0f Mb/s" : "%.1f Mb/s", b / 1e6);
+    else if (b >= 1e3) std::snprintf(s, sizeof s, "%.0f kb/s", b / 1e3);
+    else std::snprintf(s, sizeof s, "%.0f b/s", b);
+    return s;
+}
+// Bytes -> "1.4 GB"
+std::string net_bytes(long long n) {
+    char s[32];
+    if (n >= 1000000000LL) std::snprintf(s, sizeof s, "%.1f GB", n / 1e9);
+    else if (n >= 1000000) std::snprintf(s, sizeof s, "%.0f MB", n / 1e6);
+    else if (n >= 1000) std::snprintf(s, sizeof s, "%.0f KB", n / 1e3);
+    else std::snprintf(s, sizeof s, "%lld B", n);
+    return s;
+}
+const Color kNetOut = Color::hex(0x5B9DFF);
+}  // namespace
+
+void App::draw_net_panel(int x, int y, int w, int h) {
+    g_->round_rect(x, y, w, h, 14, theme::panel);
+    g_->text("Network activity", Font::Semi, 17, x + 18, y + 12, theme::text_dim);
+    std::string where = net_iface_;
+    if (!web_address_.empty()) where = web_address_.substr(web_address_.find("//") == std::string::npos ? 0 : web_address_.find("//") + 2) + (where.empty() ? "" : " \xC2\xB7 " + where);
+    if (where.empty()) where = "No network";
+    g_->text(where, Font::Body, 15, x + w - 18, y + 14, theme::text_faint, Align::Right, w / 2);
+
+    NetRate last = net_history_.empty() ? NetRate{} : net_history_.back();
+    // In and out, big.
+    const int ny = y + 40;
+    g_->round_rect(x + 18, ny + 8, 10, 10, 5, theme::accent);
+    g_->text("In", Font::Body, 15, x + 34, ny + 4, theme::text_dim);
+    g_->text(net_rate(last.rx), Font::Heavy, 24, x + 18, ny + 24, theme::text);
+    g_->round_rect(x + 168, ny + 8, 10, 10, 5, kNetOut);
+    g_->text("Out", Font::Body, 15, x + 184, ny + 4, theme::text_dim);
+    g_->text(net_rate(last.tx), Font::Heavy, 24, x + 168, ny + 24, theme::text);
+    // What's using it, and the totals.
+    std::string name;
+    std::string what = status_label(&name);
+    if (!what.empty()) what += name.empty() ? "" : " \xC2\xB7 " + name;
+    else if (web_ && web_->running()) what = "Upload page ready";
+    else what = "Nothing running in the background";
+    g_->text(what, Font::Body, 14, x + 18, ny + 62, theme::text_dim, Align::Left, 290);
+    if (net_rx_ >= 0) {
+        g_->text("Since start-up", Font::Body, 14, x + 18, y + h - 44, theme::text_faint);
+        g_->text(net_bytes(net_rx_) + " in \xC2\xB7 " + net_bytes(net_tx_) + " out", Font::Body, 14, x + 18,
+                 y + h - 26, theme::text_faint, Align::Left, 290);
+    }
+
+    // The last minute: in above the middle line, out below, one bar a second.
+    const int gx = x + 320, gw = w - 320 - 18, gy = y + 44, gh = h - 44 - 30;
+    const int mid = gy + gh / 2;
+    g_->rect(gx, mid, gw, 1, theme::line);
+    double top = 1000;  // at least 8 kb/s full scale, so idle looks idle
+    for (const NetRate& r : net_history_) top = std::max(top, std::max(r.rx, r.tx));
+    const int n = 60, bw = std::max(1, gw / n);
+    int i = n - int(net_history_.size());
+    for (const NetRate& r : net_history_) {
+        int bx = gx + i * gw / n;
+        int up = int(r.rx / top * (gh / 2 - 2) + 0.5), dn = int(r.tx / top * (gh / 2 - 2) + 0.5);
+        if (up > 0) g_->rect(bx, mid - up, std::max(1, bw - 1), up, theme::accent);
+        if (dn > 0) g_->rect(bx, mid + 1, std::max(1, bw - 1), dn, kNetOut);
+        ++i;
+    }
+    g_->text("Last minute", Font::Body, 13, gx, gy + gh + 6, theme::text_faint);
+    g_->text("top " + net_rate(top), Font::Body, 13, gx + gw, gy + gh + 6, theme::text_faint, Align::Right);
+}
+
 void App::draw_settings() {
     View& v = top();
     constexpr int kRowStep = 52, kRows = 6;
@@ -2413,6 +2526,10 @@ void App::draw_settings() {
             g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
         }
         if (sel) hint = about;
+    }
+    if (std::string(kSetGroups[v.system].name) == "Network") {
+        int py = kListTop + 4 + kSetRowCount * kRowStep + 6;
+        draw_net_panel(20, py, 600, kListTop + 4 + kRows * kRowStep - 6 - py);
     }
     g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
     bool has_value = row_cycles(rows[v.sel]);
