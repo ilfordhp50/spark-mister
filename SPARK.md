@@ -38,6 +38,8 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 3. **Extras, one at a time:** 1Retro, web upload page, RetroAchievements, setup wizard, and the rest of the list.
 
 ### Stage 2 status (Dec 2026)
+- Works on Casey's MiSTer (first try, no issues): Systems console grid, Controller setup (13 buttons, 8BitDo), Favorites, Themes.
+- Systems screen: "Pick a console" grid, 4 across, console pictures embedded from `assets/consoles` (from the mockups; Game Boy Color from Casey's muOS System Facts Previews pack), maker and year under the name; Arcade uses a plain icon (the pack's Arcade picture is a branded Pac-Man cabinet).
 - Favorites: X (or Y: Main sends a pad's top button as Tab on some pads) on a game toggles it; a small spark marks it in lists; Favorites tile shows the count and opens the list; `spark/favorites.txt` (system id, path).
 - Settings screen (rows with values, ‹ › to change): When Spark starts (Home / All games / Favorites / Last game played), Theme, Start Spark at boot (edits `linux/user-startup.sh` like the script), Box art, Controller setup, Reset controllers, Rescan, Exit, About. Choices in `spark/settings.ini` (unknown keys kept).
 - Controller setup: press Up, Down, Left, Right, A, B, X, Y, L1, R1, L2, R2, Start (hold any button 2 s to skip one), then "Try it out" (buttons light up; Start saves, hold B to start over, keyboard Esc cancels). The first press picks the controller. Layouts in `spark/controllers.ini` by vendor:product. Once a connected controller has a layout, Spark reads all controllers itself (others get the usual evdev layout) and ignores Main's keys; held directions and L/R repeat. Sticks and hats count as directions (half-way threshold).
@@ -45,7 +47,7 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 - Themes: Midnight Amber, Deep Ocean, Neon Arcade, Phosphor, Daylight (palettes from the theme mockup), applied at once.
 - Rig scenario `controller-setup` checks a swapped A/B layout on the real Main.
 - Controller setup drawing: front view + back view (L1/L2, R1/R2) after a controller diagram Casey picked; instructions in a panel on the right.
-- Not done yet: box art download needs checking on hardware (network, certificates, speed); per-system theme/accent options; more controller buttons (Select, L2/R2) aren't used by Spark yet.
+- Not done yet: box art download still needs checking on hardware (network, certificates, speed); per-system theme/accent options; more controller buttons (Select, L2/R2) aren't used by Spark yet.
 
 ### Stage 1 status (Dec 2026)
 Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan: `docs/testing-stage1.md`.
