@@ -1169,13 +1169,13 @@ void App::start_art_downloads() {
     art_->start_downloads(order);
 }
 
-void App::draw_art(const Game& g, int x, int y, int w, int h) {
+void App::draw_art(const Game& g, int x, int y, int w, int h, bool bottom) {
     const ArtImage* art = art_->get(p_.renderer(), g);
     if (!art) return;
     double s = std::min(double(w) / art->w, double(h) / art->h);
     SDL_Rect dst{0, 0, std::max(1, int(art->w * s)), std::max(1, int(art->h * s))};
     dst.x = x + (w - dst.w) / 2;
-    dst.y = y + (h - dst.h) / 2;
+    dst.y = bottom ? y + h - dst.h : y + (h - dst.h) / 2;
     SDL_RenderCopy(p_.renderer(), art->tex, nullptr, &dst);
 }
 
@@ -1950,9 +1950,8 @@ void App::draw_home() {
         const int pic_h = 136;
         const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
         if (art) {
-            g_->round_rect(x, cy, cw, pic_h, 14, theme::bg);
-            g_->rect(x, cy + pic_h - 14, cw, 14, theme::bg);
-            draw_art(gm, x + 7, cy + 4, cw - 14, pic_h - 8);
+            // Centred, standing on the same line in every card.
+            draw_art(gm, x + 8, cy + 8, cw - 16, pic_h - 10, true);
         } else {
             Color band = Color::hex(sys.color);
             g_->round_rect(x, cy, cw, pic_h, 14, band);
@@ -1960,7 +1959,7 @@ void App::draw_home() {
             g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 38, Color::hex(0x0D0E1A, 200), Align::Center);
             g_->text(sys.name, Font::Semi, 15, x + cw / 2, cy + 88, Color::hex(0x0D0E1A, 200), Align::Center, cw - 20);
         }
-        g_->text(gm.title, Font::Semi, 17, x + 14, cy + pic_h + 8, theme::text, Align::Left, cw - 28);
+        g_->text(gm.title, Font::Semi, 17, x + cw / 2, cy + pic_h + 8, theme::text, Align::Center, cw - 24);
     }
 
     // The tiles: three on top, two wider ones below.

@@ -90,7 +90,8 @@ private:
     void pad_setup_close();
     void draw_pad_setup();
     void start_art_downloads();
-    void draw_art(const Game& g, int x, int y, int w, int h);  // fit, centred
+    // bottom: sit the picture on the bottom edge (so a row of them lines up)
+    void draw_art(const Game& g, int x, int y, int w, int h, bool bottom = false);  // fit, centred
 
     void push(View v);
     void pop();
