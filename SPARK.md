@@ -38,10 +38,14 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 3. **Extras, one at a time:** 1Retro, web upload page, RetroAchievements, setup wizard, and the rest of the list.
 
 ### Stage 1 status (Dec 2026)
-Built, not yet tested on hardware. Test plan: `docs/testing-stage1.md`.
+Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan: `docs/testing-stage1.md`.
+- Works on hardware: drawing (4:3, colors correct), launch and return (PSX, SNES, Arcade), Continue playing, B (Main sends no Esc for the 8BitDo's B: Spark reads the pad and falls back after 150 ms), start at boot, Home → game from MiSTer's menu → back to Spark, Home when started from Scripts (Spark reloads menu.rbf first, since Main ignores OSD keys while a script holds tty2).
+- Fixed: freeze when a script ran while Spark was hidden behind MiSTer's menu. Spark now notices (VT change or Main grabbing input), releases the framebuffer and waits; a newer Spark asks an older one to stop (SIGTERM).
+- Log: `spark/spark.log` (+ `.old`) on the SD card, fsynced.
+- Next: cache the game list (first scan after power-on takes ~8 s), a test rig running MiSTer Main's own code with stubbed hardware.
 - Done: splash with safe-mode window (B), 480p home (Continue playing row of 3 + All games / Systems / Favorites (placeholder) / Settings), lists per system and all games (zips read, region tags dimmed), launch via MGL, "Starting…" + "Returning to Spark…", back to the same game in the list, recent.txt, Settings (Rescan, Exit to MiSTer menu, About), autostart toggle, `safe_mode` file, crash wrapper (`spark --release` hands the screen back with F12), single-instance lock, CI build + QEMU smoke test + screenshots, release zip on `v*` tags.
 - Systems: NES, SNES, Genesis, SMS, GB, GBC, GBA, TG16, PSX (.cue/.chd), Neo Geo (.neo only), Atari 2600 (via Atari7800 core + setname, per Zaparoo's catalog — check on hardware), Arcade (`_Arcade/*.mra`).
-- Known gaps: Neo Geo folder/zip romsets; `games/mame` not used (arcade = MRAs); opening Main's OSD from Spark hides Spark until a game is played or F9 pressed; no clock.
+- Known gaps: Neo Geo folder/zip romsets; `games/mame` not used (arcade = MRAs); Settings → Exit to MiSTer menu closes Spark until the next boot or Scripts → spark; no clock.
 - To check on hardware: framebuffer pixel format (Spark reads it from the driver), boot timing, the F9 retry loop at boot, Atari 2600 core choice.
 
 ## Integrations (research done)
