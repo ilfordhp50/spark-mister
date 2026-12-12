@@ -47,6 +47,50 @@ jobs:
           name: spark-mister
           path: dist-out/spark-*-mister.zip
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-binary
+          path: build/mister/spark
+          retention-days: 3
+
+  rig:
+    name: MiSTer test rig
+    needs: mister
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spark-binary
+          path: build/mister
+      - name: Install QEMU and the ARM cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+            qemu-system-arm cpio zstd python3-pil
+          chmod +x build/mister/spark
+      - uses: actions/cache@v4
+        with:
+          path: build/mister-sim/dl
+          key: rig-dl-${{ hashFiles('tools/mister-sim/build.sh') }}
+      # Real MiSTer Main on a pretend FPGA in a VM: see tools/mister-sim/README.md.
+      - name: Build the rig
+        run: tools/mister-sim/build.sh build/mister-sim
+      - name: Scenarios
+        run: |
+          status=0
+          for s in tools/mister-sim/scenarios/*.sh; do
+            tools/mister-sim/run.sh "$s" build/mister/spark build/mister-sim || status=1
+            mkdir -p rig-out/$(basename "$s" .sh)
+            cp build/mister-sim/share/out/*.png build/mister-sim/share/out/*.log rig-out/$(basename "$s" .sh)/ 2>/dev/null || true
+          done
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-screenshots
+          path: rig-out/
+
   desktop:
     name: Desktop + screenshots
     runs-on: ubuntu-24.04

@@ -43,7 +43,7 @@ Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan:
 - Fixed: freeze when a script ran while Spark was hidden behind MiSTer's menu. Spark now notices (VT change or Main grabbing input), releases the framebuffer and waits; a newer Spark asks an older one to stop (SIGTERM).
 - Log: `spark/spark.log` (+ `.old`) on the SD card, fsynced.
 - Game list cached in `spark/games.cache`: home screen after the 1.5 s splash, rescan in the background, applied only when no game list is on screen.
-- Next: a test rig running MiSTer Main's own code with stubbed hardware.
+- Test rig: `tools/mister-sim` runs the real Main on a pretend FPGA in an ARM VM; scenarios for boot → game → return, Scripts → menu button, script while hidden. Runs in CI.
 - Done: splash with safe-mode window (B), 480p home (Continue playing row of 3 + All games / Systems / Favorites (placeholder) / Settings), lists per system and all games (zips read, region tags dimmed), launch via MGL, "Starting…" + "Returning to Spark…", back to the same game in the list, recent.txt, Settings (Rescan, Exit to MiSTer menu, About), autostart toggle, `safe_mode` file, crash wrapper (`spark --release` hands the screen back with F12), single-instance lock, CI build + QEMU smoke test + screenshots, release zip on `v*` tags.
 - Systems: NES, SNES, Genesis, SMS, GB, GBC, GBA, TG16, PSX (.cue/.chd), Neo Geo (.neo only), Atari 2600 (via Atari7800 core + setname, per Zaparoo's catalog — check on hardware), Arcade (`_Arcade/*.mra`).
 - Known gaps: Neo Geo folder/zip romsets; `games/mame` not used (arcade = MRAs); Settings → Exit to MiSTer menu closes Spark until the next boot or Scripts → spark; no clock.
