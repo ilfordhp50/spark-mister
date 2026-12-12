@@ -48,6 +48,7 @@
 #include <cstring>
 #include <ctime>
 #include <map>
+#include <set>
 #include <thread>
 
 namespace spark {
@@ -558,7 +559,9 @@ private:
     struct Device {
         std::string id, name;
         bool pad = false;
-        std::map<int, input_absinfo> abs;  // axis -> range
+        std::map<int, input_absinfo> abs;  // axis -> range, only axes the device has
+        std::set<int> stick_axes;          // Z/RZ axes that rest in the middle: a right stick
+        bool sticks = false;               // has a right stick
         std::map<int, int> axis_dir;       // axis -> -1/0/1, last reported
     };
 
@@ -599,7 +602,7 @@ private:
     void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
         auto emit = [&](int code, bool down) {
             if (capture_) {
-                pad_queue_.push_back({dev.id, dev.name, code, down, dev.abs.count(ABS_RX) > 0 || dev.abs.count(ABS_RY) > 0});
+                pad_queue_.push_back({dev.id, dev.name, code, down, dev.sticks});
                 if (down) std::fprintf(stderr, "spark: setup: %s input %d\n", dev.id.c_str(), code);
                 return;
             }
@@ -629,7 +632,8 @@ private:
             if (e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
                 dir = e.value < 0 ? -1 : e.value > 0 ? 1 : 0;
             } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum &&
-                       (e.code == ABS_Z || e.code == ABS_RZ || e.code == ABS_GAS || e.code == ABS_BRAKE)) {
+                       (e.code == ABS_Z || e.code == ABS_RZ || e.code == ABS_GAS || e.code == ABS_BRAKE) &&
+                       !dev.stick_axes.count(e.code)) {
                 // Analog triggers rest at one end: pressed past half way.
                 dir = e.value > (a->second.minimum + a->second.maximum) / 2 ? 1 : 0;
             } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum) {
@@ -693,13 +697,29 @@ private:
             auto has_key = [&](int k) { return (keys[k / (8 * sizeof(long))] >> (k % (8 * sizeof(long)))) & 1; };
             dev.pad = std::strcmp(name, kMainKeysName) != 0 &&
                       (has_key(BTN_SOUTH) || has_key(BTN_JOYSTICK) || has_key(BTN_TRIGGER));
-            for (int ax : {ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE}) {
+            // EVIOCGABS answers for any axis, so ask which ones exist first.
+            unsigned long absbits[ABS_MAX / (8 * sizeof(long)) + 1] = {};
+            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof absbits), absbits);
+            auto has_abs = [&](int a) { return (absbits[a / (8 * sizeof(long))] >> (a % (8 * sizeof(long)))) & 1; };
+            for (int ax : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_GAS, ABS_BRAKE}) {
                 input_absinfo ai{};
-                if (ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
+                if (has_abs(ax) && ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
             }
+            // Xbox-style pads put the right stick on RX/RY and the triggers on
+            // Z/RZ, resting at the bottom. DirectInput/Switch-style pads (an
+            // 8BitDo in D-input mode) put the right stick on Z/RZ, resting in
+            // the middle.
+            for (int ax : {ABS_Z, ABS_RZ}) {
+                auto a = dev.abs.find(ax);
+                if (a == dev.abs.end() || a->second.maximum <= a->second.minimum) continue;
+                int range = a->second.maximum - a->second.minimum;
+                int mid = (a->second.minimum + a->second.maximum) / 2;
+                if (std::abs(a->second.value - mid) < range / 4) dev.stick_axes.insert(ax);
+            }
+            dev.sticks = dev.abs.count(ABS_RX) || dev.abs.count(ABS_RY) || !dev.stick_axes.empty();
             devices_[path] = dev;
             std::fprintf(stderr, "spark: reading %s \"%s\" (%s%s)\n", path.c_str(), name, ids,
-                         dev.pad ? ", controller" : "");
+                         dev.pad ? (dev.sticks ? ", controller with sticks" : ", controller") : "");
         }
         closedir(d);
     }

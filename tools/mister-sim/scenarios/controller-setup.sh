@@ -28,4 +28,5 @@ sleep 1
 shot 04-home
 grep -q "input 305 -> button 5" /media/fat/spark/spark.log || fail "east button wasn't A"
 grep -q "input 304 -> button 6" /media/fat/spark/spark.log || fail "south button wasn't B"
+grep -q "Sim Pad.*controller with sticks" /media/fat/spark/spark.log || fail "the pad's right stick wasn't seen"
 grep "setup\|controller\|pad 1234" /media/fat/spark/spark.log | tail -20

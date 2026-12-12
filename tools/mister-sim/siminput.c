@@ -35,15 +35,18 @@ static int make_dev(const char* name, int vendor, int product, int pad) {
     if (pad) {
         for (int b = BTN_SOUTH; b <= BTN_THUMBR; ++b) ioctl(fd, UI_SET_KEYBIT, b);
         ioctl(fd, UI_SET_EVBIT, EV_ABS);
-        int axes[] = {ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y};
-        for (int i = 0; i < 4; ++i) {
+        // Like an 8BitDo Pro 2 in D-input mode: left stick on X/Y, right
+        // stick on Z/RZ (resting in the middle), D-pad on the hat.
+        int axes[] = {ABS_Z, ABS_RZ, ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y};
+        for (int i = 0; i < 6; ++i) {
+            int stick = i < 4;
             ioctl(fd, UI_SET_ABSBIT, axes[i]);
             struct uinput_abs_setup a;
             memset(&a, 0, sizeof a);
             a.code = axes[i];
-            a.absinfo.minimum = i < 2 ? 0 : -1;
-            a.absinfo.maximum = i < 2 ? 255 : 1;
-            a.absinfo.value = i < 2 ? 128 : 0;
+            a.absinfo.minimum = stick ? 0 : -1;
+            a.absinfo.maximum = stick ? 255 : 1;
+            a.absinfo.value = stick ? 128 : 0;
             ioctl(fd, UI_ABS_SETUP, &a);
         }
     } else {
