@@ -22,11 +22,12 @@ These are Spark's real 640×480 screens, drawn by the program itself (from a
 pretend SD card). On the MiSTer they're scaled up and shown in 4:3.
 
 No box art had been downloaded yet in these, so games show a coloured tile
-for their system; once art is downloaded it shows in the same places.
+for their system; once art is downloaded it shows in the same places. While
+art downloads, the bottom bar shows which game it's fetching (All games, below).
 
 | Home | All games |
 | --- | --- |
-| ![Home screen with Continue playing and five tiles: All games, Systems, Activity, Favorites, Settings](docs/screenshots/home.png) | ![All games, with a system badge on each game and a preview of the selected one](docs/screenshots/all-games.png) |
+| ![Home screen with Continue playing and five tiles: All games, Systems, Activity, Favorites, Settings](docs/screenshots/home.png) | ![All games, with a system badge on each game, the selected game's picture and play time, and the box art download status at the bottom](docs/screenshots/all-games.png) |
 | **Systems** | **One system** |
 | ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
 | **Activity** | **Favorites** |
@@ -46,9 +47,11 @@ Open the MiSTer's address in a browser on your phone or PC (Settings → Upload
 page shows it, with a PIN). Screenshots from a pretend SD card with made-up
 saves and play history.
 
-| Your games | Network |
+| Your games | One system |
 | --- | --- |
-| ![Your games: search, tick several and remove them together](docs/screenshots/web-games.png) | ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) |
+| ![Your games: a card for each system, with its console picture and game count](docs/screenshots/web-systems.png) | ![A system's games as covers with an A–Z bar; tick several and remove them together](docs/screenshots/web-games.png) |
+| **Network** | |
+| ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) | |
 | **Saves and save states** | **Activity** |
 | ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
 
