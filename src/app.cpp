@@ -31,13 +31,25 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
-const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
-                           SetRow::ResetPads, SetRow::Hotkeys,   SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
-                           SetRow::Exit,      SetRow::About};
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
+// Settings opens on these groups; A goes into one.
+struct SetGroup {
+    const char* name;
+    const char* about;
+    std::vector<SetRow> rows;
+};
+const SetGroup kSetGroups[] = {
+    {"Appearance", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt}},
+    {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
+    {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
+    {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
+    {"Library", "Look for new or removed games.", {SetRow::Rescan}},
+    {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
+};
+constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
-    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt ||
+    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt ||
            r == SetRow::Upload || r == SetRow::UpdateAll;
 }
 
@@ -48,7 +60,6 @@ const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Righ
 constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
 constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
 const Color kSetGreen = Color::hex(0x7BD88F);
-constexpr int kSetRowCount = int(sizeof kSetRows / sizeof kSetRows[0]);
 
 const char* kStartOptions[][2] = {
     {"home", "Home screen"}, {"library", "All games"}, {"favorites", "Favorites"}, {"resume", "Last game played"}};
@@ -96,6 +107,7 @@ int App::run() {
     sync_hotkeys();
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
+    web_->set_art(art_.get());
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
     have_cache_ = lib_.load_cache(p_.spark_dir());
@@ -130,7 +142,7 @@ int App::run() {
             dirty_ = true;
         }
         bool animating = s == Screen::Splash || s == Screen::Launching || s == Screen::Returning ||
-                         (s == Screen::PadSetup && pad_held_ >= 0);
+                         (s == Screen::PadSetup && pad_held_ >= 0) || (s == Screen::ArtFinder && art_find_anim_);
         if (s != Screen::InGame && (dirty_ || animating)) {
             draw();
             p_.present();
@@ -285,6 +297,15 @@ void App::leave_to_mister() {
 // ---------------------------------------------------------------------------
 
 void App::tick() {
+    // Box art finder: a picture was picked, so back to the list, which shows it.
+    if (top().screen == Screen::ArtFinder) {
+        BoxArt::Finder f = art_->finder();
+        if (f.revision != art_find_rev_) {
+            art_find_rev_ = f.revision;
+            dirty_ = true;
+            if (!f.picked.empty()) pop();
+        }
+    }
     // Emergency reset: Select + Start held for 3 s on a controller whose
     // layout went wrong puts it back to the usual layout.
     std::string reset = p_.take_pad_reset();
@@ -430,6 +451,9 @@ void App::handle(Button b) {
         case Screen::Hotkeys:
             handle_hotkeys(b);
             break;
+        case Screen::ArtFinder:
+            handle_art_finder(b);
+            break;
         case Screen::PadSetup:
             // Only keyboards get here while a controller is being set up.
             if (b == Button::B) {
@@ -489,7 +513,7 @@ void App::handle_home(Button b) {
 void App::handle_list(Button b) {
     View& v = top();
     int n = int(v.items.size());
-    if (v.screen == Screen::Systems) {
+    if (v.screen == Screen::Systems && settings_.systems_view != "list") {
         // A grid of cards, kSysCols across.
         switch (b) {
             case Button::Left: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
@@ -520,6 +544,9 @@ void App::handle_list(Button b) {
         case Button::Y:  // pads differ in which top button Main sends as Space or Tab
             if (v.screen == Screen::Games) toggle_favorite();
             return;
+        case Button::Select:
+            if (v.screen == Screen::Games && n > 0) open_art_finder(v.items[v.sel]);
+            return;
         case Button::A:
             if (v.screen == Screen::Systems) open_games(v.items[v.sel]);
             else launch(v.items[v.sel]);
@@ -547,7 +574,24 @@ void App::start_screen() {
 
 void App::handle_settings(Button b) {
     View& v = top();
-    SetRow row = kSetRows[v.sel];
+    if (v.system < 0) {  // the groups
+        switch (b) {
+            case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kSetGroupCount - 1; return;
+            case Button::Down: v.sel = v.sel < kSetGroupCount - 1 ? v.sel + 1 : 0; return;
+            case Button::B: pop(); return;
+            case Button::A:
+            case Button::Right: {
+                View g{Screen::Settings};
+                g.system = v.sel;
+                push(g);
+                return;
+            }
+            default: return;
+        }
+    }
+    const std::vector<SetRow>& rows = kSetGroups[v.system].rows;
+    const int kSetRowCount = int(rows.size());
+    SetRow row = rows[v.sel];
     switch (b) {
         case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kSetRowCount - 1; return;
         case Button::Down: v.sel = v.sel < kSetRowCount - 1 ? v.sel + 1 : 0; return;
@@ -578,6 +622,10 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::SystemsView:
+            settings_.systems_view = settings_.systems_view == "list" ? "icons" : "list";
+            settings_.save(p_.spark_dir());
+            break;
         case SetRow::BootStart: {
             bool on = !boot_start_enabled(p_.root);
             if (!set_boot_start(p_.root, on))
@@ -585,13 +633,19 @@ void App::handle_settings(Button b) {
             std::fprintf(stderr, "spark: start at boot %s\n", on ? "on" : "off");
             break;
         }
-        case SetRow::BoxArt:
-            settings_.box_art = !settings_.box_art;
+        case SetRow::BoxArt: {
+            // Off -> On -> On with best guesses.
+            int cur = !settings_.box_art ? 0 : settings_.art_guess ? 2 : 1;
+            cur = (cur + step + 3) % 3;
+            settings_.box_art = cur > 0;
+            settings_.art_guess = cur == 2;
             settings_.save(p_.spark_dir());
-            std::fprintf(stderr, "spark: box art %s\n", settings_.box_art ? "on" : "off");
+            std::fprintf(stderr, "spark: box art %s\n", cur == 0 ? "off" : cur == 1 ? "on" : "on with best guesses");
+            art_->set_guessing(settings_.art_guess);
             if (settings_.box_art) start_art_downloads();
             else art_->stop_downloads();
             break;
+        }
         case SetRow::ScreenScraper:
             if (b != Button::A) return;
             if (!settings_.box_art) {
@@ -780,12 +834,13 @@ void App::update_web() {
             return o + "\"";
         };
         std::string json = "[";
-        std::map<std::string, std::string> art;
+        std::map<std::string, std::string> art, sys;
         for (int i : lib_.all_sorted()) {
             const Game& g = lib_.games()[i];
             const System& s = Library::systems()[g.system];
             std::string r = rel(g.path);
             art[r] = rel(art_->file_for(g));
+            sys[r] = s.id;
             if (json.size() > 1) json += ",";
             json += "{\"p\":" + js(r) + ",\"t\":" + js(g.title) + ",\"g\":" + js(g.tags) + ",\"s\":" + js(s.name) +
                     ",\"i\":" + js(s.id) + ",\"h\":" + js(s.short_name) + ",\"k\":\"" + [&] {
@@ -795,7 +850,7 @@ void App::update_web() {
                     }() + "\"}";
         }
         json += "]";
-        web_->set_games(std::move(json), std::move(art));
+        web_->set_games(std::move(json), std::move(art), std::move(sys));
     }
     if (activity_.revision() != web_activity_rev_) {
         web_activity_rev_ = activity_.revision();
@@ -863,6 +918,7 @@ void App::update_web() {
 
 void App::start_art_downloads() {
     if (!settings_.box_art) return;
+    art_->set_guessing(settings_.art_guess);
     // What the player sees first: recent games, favorites, then the rest.
     std::vector<const Game*> order;
     for (int i : lib_.recent()) order.push_back(&lib_.games()[i]);
@@ -994,6 +1050,154 @@ void App::hotkeys_tick() {
         hk_note_ = "Nothing changed.";
         hotkeys_record_end();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Box art finder
+// ---------------------------------------------------------------------------
+
+void App::open_art_finder(int game) {
+    const Game& g = lib_.games()[game];
+    const System& s = Library::systems()[g.system];
+    if (!settings_.box_art) {
+        show_message("Box art is off", "Turn it on in Settings \xE2\x86\x92 Appearance \xE2\x86\x92 Box art first.");
+        return;
+    }
+    if (!BoxArt::libretro_system(s.id)) {
+        show_message("No box art for " + s.name, "The libretro collection has no pictures for this system yet.");
+        return;
+    }
+    View v(Screen::ArtFinder);
+    v.system = game;
+    push(v);
+    art_->finder_lookup(s.id, g.path);
+    art_find_rev_ = art_->finder().revision;
+    art_find_has_ = art_->has_art(s.id, g.path);
+    std::fprintf(stderr, "spark: box art finder: %s\n", g.title.c_str());
+}
+
+void App::handle_art_finder(Button b) {
+    View& v = top();
+    const Game& g = lib_.games()[v.system];
+    const std::string& sid = Library::systems()[g.system].id;
+    BoxArt::Finder f = art_->finder();
+    int n = int(f.results.size());
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up: if (n) v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
+        case Button::Down: if (n) v.sel = v.sel < n - 1 ? v.sel + 1 : 0; break;
+        case Button::Left:
+        case Button::L: v.sel = std::max(0, v.sel - kListRows); break;
+        case Button::Right:
+        case Button::R: if (n) v.sel = std::min(n - 1, v.sel + kListRows); break;
+        case Button::A:
+            if (n && !f.busy) art_->finder_pick(sid, g.path, f.results[v.sel].name);
+            return;
+        case Button::X:
+            if (art_find_has_ && !f.busy) {
+                art_->finder_clear(sid, g.path);
+                pop();
+            }
+            return;
+        default: return;
+    }
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + kListRows) v.top = v.sel - kListRows + 1;
+}
+
+void App::draw_art_finder() {
+    View& v = top();
+    const Game& g = lib_.games()[v.system];
+    const System& s = Library::systems()[g.system];
+    BoxArt::Finder f = art_->finder();
+    art_find_anim_ = f.busy != 0;
+    draw_header(g.title, "Box art \xC2\xB7 " + s.short_name);
+    int n = int(f.results.size());
+    if (f.busy == 1 || (!n && !f.error.empty())) {
+        int cy = kListTop + 150;
+        if (f.busy == 1) {
+            g_->spinner(kScreenW / 2, cy, 14, since(started_), theme::accent);
+            g_->text("Looking for names like this one in the collection\xE2\x80\xA6", Font::Semi, 18, kScreenW / 2, cy + 34,
+                     theme::text_dim, Align::Center, 580);
+            g_->text("The first time for a system, its list of names is downloaded.", Font::Body, 15, kScreenW / 2,
+                     cy + 62, theme::text_faint, Align::Center, 580);
+        } else {
+            g_->text(f.error, Font::Semi, 18, kScreenW / 2, cy, theme::text_dim, Align::Center, 580);
+        }
+        if (art_find_has_) draw_help({{"X", "No box art"}, {"B", "Back"}});
+        else draw_help({{"B", "Back"}});
+        return;
+    }
+    if (v.sel >= n) v.sel = std::max(0, n - 1);
+
+    // The highlighted name's picture, on the right.
+    const int px = 446, pw = 174, py = kListTop, ph = kListRows * kRowH - 4;
+    g_->round_rect(px, py, pw, ph, 14, theme::panel);
+    if (n) {
+        if (v.sel + 1 < n) art_->preview(p_.renderer(), s.id, f.results[v.sel + 1].name, nullptr);
+        bool failed = false;
+        const ArtImage* img = art_->preview(p_.renderer(), s.id, f.results[v.sel].name, &failed);
+        const int bw = pw - 20, bh = ph - 70;
+        if (img) {
+            double sc = std::min(double(bw) / img->w, double(bh) / img->h);
+            int aw = std::max(1, int(img->w * sc)), ah = std::max(1, int(img->h * sc));
+            SDL_Rect dst{px + (pw - aw) / 2, py + 10 + (bh - ah) / 2, aw, ah};
+            SDL_RenderCopy(p_.renderer(), img->tex, nullptr, &dst);
+        } else if (failed) {
+            g_->text("No picture", Font::Semi, 16, px + pw / 2, py + 10 + bh / 2 - 10, theme::text_faint, Align::Center);
+        } else {
+            art_find_anim_ = true;
+            g_->spinner(px + pw / 2, py + 10 + bh / 2, 10, since(started_), theme::accent);
+        }
+    }
+    g_->text(art_find_has_ ? "Has box art now" : "No box art yet", Font::Body, 14, px + pw / 2, py + ph - 48,
+             theme::text_faint, Align::Center, pw - 16);
+    g_->text(s.name, Font::Semi, 14, px + pw / 2, py + ph - 28, theme::text_dim, Align::Center, pw - 16);
+
+    // The names, best match first.
+    const int row_w = 404;
+    for (int row = 0; row < kListRows && v.top + row < n; ++row) {
+        int i = v.top + row;
+        int y = kListTop + row * kRowH;
+        bool sel = i == v.sel;
+        if (sel) {
+            g_->round_rect(20, y, row_w, kRowH - 4, 10, theme::panel_hi);
+            g_->round_rect(20, y + 8, 4, kRowH - 20, 2, theme::accent);
+        }
+        const std::string& name = f.results[i].name;
+        size_t cut = name.find(" (");
+        std::string title = name.substr(0, cut), tags = cut == std::string::npos ? "" : name.substr(cut + 1);
+        int right_edge = 20 + row_w - 14;
+        if (f.results[i].same_title) {
+            int bw = g_->text_width("Same name", Font::Heavy, 12) + 14;
+            g_->round_rect(right_edge - bw, y + 10, bw, 18, 6, theme::accent);
+            g_->text("Same name", Font::Heavy, 12, right_edge - bw / 2, y + 10 + (18 - g_->line_height(Font::Heavy, 12)) / 2,
+                     theme::bg, Align::Center);
+            right_edge -= bw + 10;
+        }
+        int ty = y + (kRowH - 4 - g_->line_height(Font::Semi, 18)) / 2;
+        int w = g_->text(title, Font::Semi, 18, 38, ty, sel ? theme::text : theme::text_dim, Align::Left, right_edge - 38);
+        if (!tags.empty() && 38 + w + 8 < right_edge - 30)
+            g_->text(tags, Font::Body, 15, 38 + w + 8, ty + 2, theme::text_faint, Align::Left, right_edge - (38 + w + 8));
+    }
+    if (n > kListRows) {
+        int track = kListRows * kRowH - 4;
+        int h = std::max(24, track * kListRows / n);
+        int y = kListTop + (track - h) * v.top / std::max(1, n - kListRows);
+        g_->round_rect(432, kListTop, 4, track, 2, theme::line);
+        g_->round_rect(432, y, 4, h, 2, theme::text_faint);
+    }
+    if (f.busy == 2) {
+        art_find_anim_ = true;
+        g_->round_rect(170, 190, 300, 80, 16, theme::panel_hi);
+        g_->round_frame(170, 190, 300, 80, 16, 2, theme::accent);
+        g_->spinner(206, 230, 10, since(started_), theme::accent);
+        g_->text("Downloading this picture\xE2\x80\xA6", Font::Semi, 17, 228, 220, theme::text);
+    } else if (!f.error.empty()) {
+        g_->text(f.error, Font::Body, 15, 28, kHelpY - 26, theme::accent, Align::Left, 584);
+    }
+    if (art_find_has_) draw_help({{"A", "Use this"}, {"X", "No box art"}, {"B", "Back"}});
+    else draw_help({{"A", "Use this"}, {"B", "Back"}});
 }
 
 void App::draw_hotkeys() {
@@ -1384,6 +1588,7 @@ void App::draw() {
         case Screen::Activity: draw_activity(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
+        case Screen::ArtFinder: draw_art_finder(); break;
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
         case Screen::InGame: {
@@ -1438,7 +1643,7 @@ void App::draw_art_status() {
     if (name.empty()) return;
     const int right = kScreenW - 24, y = kHelpY + 11;
     int avail = right - (help_end_ + 24);
-    const std::string label = "Box art";
+    const std::string label = art_->guessing_now() ? "Best guess" : "Box art";
     int lw = g_->text_width(label, Font::Semi, 15);
     if (avail < 22 + lw) return;
     int sep = g_->text_width(" \xC2\xB7 ", Font::Body, 15);
@@ -1588,7 +1793,7 @@ void App::draw_systems() {
 
 void App::draw_list() {
     View& v = top();
-    if (v.screen == Screen::Systems) return draw_systems();
+    if (v.screen == Screen::Systems && settings_.systems_view != "list") return draw_systems();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
     std::string title = sys_list                       ? "Systems"
@@ -1693,14 +1898,49 @@ void App::draw_list() {
     if (sys_list) draw_help({{"A", "Open"}, {"B", "Back"}});
     else {
         bool fav = !v.items.empty() && lib_.is_favorite(lib_.games()[v.items[v.sel]]);
-        draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"L1/R1", "Page"}});
+        if (settings_.box_art)
+            draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Select", "Box art"}, {"L1/R1", "Page"}});
+        else
+            draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"L1/R1", "Page"}});
     }
 }
 
 void App::draw_settings() {
     View& v = top();
-    draw_header("Settings", "");
     constexpr int kRowStep = 52, kRows = 6;
+    if (v.system < 0) {  // the groups, each with a short summary
+        draw_header("Settings", "");
+        for (int g = 0; g < kSetGroupCount; ++g) {
+            int y = kListTop + 4 + g * kRowStep;
+            bool sel = v.sel == g;
+            std::string value;
+            switch (g) {
+                case 0:
+                    for (auto& t : theme::all())
+                        if (settings_.theme == t.id) value = t.name;
+                    break;
+                case 1:
+                    for (auto& o : kStartOptions)
+                        if (settings_.start_with == o[0]) value = o[1];
+                    break;
+                case 2: value = settings_.hotkeys ? "Hotkeys on" : "Hotkeys off"; break;
+                case 3: value = !settings_.web ? "Upload page off" : web_->running() && !web_address_.empty() ? web_address_ : ""; break;
+                case 4: value = plural(int(lib_.games().size()), "game", "games"); break;
+                case 5: value = "Version " SPARK_VERSION; break;
+            }
+            g_->round_rect(20, y, 600, 44, 12, sel ? theme::panel_hi : theme::panel);
+            if (sel) g_->round_frame(20, y, 600, 44, 12, 2, theme::accent);
+            int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
+            g_->text(kSetGroups[g].name, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
+            g_->text(value + "  \xE2\x80\xBA", Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right, 360);
+        }
+        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+        draw_help({{"A", "Open"}, {"B", "Back"}});
+        return;
+    }
+    const std::vector<SetRow>& rows = kSetGroups[v.system].rows;
+    const int kSetRowCount = int(rows.size());
+    draw_header(std::string("Settings \xC2\xB7 ") + kSetGroups[v.system].name, "");
     if (v.sel < v.top) v.top = v.sel;
     if (v.sel >= v.top + kRows) v.top = v.sel - kRows + 1;
     bool boot_on = boot_start_enabled(p_.root);
@@ -1710,7 +1950,7 @@ void App::draw_settings() {
         int y = kListTop + 4 + r * kRowStep;
         bool sel = v.sel == i;
         std::string label, value, about;
-        switch (kSetRows[i]) {
+        switch (rows[i]) {
             case SetRow::StartWith:
                 label = "When Spark starts";
                 for (auto& o : kStartOptions)
@@ -1724,6 +1964,12 @@ void App::draw_settings() {
                     if (settings_.theme == t.id) value = t.name;
                 about = "Colours for every screen. Left and Right to try them.";
                 break;
+            case SetRow::SystemsView:
+                label = "Systems view";
+                value = settings_.systems_view == "list" ? "List" : "Icons";
+                about = settings_.systems_view == "list" ? "Systems as a plain list with game counts."
+                                                         : "Systems as console pictures.";
+                break;
             case SetRow::BootStart:
                 label = "Start Spark at boot";
                 value = boot_on ? "On" : "Off";
@@ -1732,15 +1978,21 @@ void App::draw_settings() {
                 break;
             case SetRow::BoxArt:
                 label = "Box art";
-                value = settings_.box_art ? "On" : "Off";
+                value = !settings_.box_art ? "Off" : settings_.art_guess ? "Best guess" : "On";
                 if (!settings_.box_art) about = "Off: lists show names only.";
+                else if (art_->guessing_now())
+                    about = "Trying close names for games without box art\xE2\x80\xA6 " + std::to_string(art_->guessed()) + " found so far.";
                 else if (art_->offline())
                     about = "Can\xE2\x80\x99t reach the internet (error " + std::to_string(art_->last_error()) + "): box art downloads when it can.";
                 else if (art_->downloading())
                     about = "Downloading box art\xE2\x80\xA6 " + std::to_string(art_->downloaded()) + " found, " +
                             std::to_string(art_->missing()) + " not in the collection" +
                             (art_->last_error() ? " (network error " + std::to_string(art_->last_error()) + ")" : "") + ".";
-                else about = "Pictures from the libretro thumbnail collection, saved in spark/boxart.";
+                else if (settings_.art_guess)
+                    about = "Also the closest sure match when a name isn\xE2\x80\x99t exact" +
+                            std::string(art_->guessed() ? " (" + std::to_string(art_->guessed()) + " so far)" : "") +
+                            ". Select on a game: pick one.";
+                else about = "From the libretro collection. In a game list, Select picks a picture.";
                 break;
             case SetRow::ScreenScraper: {
                 label = "ScreenScraper";
@@ -1868,15 +2120,15 @@ void App::draw_settings() {
         int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
         g_->text(label, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
         if (!value.empty()) {
-            bool cycles = row_cycles(kSetRows[i]) || kSetRows[i] == SetRow::Hotkeys;
+            bool cycles = row_cycles(rows[i]) || rows[i] == SetRow::Hotkeys;
             std::string shown = sel && cycles ? "\xE2\x80\xB9  " + value + "  \xE2\x80\xBA" : value;  // ‹ value ›
             g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
         }
         if (sel) hint = about;
     }
     g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
-    bool has_value = row_cycles(kSetRows[v.sel]);
-    if (kSetRows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
+    bool has_value = row_cycles(rows[v.sel]);
+    if (rows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
     else if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
     else draw_help({{"A", "Select"}, {"B", "Back"}});
 }

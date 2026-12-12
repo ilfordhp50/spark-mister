@@ -26,7 +26,7 @@ mkdir -p "$T/sd/spark" "$T/sd/Scripts"
 echo "old script" > "$T/sd/Scripts/spark.sh"
 printf '[distribution_mister]\ndb_url = https://example.invalid/db.json.zip\n' > "$T/sd/downloader.ini"
 export SPARK_UPDATE_BASE="http://127.0.0.1:$PORT/db" SPARK_ART_BASE=http://127.0.0.1:1 SPARK_WEB_PORT=0
-nav="right,down,a,down,down,down,down,down,down,down,down,down,down"   # Settings > Updates (11th row)
+nav="right,down,a,down,down,down,down,down,a"   # Settings > System > Updates
 
 # A tampered file: nothing may change.
 cp "$T/rel/assets/spark--README.txt" "$T/good"
@@ -54,9 +54,9 @@ grep -q 'spark_mister' "$T/sd/downloader.ini" && fail "not removed from download
 grep -q '^\[distribution_mister\]' "$T/sd/downloader.ini" || fail "other database lost"
 # Uninstall: B on the question keeps everything; A removes Spark only.
 echo "other" > "$T/sd/Scripts/update_all.sh"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,a,b" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,a,b" > "$T/run.log" 2>&1 || true
 test -d "$T/sd/spark" || fail "B on the question uninstalled"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,a,a" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,a,a" > "$T/run.log" 2>&1 || true
 test -e "$T/sd/spark" && fail "spark folder still there"
 test -e "$T/sd/Scripts/spark.sh" && fail "Scripts/spark.sh still there"
 test -s "$T/sd/Scripts/update_all.sh" || fail "another script was removed"

@@ -55,7 +55,7 @@ public:
         static const std::pair<const char*, Button> names[] = {
             {"up", Button::Up}, {"down", Button::Down}, {"left", Button::Left}, {"right", Button::Right},
             {"a", Button::A},   {"b", Button::B},       {"x", Button::X},       {"y", Button::Y},
-            {"l", Button::L},   {"r", Button::R},       {"start", Button::Start}};
+            {"l", Button::L},   {"r", Button::R},       {"start", Button::Start}, {"select", Button::Select}};
         // "pad304" taps raw controller input 304, "paddown304"/"padup304"
         // press and release it (for holds). Seen by controller setup, or
         // mapped through a saved layout.
