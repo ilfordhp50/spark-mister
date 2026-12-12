@@ -11,6 +11,7 @@
 
 #include <list>
 #include <string>
+#include <vector>
 #include <unordered_map>
 
 namespace spark {
@@ -23,17 +24,27 @@ struct Color {
     Color with_alpha(uint8_t na) const { return {r, g, b, na}; }
 };
 
-// Midnight Amber, from the mockups.
+// The colours of the current theme (Settings > Theme). Midnight Amber, from
+// the mockups, until apply() picks another.
 namespace theme {
-constexpr Color bg = Color::hex(0x0D0E1A);
-constexpr Color panel = Color::hex(0x161829);
-constexpr Color panel_hi = Color::hex(0x1D1F36);
-constexpr Color line = Color::hex(0x2A2D48);
-constexpr Color accent = Color::hex(0xFFB547);
-constexpr Color text = Color::hex(0xF2F3FA);
-constexpr Color text_dim = Color::hex(0x9A9DBD);
-constexpr Color text_faint = Color::hex(0x5D6085);
-constexpr Color danger = Color::hex(0xFF6B6B);
+inline Color bg = Color::hex(0x0D0E1A);
+inline Color panel = Color::hex(0x161829);
+inline Color panel_hi = Color::hex(0x1D1F36);
+inline Color line = Color::hex(0x2A2D48);
+inline Color accent = Color::hex(0xFFB547);
+inline Color on_accent = Color::hex(0x0D0E1A);  // text drawn on the accent colour
+inline Color text = Color::hex(0xF2F3FA);
+inline Color text_dim = Color::hex(0x9A9DBD);
+inline Color text_faint = Color::hex(0x5D6085);
+inline Color danger = Color::hex(0xFF6B6B);
+
+struct Info {
+    const char* id;    // kept in settings.ini
+    const char* name;  // shown in Settings
+};
+const std::vector<Info>& all();
+// Switches to the theme with this id; unknown ids get Midnight Amber.
+void apply(const std::string& id);
 }  // namespace theme
 
 enum class Font { Body, Semi, Heavy, Pixel };
@@ -58,6 +69,15 @@ public:
              Align align = Align::Left, int max_w = 0);
     int text_width(const std::string& s, Font f, int size);
     int line_height(Font f, int size);
+
+    // A filled outline (closed polygon, any shape) with a border, drawn at
+    // twice the size and shrunk so the edges are smooth. The caller owns
+    // the texture; it is w x h.
+    SDL_Texture* shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color fill, Color border, float border_w);
+    // Several outlines merged into one silhouette: borders where they meet
+    // are hidden, so only the outside edge is drawn.
+    SDL_Texture* shapes(const std::vector<std::vector<SDL_FPoint>>& polys, int w, int h, Color fill, Color border,
+                        float border_w);
 
     // The four-point spark, centred on (cx, cy).
     void spark_icon(int cx, int cy, int size, Color c);

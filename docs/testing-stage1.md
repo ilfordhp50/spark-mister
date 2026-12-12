@@ -1,7 +1,7 @@
 # Testing Stage 1 on the MiSTer
 
 Small steps, each one on its own. If a step goes wrong, stop there and send
-`/tmp/spark.log` (it's on the MiSTer; over SSH: `cat /tmp/spark.log`).
+`spark/spark.log` from the SD card (`spark.log.old` is the run before).
 
 ## 0. Get the files on the card
 

@@ -23,9 +23,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends g++-arm-linux-gnueabihf qemu-user zip
 
       - name: Build
+        env:
+          # ScreenScraper developer key for Spark, if the repository has one.
+          SS_DEVID: ${{ secrets.SS_DEVID }}
+          SS_DEVPASSWORD: ${{ secrets.SS_DEVPASSWORD }}
         run: |
           cmake -S . -B build/mister -DSPARK_PLATFORM=mister \
-                -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
+                -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake \
+                -DSPARK_SS_DEVID="$SS_DEVID" -DSPARK_SS_DEVPASSWORD="$SS_DEVPASSWORD"
           cmake --build build/mister -j"$(nproc)"
           file build/mister/spark
 
@@ -47,6 +52,50 @@ jobs:
           name: spark-mister
           path: dist-out/spark-*-mister.zip
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-binary
+          path: build/mister/spark
+          retention-days: 3
+
+  rig:
+    name: MiSTer test rig
+    needs: mister
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spark-binary
+          path: build/mister
+      - name: Install QEMU and the ARM cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+            qemu-system-arm cpio zstd python3-pil
+          chmod +x build/mister/spark
+      - uses: actions/cache@v4
+        with:
+          path: build/mister-sim/dl
+          key: rig-dl-${{ hashFiles('tools/mister-sim/build.sh') }}
+      # Real MiSTer Main on a pretend FPGA in a VM: see tools/mister-sim/README.md.
+      - name: Build the rig
+        run: tools/mister-sim/build.sh build/mister-sim
+      - name: Scenarios
+        run: |
+          status=0
+          for s in tools/mister-sim/scenarios/*.sh; do
+            tools/mister-sim/run.sh "$s" build/mister/spark build/mister-sim || status=1
+            mkdir -p rig-out/$(basename "$s" .sh)
+            cp build/mister-sim/share/out/*.png build/mister-sim/share/out/*.log rig-out/$(basename "$s" .sh)/ 2>/dev/null || true
+          done
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-screenshots
+          path: rig-out/
+
   desktop:
     name: Desktop + screenshots
     runs-on: ubuntu-24.04
@@ -60,12 +109,20 @@ jobs:
         run: |
           cmake -S . -B build/desktop -DSPARK_PLATFORM=desktop
           cmake --build build/desktop -j"$(nproc)"
+      - name: ScreenScraper (pretend server)
+        run: tools/test-screenscraper.sh build/desktop/spark
+      - name: Upload page
+        run: tools/test-web.sh build/desktop/spark
+      - name: Play history
+        run: tools/test-activity.sh build/desktop/spark
+      - name: Updates (pretend release)
+        run: tools/test-updates.sh build/desktop/spark
       - name: Screenshots
         run: |
           tools/make-fake-sd.sh "$RUNNER_TEMP/sd"
           mkdir -p shots
           build/desktop/spark --headless --root "$RUNNER_TEMP/sd" --keys \
-            "shot:shots/1-home.bmp,a,shot:shots/2-all-games.bmp,down,down,a,wait,wait,wait,b,up,shot:shots/3-continue.bmp,down,right,a,shot:shots/4-systems.bmp,down,a,shot:shots/5-snes.bmp"
+            "shot:shots/1-home.bmp,a,shot:shots/2-all-games.bmp,down,down,a,wait,wait,wait,b,up,shot:shots/3-continue.bmp,down,right,a,shot:shots/4-systems.bmp,right,a,shot:shots/5-snes.bmp"
           for f in shots/*.bmp; do convert "$f" "${f%.bmp}.png" && rm "$f"; done
       - uses: actions/upload-artifact@v4
         with:
@@ -80,12 +137,40 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: spark-mister
+      - name: Check the version
+        run: |
+          v=$(sed -n 's/^project(spark VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match the version in CMakeLists.txt ($v)"; exit 1
+          fi
+      # The files of the zip, one by one, plus the database update_all and
+      # Spark's own Settings > Updates read (see src/updates.h).
+      - name: Make the update database
+        run: |
+          mkdir stage && unzip -q spark-*-mister.zip -d stage
+          git fetch -q origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" || true
+          notes=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")
+          [ "$notes" = "$(git log -1 --format=%s)" ] && notes=""
+          python3 tools/make-db.py stage "${GITHUB_REF_NAME#v}" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" rel --notes "$notes"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" spark-*-mister.zip \
+          gh release create "$GITHUB_REF_NAME" spark-*-mister.zip rel/assets/* \
             --repo "$GITHUB_REPOSITORY" --title "Spark $GITHUB_REF_NAME" --generate-notes
+      # Last, so update_all only sees a version whose files are up.
+      - name: Publish the update database (branch "db")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd rel/db
+          git init -q -b db
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Spark $GITHUB_REF_NAME"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/$GITHUB_REPOSITORY.git" db

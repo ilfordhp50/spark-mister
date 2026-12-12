@@ -203,8 +203,74 @@ void Library::scan() {
         if (la != lb) return la < lb;
         return a.tags < b.tags;
     });
-    games_ = std::move(found);
+    pending_ = std::move(found);
+    has_pending_ = true;
     scanning_ = false;
+}
+
+bool Library::apply_scan() {
+    if (scanning_ || !has_pending_) return false;
+    has_pending_ = false;
+    bool same = pending_.size() == games_.size() &&
+                std::equal(pending_.begin(), pending_.end(), games_.begin(), [](const Game& a, const Game& b) {
+                    return a.path == b.path && a.system == b.system;
+                });
+    games_ = std::move(pending_);
+    pending_.clear();
+    return !same;
+}
+
+namespace {
+constexpr const char* kCacheHeader = "spark-games 1";
+}
+
+bool Library::load_cache(const std::string& spark_dir) {
+    std::ifstream f(spark_dir + "/games.cache");
+    std::string line;
+    if (!f || !std::getline(f, line) || line != kCacheHeader) return false;
+    std::unordered_map<std::string, int> sys_by_id;
+    for (int i = 0; i < int(systems().size()); ++i) sys_by_id[systems()[i].id] = i;
+    std::vector<Game> out;
+    while (std::getline(f, line)) {
+        // system id \t ext \t path \t title \t tags
+        std::vector<std::string> col;
+        size_t start = 0;
+        for (;;) {
+            size_t tab = line.find('\t', start);
+            col.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+            if (tab == std::string::npos) break;
+            start = tab + 1;
+        }
+        if (col.size() != 5) continue;
+        auto it = sys_by_id.find(col[0]);
+        if (it == sys_by_id.end()) continue;
+        Game g;
+        g.system = it->second;
+        g.ext = col[1];
+        g.path = col[2];
+        g.title = col[3];
+        g.tags = col[4];
+        out.push_back(std::move(g));
+    }
+    if (out.empty()) return false;
+    games_ = std::move(out);
+    return true;
+}
+
+void Library::save_cache(const std::string& spark_dir) const {
+    mkdir(spark_dir.c_str(), 0755);
+    std::string tmp = spark_dir + "/games.cache.new";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        f << kCacheHeader << '\n';
+        for (const auto& g : games_) {
+            auto bad = [](const std::string& s) { return s.find_first_of("\t\n") != std::string::npos; };
+            if (bad(g.path) || bad(g.title) || bad(g.tags)) continue;
+            f << systems()[g.system].id << '\t' << g.ext << '\t' << g.path << '\t' << g.title << '\t' << g.tags << '\n';
+        }
+        if (!f) return;
+    }
+    std::rename(tmp.c_str(), (spark_dir + "/games.cache").c_str());
 }
 
 std::vector<int> Library::games_for(int system) const {
@@ -275,14 +341,65 @@ std::string Library::prepare_launch(const Game& g, const std::string& temp_dir, 
     return out;
 }
 
-void Library::load_recent(const std::string& spark_dir) {
-    recent_.clear();
-    std::ifstream f(spark_dir + "/recent.txt");
+namespace {
+using Entries = std::vector<std::pair<std::string, std::string>>;
+
+Entries read_entries(const std::string& path) {
+    Entries out;
+    std::ifstream f(path);
     std::string line;
     while (std::getline(f, line)) {
         size_t tab = line.find('\t');
-        if (tab != std::string::npos) recent_.emplace_back(line.substr(0, tab), line.substr(tab + 1));
+        if (tab != std::string::npos) out.emplace_back(line.substr(0, tab), line.substr(tab + 1));
     }
+    return out;
+}
+
+// Written to a new file and renamed, so a power cut never leaves half a list.
+void write_entries(const std::string& spark_dir, const std::string& name, const Entries& entries) {
+    mkdir(spark_dir.c_str(), 0755);
+    std::string tmp = spark_dir + "/" + name + ".new";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        for (const auto& e : entries) f << e.first << '\t' << e.second << '\n';
+        if (!f) return;
+    }
+    std::rename(tmp.c_str(), (spark_dir + "/" + name).c_str());
+}
+}  // namespace
+
+void Library::load_recent(const std::string& spark_dir) { recent_ = read_entries(spark_dir + "/recent.txt"); }
+
+void Library::load_favorites(const std::string& spark_dir) {
+    favorites_ = read_entries(spark_dir + "/favorites.txt");
+}
+
+bool Library::is_favorite(const Game& g) const {
+    for (const auto& f : favorites_)
+        if (f.second == g.path) return true;
+    return false;
+}
+
+bool Library::toggle_favorite(const Game& g, const std::string& spark_dir) {
+    bool was = is_favorite(g);
+    if (was)
+        favorites_.erase(std::remove_if(favorites_.begin(), favorites_.end(),
+                                        [&](const auto& f) { return f.second == g.path; }),
+                         favorites_.end());
+    else
+        favorites_.emplace_back(systems()[g.system].id, g.path);
+    write_entries(spark_dir, "favorites.txt", favorites_);
+    return !was;
+}
+
+std::vector<int> Library::favorites() const {
+    std::vector<int> out;
+    if (favorites_.empty()) return out;
+    std::unordered_map<std::string, bool> fav;
+    for (const auto& f : favorites_) fav[f.second] = true;
+    for (int i = 0; i < int(games_.size()); ++i)  // games_ is sorted by title
+        if (fav.count(games_[i].path)) out.push_back(i);
+    return out;
 }
 
 void Library::add_recent(const Game& g, const std::string& spark_dir) {
@@ -292,14 +409,7 @@ void Library::add_recent(const Game& g, const std::string& spark_dir) {
                   recent_.end());
     recent_.insert(recent_.begin(), {id, g.path});
     if (recent_.size() > 20) recent_.resize(20);
-
-    mkdir(spark_dir.c_str(), 0755);
-    std::string tmp = spark_dir + "/recent.txt.new";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        for (const auto& r : recent_) f << r.first << '\t' << r.second << '\n';
-    }
-    std::rename(tmp.c_str(), (spark_dir + "/recent.txt").c_str());
+    write_entries(spark_dir, "recent.txt", recent_);
 }
 
 std::vector<int> Library::recent() const {
