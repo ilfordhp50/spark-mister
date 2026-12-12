@@ -119,6 +119,8 @@ jobs:
         run: tools/test-hotkeys.sh build/desktop/spark
       - name: Box art finder (name matching)
         run: tools/test-artmatch.sh
+      - name: Composed box art (cartridges, discs, flags)
+        run: tools/test-artcompose.sh
       - name: Box art finder (pretend collection)
         run: tools/test-artfinder.sh build/desktop/spark
       - name: Updates (pretend release)

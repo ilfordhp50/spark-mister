@@ -31,7 +31,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -39,7 +39,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt}},
+    {"Appearance", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
@@ -49,7 +49,7 @@ const SetGroup kSetGroups[] = {
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
-    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt ||
+    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll;
 }
 
@@ -108,6 +108,7 @@ int App::run() {
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
+    art_->set_composed(settings_.art_composed);
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
     have_cache_ = lib_.load_cache(p_.spark_dir());
@@ -624,6 +625,11 @@ void App::handle_settings(Button b) {
         }
         case SetRow::SystemsView:
             settings_.systems_view = settings_.systems_view == "list" ? "icons" : "list";
+            settings_.save(p_.spark_dir());
+            break;
+        case SetRow::ArtStyle:
+            settings_.art_composed = !settings_.art_composed;
+            art_->set_composed(settings_.art_composed);
             settings_.save(p_.spark_dir());
             break;
         case SetRow::BootStart: {
@@ -1684,14 +1690,21 @@ void App::draw_home() {
         bool focus = home_area_ == 0 && home_card_ == i;
         if (focus) g_->round_frame(x - 5, cy - 5, cw + 10, ch + 10, 18, 3, theme::accent);
         g_->round_rect(x, cy, cw, ch, 14, focus ? theme::panel_hi : theme::panel);
-        Color band = Color::hex(sys.color);
-        g_->round_rect(x, cy, cw, 96, 14, band);
-        g_->rect(x, cy + 82, cw, 14, band);
+        // The picture fills the top of the card; the name sits under it.
+        const int pic_h = 136;
         const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
-        if (art) draw_art(gm, x + 8, cy + 6, cw - 16, 84);
-        else g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 28, Color::hex(0x0D0E1A, 200), Align::Center);
-        g_->text(gm.title, Font::Semi, 18, x + 14, cy + 108, theme::text, Align::Left, cw - 28);
-        g_->text(sys.name, Font::Body, 16, x + 14, cy + 136, theme::text_dim, Align::Left, cw - 28);
+        if (art) {
+            g_->round_rect(x, cy, cw, pic_h, 14, theme::bg);
+            g_->rect(x, cy + pic_h - 14, cw, 14, theme::bg);
+            draw_art(gm, x + 7, cy + 4, cw - 14, pic_h - 8);
+        } else {
+            Color band = Color::hex(sys.color);
+            g_->round_rect(x, cy, cw, pic_h, 14, band);
+            g_->rect(x, cy + pic_h - 14, cw, 14, band);
+            g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 38, Color::hex(0x0D0E1A, 200), Align::Center);
+            g_->text(sys.name, Font::Semi, 15, x + cw / 2, cy + 88, Color::hex(0x0D0E1A, 200), Align::Center, cw - 20);
+        }
+        g_->text(gm.title, Font::Semi, 17, x + 14, cy + pic_h + 8, theme::text, Align::Left, cw - 28);
     }
 
     // The tiles: three on top, two wider ones below.
@@ -1805,12 +1818,13 @@ void App::draw_list() {
 
     // With box art on, game lists get a picture of the selected game on the right.
     const bool preview = !sys_list && settings_.box_art && !v.items.empty();
-    const int row_w = preview ? 404 : 590;
-    const int bar_x = preview ? 432 : 626;
+    const bool wide = preview && settings_.art_composed;
+    const int row_w = !preview ? 590 : wide ? 344 : 404;
+    const int bar_x = !preview ? 626 : wide ? 372 : 432;
     if (preview) {
         const Game& gm = lib_.games()[v.items[v.sel]];
         const System& s = systems[gm.system];
-        const int px = 446, pw = 174, py = kListTop, max_h = kListRows * kRowH - 4;
+        const int px = wide ? 386 : 446, pw = wide ? 234 : 174, py = kListTop, max_h = kListRows * kRowH - 4;
         // Neighbours load too, so scrolling shows them at once (newest
         // request is decoded first, so ask for the selected game last).
         for (int d : {2, -1, 1})
@@ -1819,7 +1833,7 @@ void App::draw_list() {
         const int text_h = played ? 52 : 34;
         // The panel hugs the picture: no empty band above or below it.
         const ArtImage* art = art_->get(p_.renderer(), gm);
-        int aw = 100, ah = 130;
+        int aw = wide ? pw - 20 : 100, ah = wide ? (pw - 20) * 3 / 4 : 130;
         if (art) {
             double sc = std::min(double(pw - 20) / art->w, double(max_h - 20 - text_h) / art->h);
             aw = std::max(1, int(art->w * sc));
@@ -1969,6 +1983,12 @@ void App::draw_settings() {
                 value = settings_.systems_view == "list" ? "List" : "Icons";
                 about = settings_.systems_view == "list" ? "Systems as a plain list with game counts."
                                                          : "Systems as console pictures.";
+                break;
+            case SetRow::ArtStyle:
+                label = "Box art style";
+                value = settings_.art_composed ? "With cartridge" : "Box only";
+                about = settings_.art_composed ? "The box, its region\xE2\x80\x99s flag, and the cartridge or disc in front."
+                                               : "Just the box.";
                 break;
             case SetRow::BootStart:
                 label = "Start Spark at boot";
