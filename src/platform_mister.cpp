@@ -176,9 +176,19 @@ public:
 
         if (!create_uinput(error)) return false;
         log("virtual keyboard ready");
-        // From the Scripts menu the menu core is loaded by definition; at boot,
-        // wait for Main to start.
-        if (!already_shown && !wait_for_menu(60000)) {
+        if (already_shown) {
+            // While a script holds the console, Main ignores the menu button
+            // (and F9/F12). Reload the menu core, as a tap on Reboot does:
+            // Main restarts, forgets the script, and Spark takes the screen
+            // the same way it does at boot. Spark itself keeps running.
+            send_main_command("load_core menu.rbf");
+            log("asked Main to reload the menu so the menu button works");
+            sleep_ms(2000);
+            already_shown = false;
+            script_session_ = false;
+        }
+        // Wait for Main to (re)start the menu.
+        if (!wait_for_menu(60000)) {
             error = "MiSTer Main isn't running the menu (/tmp/CORENAME says \"" + read_line(kCoreName) + "\")";
             return false;
         }
