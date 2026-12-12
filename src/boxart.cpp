@@ -301,6 +301,7 @@ void BoxArt::download_loop() {
             if (jobs_.empty()) break;
             job = std::move(jobs_.front());
             jobs_.pop_front();
+            current_ = job.game.title;
         }
         mkdir(job.dir.c_str(), 0755);
         std::string dest = job.dir + "/" + job.stem + ".png";
@@ -387,6 +388,10 @@ void BoxArt::download_loop() {
     }
     std::fprintf(stderr, "spark: box art: %d downloaded, %d not in the collection\n", int(downloaded_),
                  int(missing_));
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        current_.clear();
+    }
     downloading_ = false;
     changed_ = true;
 }

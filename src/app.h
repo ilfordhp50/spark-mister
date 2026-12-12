@@ -106,6 +106,10 @@ private:
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
     void draw_header(const std::string& title, const std::string& right);
     void draw_help(const std::vector<std::pair<const char*, std::string>>& hints);
+    bool art_status_shown();      // box art is downloading on a screen that shows it
+    void draw_art_status();       // "Box art · Super Metroid" at the right of the help bar
+    int help_end_ = 0;            // where the last draw_help's hints ended
+    Clock::time_point next_status_frame_{};
 
     double since(Clock::time_point t) const;
 
