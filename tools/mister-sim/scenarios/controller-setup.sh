@@ -12,7 +12,8 @@ shot 01-setup
 press hat 0 -1; press hat 0 1; press hat -1 0; press hat 1 0   # Up Down Left Right
 press pad 305          # "A" = the east button
 press pad 304          # "B" = the south button
-press pad 307; press pad 308; press pad 310; press pad 311   # X Y L R
+press pad 307; press pad 308; press pad 310; press pad 311   # X Y L1 R1
+press pad 312; press pad 313                                # L2 R2
 press pad 315          # Start
 sleep 1
 shot 02-try-it

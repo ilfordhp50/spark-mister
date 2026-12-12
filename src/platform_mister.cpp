@@ -578,6 +578,8 @@ private:
             case BTN_WEST: return Button::Y;
             case BTN_TL: return Button::L;
             case BTN_TR: return Button::R;
+            case BTN_TL2: return Button::L2;
+            case BTN_TR2: return Button::R2;
             case BTN_START: return Button::Start;
             case BTN_DPAD_UP: return Button::Up;
             case BTN_DPAD_DOWN: return Button::Down;
@@ -624,6 +626,10 @@ private:
             auto a = dev.abs.find(e.code);
             if (e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
                 dir = e.value < 0 ? -1 : e.value > 0 ? 1 : 0;
+            } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum &&
+                       (e.code == ABS_Z || e.code == ABS_RZ || e.code == ABS_GAS || e.code == ABS_BRAKE)) {
+                // Analog triggers rest at one end: pressed past half way.
+                dir = e.value > (a->second.minimum + a->second.maximum) / 2 ? 1 : 0;
             } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum) {
                 int mid = (a->second.minimum + a->second.maximum) / 2;
                 int half = (a->second.maximum - a->second.minimum) / 4;  // past half way
@@ -685,7 +691,7 @@ private:
             auto has_key = [&](int k) { return (keys[k / (8 * sizeof(long))] >> (k % (8 * sizeof(long)))) & 1; };
             dev.pad = std::strcmp(name, kMainKeysName) != 0 &&
                       (has_key(BTN_SOUTH) || has_key(BTN_JOYSTICK) || has_key(BTN_TRIGGER));
-            for (int ax : {ABS_X, ABS_Y}) {
+            for (int ax : {ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE}) {
                 input_absinfo ai{};
                 if (ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
             }

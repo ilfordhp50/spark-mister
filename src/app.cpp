@@ -32,7 +32,8 @@ bool row_cycles(SetRow r) {
 
 // Controller setup asks for these, in this order.
 const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B,
-                            Button::X,  Button::Y,    Button::L,    Button::R,     Button::Start};
+                            Button::X,  Button::Y,    Button::L,    Button::R,     Button::L2,
+                            Button::R2, Button::Start};
 constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
 constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
 const Color kSetGreen = Color::hex(0x7BD88F);
@@ -723,8 +724,10 @@ const char* pad_step_name(Button b) {
         case Button::Down: return "D-pad Down";
         case Button::Left: return "D-pad Left";
         case Button::Right: return "D-pad Right";
-        case Button::L: return "L (shoulder)";
-        case Button::R: return "R (shoulder)";
+        case Button::L: return "L1 (shoulder)";
+        case Button::R: return "R1 (shoulder)";
+        case Button::L2: return "L2 (trigger)";
+        case Button::R2: return "R2 (trigger)";
         default: return button_name(b);
     }
 }
@@ -743,9 +746,9 @@ void App::draw_pad_setup() {
     if (done_w > 0) g_->round_rect(28, 64, std::max(6, done_w), 6, 3, testing ? green : theme::accent);
 
     // Drawing units -> screen.
-    const double sc = 0.4;
-    auto X = [&](double x) { return int(58 + (x - 85) * sc + 0.5); };
-    auto Y = [&](double y) { return int(78 + (y - 10) * sc + 0.5); };
+    const double sc = 0.38;
+    auto X = [&](double x) { return int(320 + (x - 655) * sc + 0.5); };
+    auto Y = [&](double y) { return int(80 + (y + 40) * sc + 0.5); };
     auto S = [&](double v) { return std::max(1, int(v * sc + 0.5)); };
 
     auto mapped = [&](Button b) {
@@ -794,9 +797,11 @@ void App::draw_pad_setup() {
         g_->round_frame(X(cx - r), Y(cy - r), S(2 * r), S(2 * r), S(r), w, c);
     };
 
-    // Shoulder buttons, behind the body's top edge.
-    button(Button::L, 245, 22, 190, 150, 60, nullptr, 0);
-    button(Button::R, 875, 22, 190, 150, 60, nullptr, 0);
+    // Triggers (L2/R2) behind the shoulder buttons (L1/R1), behind the body.
+    button(Button::L2, 262, -40, 156, 150, 50, nullptr, 0);
+    button(Button::R2, 892, -40, 156, 150, 50, nullptr, 0);
+    button(Button::L, 240, 34, 200, 140, 56, nullptr, 0);
+    button(Button::R, 870, 34, 200, 140, 56, nullptr, 0);
 
     // The body, drawn once per theme (smoothed).
     unsigned key = (unsigned(body.r) << 16 | unsigned(body.g) << 8 | body.b) ^ (unsigned(ink.r) << 24) ^
@@ -814,10 +819,12 @@ void App::draw_pad_setup() {
         SDL_Rect dst{X(80), Y(0), bw, bh};
         SDL_RenderCopy(p_.renderer(), pad_body_, nullptr, &dst);
     }
-    // Shoulder labels, on the part that shows above the body.
-    for (auto [b, cx] : {std::pair<Button, double>{Button::L, 340}, {Button::R, 970}}) {
-        int lh = g_->line_height(Font::Heavy, 14);
-        g_->text(b == Button::L ? "L" : "R", Font::Heavy, 14, X(cx), Y(78) - lh / 2, look(b).label, Align::Center);
+    // Labels on the parts that show above the body.
+    struct Tag { Button b; double cx, cy; const char* text; };
+    for (const Tag& t : {Tag{Button::L2, 340, -6, "L2"}, Tag{Button::R2, 970, -6, "R2"},
+                         Tag{Button::L, 340, 76, "L1"}, Tag{Button::R, 970, 76, "R1"}}) {
+        int lh = g_->line_height(Font::Heavy, 13);
+        g_->text(t.text, Font::Heavy, 13, X(t.cx), Y(t.cy) - lh / 2, look(t.b).label, Align::Center);
     }
 
     // The round areas around the D-pad and face buttons.
@@ -880,21 +887,21 @@ void App::draw_pad_setup() {
         std::string name = pad_step_name(kPadSteps[pad_step_]);
         int w1 = g_->text_width("Press ", Font::Heavy, 28), w2 = g_->text_width(name, Font::Heavy, 28);
         int x0 = kScreenW / 2 - (w1 + w2) / 2;
-        g_->text("Press ", Font::Heavy, 28, x0, 362, theme::text);
-        g_->text(name, Font::Heavy, 28, x0 + w1, 362, theme::accent);
+        g_->text("Press ", Font::Heavy, 28, x0, 372, theme::text);
+        g_->text(name, Font::Heavy, 28, x0 + w1, 372, theme::accent);
         if (pad_note_.empty())
             g_->text(pad_id_.empty() ? "Use the controller you want to set up. Hold any button 2 s to skip one."
                                      : "Hold any button for 2 seconds to skip one your controller doesn't have.",
-                     Font::Body, 15, kScreenW / 2, 404, theme::text_faint, Align::Center, 600);
+                     Font::Body, 15, kScreenW / 2, 412, theme::text_faint, Align::Center, 600);
     } else {
-        g_->text("All buttons set", Font::Heavy, 28, kScreenW / 2, 362, green, Align::Center);
+        g_->text("All buttons set", Font::Heavy, 28, kScreenW / 2, 372, green, Align::Center);
         if (pad_note_.empty())
             g_->text(mapped(Button::Start) ? "Press anything and it lights up. Start saves; hold B to start over."
                                            : "Press anything and it lights up. Keyboard Enter saves.",
-                     Font::Body, 15, kScreenW / 2, 404, theme::text_dim, Align::Center, 600);
+                     Font::Body, 15, kScreenW / 2, 412, theme::text_dim, Align::Center, 600);
     }
     if (!pad_note_.empty())
-        g_->text(pad_note_, Font::Semi, 16, kScreenW / 2, 404, theme::danger, Align::Center, 600);
+        g_->text(pad_note_, Font::Semi, 16, kScreenW / 2, 412, theme::danger, Align::Center, 600);
 
     auto held_b = pad_map_.find(pad_held_);
     bool show_hold = !testing || (held_b != pad_map_.end() && held_b->second == Button::B);
