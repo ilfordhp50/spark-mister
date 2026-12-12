@@ -145,6 +145,16 @@ Install and updates
 26. Install options: loose files first (a spark/ folder + one startup line), installed by dropping downloader_spark.ini on the card and running update_all, or from a zip on GitHub Releases. Later: a ready-to-flash .img (Ms. Fusion + Spark) that boots straight into Spark, built automatically by a GitHub Action
 27. Updates from GitHub: a GitHub Action builds Spark on every release and publishes a small database file; update_all picks up new versions automatically, and Spark has its own "Check for updates" button that reads the same file. Built-in "Uninstall Spark" option in settings
 
+Themes (the owner, Dec 2026)
+28. Theme maker: the player makes their own theme on top of the built-in ones.
+   • Colors: pick their own background, panels, text and highlight (accent) colors, with a live preview; saved as a named theme next to the built-in five
+   • Wallpaper: upload a picture that sits faded behind the panels; opacity adjustable (e.g. 0–100 %, default low so text stays readable)
+   • Per screen or per system: one wallpaper for the menus (Home, Settings…) and optionally one per system (the SNES list gets an SNES wallpaper), falling back to the menu one
+   • Size: the player can adjust the picture's width, height and position (crop/fit), with the suggested size shown: 640×480 (Spark's screen, 4:3); bigger pictures are scaled down
+   • Conversion: whatever is uploaded (JPG, PNG, WebP, GIF…) is converted to the format and size Spark draws, so the player never has to. Easiest done on the upload page (the browser can crop, scale and re-encode before sending), with Spark checking the result
+   • Where: on the upload page (picking pictures and colors is easier on a phone or PC), with on/off, opacity and choosing between saved themes also on the TV
+   • Notes: wallpapers are full-screen images in memory (about 1.2 MB each at 640×480), so load only the ones on screen; keep text contrast readable (maybe darken behind lists automatically)
+
 
 ## Open questions
 - ~~How Zaparoo's frontend draws and launches~~ → answered in `docs/research.md` (approach reusable, code not: license).
