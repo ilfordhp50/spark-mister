@@ -11,7 +11,7 @@ games. The MiSTer's own menu (F12) is still there in every game.
 > Stage 1 (tested on a MiSTer): home screen, Continue playing, game lists per
 > system, launching, coming back after a game, safe mode.
 > Stage 2 (tested on a MiSTer): favorites, settings and startup options,
-> controller setup and themes; box art is still being checked.
+> controller setup, themes and box art.
 > Stage 3 (in testing): the upload page (add and remove games, BIOS files,
 > saves download, network activity), updates, and play-time activity.
 > See [SPARK.md](SPARK.md) for the plan.
