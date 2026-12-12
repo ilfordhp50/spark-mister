@@ -17,6 +17,7 @@ constexpr int kRowH = 42;
 constexpr int kListTop = 72;
 constexpr int kListRows = 8;
 constexpr int kHelpY = 440;
+constexpr int kSysCols = 4, kSysRows = 3;  // Systems: a grid of console cards
 constexpr double kSplashMin = 1.5;      // seconds the splash stays up (safe-mode window)
 constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a core
 constexpr double kReturnPause = 0.8;
@@ -415,6 +416,25 @@ void App::handle_home(Button b) {
 void App::handle_list(Button b) {
     View& v = top();
     int n = int(v.items.size());
+    if (v.screen == Screen::Systems) {
+        // A grid of cards, kSysCols across.
+        switch (b) {
+            case Button::Left: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
+            case Button::Right: v.sel = v.sel < n - 1 ? v.sel + 1 : 0; break;
+            case Button::Up: if (v.sel >= kSysCols) v.sel -= kSysCols; break;
+            case Button::Down:
+                if (v.sel + kSysCols < n) v.sel += kSysCols;
+                else if (v.sel / kSysCols < (n - 1) / kSysCols) v.sel = n - 1;  // to the shorter last row
+                break;
+            case Button::B: pop(); return;
+            case Button::A: open_games(v.items[v.sel]); return;
+            default: return;
+        }
+        int row = v.sel / kSysCols;
+        if (row < v.top) v.top = row;
+        if (row >= v.top + kSysRows) v.top = row - kSysRows + 1;
+        return;
+    }
     switch (b) {
         case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
         case Button::Down: v.sel = v.sel < n - 1 ? v.sel + 1 : 0; break;
@@ -1104,8 +1124,54 @@ void App::draw_home() {
     g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
 }
 
+void App::draw_systems() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    draw_header("Pick a console", v.items.empty() ? "" : plural(lib_.count_for(v.items[v.sel]), "game", "games"));
+    const int gap = 10, cw = (584 - gap * (kSysCols - 1)) / kSysCols, ch = 106, top = 76;
+    for (int r = 0; r < kSysRows; ++r)
+        for (int c = 0; c < kSysCols; ++c) {
+            int i = (v.top + r) * kSysCols + c;
+            if (i >= int(v.items.size())) break;
+            const System& s = systems[v.items[i]];
+            int x = 28 + c * (cw + gap), y = top + r * (ch + gap);
+            bool sel = i == v.sel;
+            g_->round_rect(x, y, cw, ch, 12, sel ? theme::panel_hi : theme::panel);
+            g_->round_frame(x, y, cw, ch, 12, sel ? 3 : 1, sel ? theme::accent : theme::line);
+            // The console's picture, or a plain icon.
+            int pw = 0, ph = 0;
+            const int ix = x + 10, iy = y + 8, iw = cw - 20, ih = 54;
+            if (SDL_Texture* t = consoles_.get(p_.renderer(), s.id, &pw, &ph)) {
+                double k = std::min(double(iw) / pw, double(ih) / ph);
+                SDL_Rect dst{0, 0, int(pw * k), int(ph * k)};
+                dst.x = ix + (iw - dst.w) / 2;
+                dst.y = iy + (ih - dst.h) / 2;
+                SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
+            } else {
+                for (int k = 0; k < 4; ++k)
+                    g_->round_frame(x + cw / 2 - 19 + (k % 2) * 21, iy + 8 + (k / 2) * 21, 17, 17, 4, 2,
+                                    theme::text_faint);
+            }
+            g_->text(s.name, Font::Semi, 15, x + 10, y + 66, sel ? theme::text : theme::text_dim, Align::Left, cw - 20);
+            const ConsoleInfo* info = console_info(s.id);
+            std::string meta = info ? info->maker_year : "";
+            g_->text(meta, Font::Body, 12, x + 10, y + 86, theme::text_faint, Align::Left, cw - 20);
+        }
+    // Scroll hint when there are more rows than fit.
+    int rows = (int(v.items.size()) + kSysCols - 1) / kSysCols;
+    if (rows > kSysRows) {
+        int track = kSysRows * (ch + gap) - gap;
+        int h = std::max(24, track * kSysRows / rows);
+        int y = top + (track - h) * v.top / std::max(1, rows - kSysRows);
+        g_->round_rect(620, top, 4, track, 2, theme::line);
+        g_->round_rect(620, y, 4, h, 2, theme::text_faint);
+    }
+    draw_help({{"A", "Open"}, {"B", "Back"}});
+}
+
 void App::draw_list() {
     View& v = top();
+    if (v.screen == Screen::Systems) return draw_systems();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
     std::string title = sys_list                       ? "Systems"

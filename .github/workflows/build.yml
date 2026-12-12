@@ -109,7 +109,7 @@ jobs:
           tools/make-fake-sd.sh "$RUNNER_TEMP/sd"
           mkdir -p shots
           build/desktop/spark --headless --root "$RUNNER_TEMP/sd" --keys \
-            "shot:shots/1-home.bmp,a,shot:shots/2-all-games.bmp,down,down,a,wait,wait,wait,b,up,shot:shots/3-continue.bmp,down,right,a,shot:shots/4-systems.bmp,down,a,shot:shots/5-snes.bmp"
+            "shot:shots/1-home.bmp,a,shot:shots/2-all-games.bmp,down,down,a,wait,wait,wait,b,up,shot:shots/3-continue.bmp,down,right,a,shot:shots/4-systems.bmp,right,a,shot:shots/5-snes.bmp"
           for f in shots/*.bmp; do convert "$f" "${f%.bmp}.png" && rm "$f"; done
       - uses: actions/upload-artifact@v4
         with:
