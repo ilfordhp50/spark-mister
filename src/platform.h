@@ -73,6 +73,9 @@ public:
     virtual void set_pad_capture(bool on) { (void)on; }
     virtual std::vector<PadInput> take_pad_inputs() { return {}; }
     virtual void set_pad_maps(const PadMaps& maps) { (void)maps; }
+    // The id of a controller whose Select + Start were held for 3 seconds
+    // (the emergency reset of its layout), or "" if none. Read once.
+    virtual std::string take_pad_reset() { return ""; }
 
     // Hand the screen to MiSTer Main and load a core. `launch_path` is an
     // .mgl/.mra/.rbf file Main loads with its load_core command.

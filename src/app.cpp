@@ -282,6 +282,18 @@ void App::leave_to_mister() {
 // ---------------------------------------------------------------------------
 
 void App::tick() {
+    // Emergency reset: Select + Start held for 3 s on a controller whose
+    // layout went wrong puts it back to the usual layout.
+    std::string reset = p_.take_pad_reset();
+    if (!reset.empty() && pad_maps_.count(reset)) {
+        pad_maps_.erase(reset);
+        if (pad_maps_.empty()) std::remove((p_.spark_dir() + "/controllers.ini").c_str());
+        else save_pad_maps(p_.spark_dir(), pad_maps_);
+        p_.set_pad_maps(pad_maps_);
+        std::fprintf(stderr, "spark: controller %s reset to the usual layout\n", reset.c_str());
+        if (top().screen != Screen::PadSetup)
+            show_message("Controller reset", "This controller is back to the usual buttons. Settings > Controller setup sets it up again.");
+    }
     View& v = top();
     // Take a finished scan, but only where no list of games is on screen
     // (lists hold indexes into games()).
@@ -892,7 +904,7 @@ void App::pad_setup_save() {
     std::fprintf(stderr, "spark: controller %s (%s) saved with %d buttons\n", pad_id_.c_str(), pad_name_.c_str(),
                  int(pad_map_.size()));
     pad_setup_close();
-    show_message("Controller saved", pad_name_ + " is set up. Settings > Reset controllers undoes it.");
+    show_message("Controller saved", pad_name_ + " is set up. If the buttons ever go wrong, hold Select + Start for 3 seconds to undo it.");
 }
 
 void App::pad_setup_tick() {
@@ -1600,7 +1612,7 @@ void App::draw_settings() {
                 break;
             case SetRow::ResetPads:
                 label = "Reset controllers";
-                about = "Forget the layouts made in Controller setup.";
+                about = "Forget the layouts made in Controller setup. Or hold Select + Start for 3 seconds.";
                 break;
             case SetRow::Rescan:
                 label = "Rescan games";

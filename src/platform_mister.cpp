@@ -290,6 +290,18 @@ public:
         // taken as B. Presses Main does answer (A -> Enter, ...) are dropped
         // here, so nothing counts twice.
         repeat_held(out);
+        if (!capture_) {
+            for (auto& kv : devices_) {
+                Device& d = kv.second;
+                if (d.combo_since > 0 && mono_now() - d.combo_since >= 3.0) {
+                    d.combo_since = -1;  // once per hold
+                    pad_reset_ = d.id;
+                    std::fprintf(stderr, "spark: Select + Start held on %s (%s): reset its layout\n", d.id.c_str(),
+                                 d.name.c_str());
+                    flush_log();
+                }
+            }
+        }
         timespec ts{};
         clock_gettime(CLOCK_REALTIME, &ts);
         double now_t = double(ts.tv_sec) + ts.tv_nsec / 1e9;
@@ -325,6 +337,18 @@ public:
         held_.clear();
         for (auto& kv : devices_) kv.second.axis_dir.clear();
         log("controller setup %s", on ? "started" : "ended");
+    }
+
+    std::string take_pad_reset() override {
+        std::string id;
+        id.swap(pad_reset_);
+        return id;
+    }
+
+    static double mono_now() {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return double(t.tv_sec) + t.tv_nsec / 1e9;
     }
 
     std::vector<PadInput> take_pad_inputs() override {
@@ -563,6 +587,8 @@ private:
         std::set<int> stick_axes;          // Z/RZ axes that rest in the middle: a right stick
         bool sticks = false;               // has a right stick
         std::map<int, int> axis_dir;       // axis -> -1/0/1, last reported
+        bool select_down = false, start_down = false;
+        double combo_since = 0;            // Select + Start both held since (0: not held, -1: used)
     };
 
     // True when Spark reads controllers itself: some connected controller has
@@ -600,6 +626,16 @@ private:
 
     // One raw input from a controller: a key, or an axis crossing half way.
     void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
+        // The emergency reset reads the physical Select and Start, whatever
+        // the saved layout says they are.
+        if (e.type == EV_KEY && (e.code == BTN_SELECT || e.code == BTN_START) && e.value != 2) {
+            (e.code == BTN_SELECT ? dev.select_down : dev.start_down) = e.value != 0;
+            if (dev.select_down && dev.start_down) {
+                if (dev.combo_since == 0) dev.combo_since = mono_now();
+            } else {
+                dev.combo_since = 0;
+            }
+        }
         auto emit = [&](int code, bool down) {
             if (capture_) {
                 pad_queue_.push_back({dev.id, dev.name, code, down, dev.sticks});
@@ -747,6 +783,7 @@ private:
     bool capture_ = false;
     std::vector<PadInput> pad_queue_;
     PadMaps maps_;
+    std::string pad_reset_;  // controller to reset, for take_pad_reset()
     std::map<Button, std::chrono::steady_clock::time_point> held_;  // for repeat
     std::chrono::steady_clock::time_point next_scan_{};
 };
