@@ -52,6 +52,7 @@ public:
     int missing() const { return missing_; }
     bool downloading() const { return downloading_; }
     bool offline() const { return offline_; }
+    int last_error() const { return last_error_; }  // curl's last failure code, 0 if none
 
     // Exposed for tests: how libretro names a file, and its URL.
     static std::string libretro_name(const std::string& stem);
@@ -76,6 +77,8 @@ private:
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;
+    bool github_ = true;  // GitHub's copy of the collection first, libretro's own server if that fails
+    std::string url_for(const std::string& system_id, const std::string& name) const;
 
     // Downloads.
     std::thread dl_thread_;
@@ -84,7 +87,8 @@ private:
     std::deque<Job> jobs_;
     std::set<std::string> missing_set_;  // "system/stem" known not to exist
     std::atomic<bool> dl_stop_{false}, paused_{false}, downloading_{false}, offline_{false};
-    std::atomic<int> downloaded_{0}, missing_{0};
+    std::atomic<int> downloaded_{0}, missing_{0}, last_error_{0};
+    int logged_ = 0;
     bool insecure_ = false;
     std::atomic<int> curl_pid_{0};
 
