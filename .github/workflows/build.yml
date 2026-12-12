@@ -117,6 +117,10 @@ jobs:
         run: tools/test-activity.sh build/desktop/spark
       - name: Hotkeys (Main's button maps)
         run: tools/test-hotkeys.sh build/desktop/spark
+      - name: Box art finder (name matching)
+        run: tools/test-artmatch.sh
+      - name: Box art finder (pretend collection)
+        run: tools/test-artfinder.sh build/desktop/spark
       - name: Updates (pretend release)
         run: tools/test-updates.sh build/desktop/spark
       - name: Screenshots

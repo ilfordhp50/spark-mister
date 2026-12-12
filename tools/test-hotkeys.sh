@@ -51,7 +51,7 @@ run
 grep -q "hotkeys written" "$T/run.log" && fail "rewrote unchanged files"
 
 # 3. A changed combo (Save 2 = Select + X), recorded on the Hotkeys page.
-run "wait,down,right,a,down,down,down,down,down,down,down,down,a,down,down,a,paddown314,paddown307,padup307,padup314,wait"
+run "wait,down,right,a,down,down,a,down,down,a,down,down,a,paddown314,paddown307,padup307,padup314,wait"
 grep -q "^save2=Select+X$" "$T/sd/spark/hotkeys.ini" || fail "hotkeys.ini not updated"
 entries "$G" | grep -qx "out=56,60,0,0 in=314,307,0,0" || fail "Save 2 not moved to Select + X"
 entries "$G" | grep -q "out=56,60,0,0 in=314,313" && fail "old Save 2 combo left behind"

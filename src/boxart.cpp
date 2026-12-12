@@ -23,6 +23,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstring>
+#include <dirent.h>
 #include <fstream>
 
 extern char** environ;
@@ -59,6 +60,89 @@ std::string url_encode(const std::string& s) {
 bool is_file(const std::string& p) {
     struct stat st{};
     return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+std::string url_decode(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+            out += char(std::stoi(s.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+std::string html_unescape(std::string s) {
+    static const char* const ents[][2] = {{"&amp;", "&"}, {"&#39;", "'"}, {"&#x27;", "'"}, {"&quot;", "\""},
+                                          {"&lt;", "<"},   {"&gt;", ">"}};
+    for (auto& e : ents) {
+        size_t p = 0;
+        while ((p = s.find(e[0], p)) != std::string::npos) {
+            s.replace(p, std::strlen(e[0]), e[1]);
+            p += std::strlen(e[1]);
+        }
+    }
+    return s;
+}
+
+// The JSON string starting at s[i] (the opening quote); i ends after it.
+std::string json_string(const std::string& s, size_t& i) {
+    std::string out;
+    if (i >= s.size() || s[i] != '"') return out;
+    for (++i; i < s.size() && s[i] != '"'; ++i) {
+        if (s[i] != '\\' || i + 1 >= s.size()) {
+            out += s[i];
+            continue;
+        }
+        char e = s[++i];
+        if (e == 'n') out += '\n';
+        else if (e == 't') out += '\t';
+        else if (e == 'u' && i + 4 < s.size()) {
+            unsigned cp = unsigned(std::stoul(s.substr(i + 1, 4), nullptr, 16));
+            i += 4;
+            if (cp >= 0xD800 && cp < 0xDC00 && i + 6 < s.size() && s[i + 1] == '\\' && s[i + 2] == 'u') {
+                unsigned lo = unsigned(std::stoul(s.substr(i + 3, 4), nullptr, 16));
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                i += 6;
+            }
+            if (cp < 0x80) out += char(cp);
+            else if (cp < 0x800) out += char(0xC0 | cp >> 6), out += char(0x80 | (cp & 63));
+            else if (cp < 0x10000) out += char(0xE0 | cp >> 12), out += char(0x80 | (cp >> 6 & 63)), out += char(0x80 | (cp & 63));
+            else out += char(0xF0 | cp >> 18), out += char(0x80 | (cp >> 12 & 63)), out += char(0x80 | (cp >> 6 & 63)), out += char(0x80 | (cp & 63));
+        } else {
+            out += e;
+        }
+    }
+    ++i;
+    return out;
+}
+
+// A GitHub tree: each entry's path and sha.
+std::vector<std::pair<std::string, std::string>> tree_entries(const std::string& s) {
+    std::vector<std::pair<std::string, std::string>> out;
+    size_t p = 0;
+    while ((p = s.find("\"path\"", p)) != std::string::npos) {
+        p = s.find('"', s.find(':', p + 6));
+        if (p == std::string::npos) break;
+        std::string path = json_string(s, p);
+        std::string sha;
+        size_t q = s.find("\"sha\"", p), next = s.find("\"path\"", p);
+        if (q != std::string::npos && (next == std::string::npos || q < next)) {
+            q = s.find('"', s.find(':', q + 5));
+            if (q != std::string::npos) sha = json_string(s, q);
+        }
+        out.emplace_back(std::move(path), std::move(sha));
+    }
+    return out;
+}
+
+std::string read_file(const std::string& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
 bool looks_like_image(const std::string& p) {
@@ -103,6 +187,8 @@ BoxArt::BoxArt(std::string spark_dir)
     const char* base = std::getenv("SPARK_ART_BASE");  // tests point this at local files
     base_url_ = base && *base ? base : "https://thumbnails.libretro.com";
     github_ = !(base && *base);
+    const char* api = std::getenv("SPARK_INDEX_API");  // tests: a local copy of GitHub's answers
+    api_base_ = api && *api ? api : "https://api.github.com";
     ss_ = std::make_unique<ScreenScraper>(spark_dir_);
     load_missing();
     dec_thread_ = std::thread([this] { decode_loop(); });
@@ -110,6 +196,14 @@ BoxArt::BoxArt(std::string spark_dir)
 
 BoxArt::~BoxArt() {
     stop_downloads();
+    {
+        std::lock_guard<std::mutex> l(finder_mu_);
+        finder_stop_ = true;
+        finder_tasks_.clear();
+    }
+    finder_cv_.notify_all();
+    if (int pid = finder_pid_) kill(pid, SIGTERM);
+    if (finder_thread_.joinable()) finder_thread_.join();
     {
         std::lock_guard<std::mutex> l(dec_mu_);
         dec_stop_ = true;
@@ -130,10 +224,27 @@ void BoxArt::load_missing() {
     std::ifstream f2(art_dir_ + "/screenscraper-not-found.txt");
     while (std::getline(f2, line))
         if (!line.empty()) ss_missing_set_.insert(line);
+    std::ifstream f3(art_dir_ + "/guess-tried.txt");
+    while (std::getline(f3, line))
+        if (!line.empty()) guess_tried_.insert(line);
+    std::ifstream f4(art_dir_ + "/cleared.txt");
+    while (std::getline(f4, line))
+        if (!line.empty()) cleared_.insert(line);
+    // Pictures fetched only to preview a suggestion.
+    std::string pv = art_dir_ + "/.preview";
+    if (DIR* d = opendir(pv.c_str())) {
+        while (dirent* e = readdir(d))
+            if (e->d_name[0] != '.') std::remove((pv + "/" + e->d_name).c_str());
+        closedir(d);
+    }
 }
 
 std::string BoxArt::key_for(const Game& g) const {
     return Library::systems()[g.system].id + "/" + libretro_name(stem_of(g.path));
+}
+
+std::string BoxArt::key_of(const std::string& system_id, const std::string& path) {
+    return system_id + "/" + libretro_name(stem_of(path));
 }
 
 // The libretro collection is on GitHub too (one repository per system,
@@ -158,11 +269,17 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     bool ss_on = ss_->state() == ScreenScraper::State::Checking;
     std::deque<Job> jobs;
     std::set<std::string> seen;
+    std::vector<std::pair<std::string, std::string>> guess_games;
     for (const Game* g : games) {
         const std::string& sid = Library::systems()[g->system].id;
         if (!libretro_system(sid)) continue;
         std::string key = key_for(*g);
         if (!seen.insert(key).second || is_file(art_dir_ + "/" + key + ".png")) continue;
+        {
+            std::lock_guard<std::mutex> l(dl_mu_);
+            if (cleared_.count(key)) continue;
+            if (!guess_tried_.count(key)) guess_games.emplace_back(sid, g->path);
+        }
         bool skip_libretro = missing_set_.count(key) > 0;
         if (skip_libretro && (!ss_on || ss_missing_set_.count(key) || !ScreenScraper::system_number(sid))) continue;
         Job j;
@@ -186,10 +303,11 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
         jobs.push_back(std::move(j));
     }
     std::fprintf(stderr, "spark: box art: %d to download\n", int(jobs.size()));
-    if (jobs.empty()) return;
+    if (jobs.empty() && (!guessing_ || guess_games.empty())) return;
     {
         std::lock_guard<std::mutex> l(dl_mu_);
         jobs_ = std::move(jobs);
+        guess_games_ = std::move(guess_games);
     }
     dl_stop_ = false;
     offline_ = false;
@@ -208,7 +326,8 @@ void BoxArt::stop_downloads() {
 
 // Runs curl (it's on every MiSTer). Returns curl's exit code, or -1 if it
 // couldn't be started.
-int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure, int* http) {
+int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure, int* http, std::atomic<int>* pid_slot) {
+    if (!pid_slot) pid_slot = &curl_pid_;
     std::vector<std::string> args = {"curl", http ? "-sL" : "-sfL", "--connect-timeout", "8", "--max-time", "30",
                                      "-o",   dest};
     if (insecure) args.push_back("-k");
@@ -229,11 +348,11 @@ int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure
     int sp = posix_spawnp(&pid, "curl", &fa, nullptr, argv.data(), environ);
     posix_spawn_file_actions_destroy(&fa);
     if (sp != 0) return -1;
-    curl_pid_ = pid;
+    *pid_slot = pid;
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
-    curl_pid_ = 0;
+    *pid_slot = 0;
     if (http) {
         std::ifstream f(code_file);
         f >> *http;
@@ -386,8 +505,9 @@ void BoxArt::download_loop() {
             break;
         }
     }
-    std::fprintf(stderr, "spark: box art: %d downloaded, %d not in the collection\n", int(downloaded_),
-                 int(missing_));
+    if (guessing_ && !dl_stop_ && net_failures < 3) run_guesses(&net_failures);
+    std::fprintf(stderr, "spark: box art: %d downloaded, %d not in the collection, %d best guesses\n",
+                 int(downloaded_), int(missing_), int(guessed_));
     {
         std::lock_guard<std::mutex> l(dl_mu_);
         current_.clear();
@@ -440,7 +560,10 @@ void BoxArt::decode_loop() {
 
 const ArtImage* BoxArt::get(SDL_Renderer* ren, const Game& g) {
     (void)ren;
-    std::string key = key_for(g);
+    return get_file(key_for(g), file_for(g));
+}
+
+const ArtImage* BoxArt::get_file(const std::string& key, const std::string& file) {
     auto it = cache_.find(key);
     if (it != cache_.end()) {
         lru_.remove(key);
@@ -449,7 +572,7 @@ const ArtImage* BoxArt::get(SDL_Renderer* ren, const Game& g) {
     }
     if (pending_.insert(key).second) {
         std::lock_guard<std::mutex> l(dec_mu_);
-        dec_queue_.emplace_back(key, file_for(g));
+        dec_queue_.emplace_back(key, file);
         if (dec_queue_.size() > 24) dec_queue_.pop_front();  // scrolled past: forget the oldest
         dec_cv_.notify_one();
     }
@@ -494,7 +617,8 @@ bool BoxArt::take_changes(SDL_Renderer* ren) {
     }
     for (auto& k : fresh) {
         auto c = cache_.find(k);
-        if (c != cache_.end() && !c->second.tex) {
+        if (c != cache_.end()) {  // shown again from the new file (or as none)
+            if (c->second.tex) SDL_DestroyTexture(c->second.tex);
             cache_.erase(c);
             lru_.remove(k);
         }
@@ -516,6 +640,446 @@ void BoxArt::clear_cache() {
     cache_.clear();
     lru_.clear();
     pending_.clear();
+}
+
+
+// ---- Box art finder ----
+
+int BoxArt::download_name(const std::string& system_id, const std::string& name, const std::string& dest,
+                          std::atomic<int>* pid) {
+    std::string tmp = dest + ".part";
+    std::string cur = name;
+    for (int hop = 0; hop < 3; ++hop) {
+        std::string url = url_for(system_id, cur);
+        int rc = fetch(url, tmp, insecure_, nullptr, pid);
+        if ((rc == 60 || rc == 77) && !insecure_) {
+            insecure_ = true;
+            rc = fetch(url, tmp, true, nullptr, pid);
+        }
+        if (rc != 0 && rc != 22 && github_) {
+            github_ = false;
+            rc = fetch(url_for(system_id, cur), tmp, insecure_, nullptr, pid);
+        }
+        if (rc != 0) {
+            std::remove(tmp.c_str());
+            if (rc != 22) last_error_ = rc;
+            return rc;
+        }
+        if (looks_like_image(tmp)) {
+            if (std::rename(tmp.c_str(), dest.c_str()) == 0) return 0;
+            std::remove(tmp.c_str());
+            return 23;
+        }
+        // GitHub's copy keeps some covers as links to another name.
+        std::string target = read_file(tmp);
+        std::remove(tmp.c_str());
+        if (target.size() > 4 && target.size() < 300 && target.compare(target.size() - 4, 4, ".png") == 0 &&
+            target.find('/') == std::string::npos && target.find('\n') == std::string::npos) {
+            cur = target.substr(0, target.size() - 4);
+            continue;
+        }
+        return 22;
+    }
+    return 22;
+}
+
+std::shared_ptr<const std::vector<std::string>> BoxArt::names_for(
+    const std::string& system_id, std::string* error, std::shared_ptr<const std::vector<artmatch::Parsed>>* parsed) {
+    std::lock_guard<std::mutex> l(index_mu_);
+    auto it = indexes_.find(system_id);
+    if (it != indexes_.end()) {
+        if (parsed) *parsed = it->second.parsed;
+        return it->second.names;
+    }
+    const char* lib = libretro_system(system_id);
+    if (!lib) {
+        if (error) *error = "The collection has no box art for this system.";
+        return nullptr;
+    }
+    mkdir(art_dir_.c_str(), 0755);
+    std::string cache = art_dir_ + "/names-" + system_id + ".txt";
+    std::vector<std::string> names, stale;
+    long long fetched = 0;
+    {
+        std::ifstream f(cache);
+        std::string line;
+        if (std::getline(f, line) && line.rfind("# ", 0) == 0) {
+            fetched = std::atoll(line.c_str() + 2);
+            while (std::getline(f, line))
+                if (!line.empty()) stale.push_back(line);
+        }
+    }
+    long long now = (long long)time(nullptr);
+    // Kept 30 days (a MiSTer without the date yet keeps what it has).
+    if (!stale.empty() && (now < 1600000000 || now - fetched < 30LL * 86400)) {
+        names = std::move(stale);
+    } else {
+        std::string why, tmp = art_dir_ + "/names.part";
+        int http = 0;
+        if (github_) {
+            // GitHub: the repository's top folder, then its Named_Boxarts folder.
+            std::string repo = lib;
+            for (char& c : repo)
+                if (c == ' ') c = '_';
+            std::string api = api_base_ + "/repos/libretro-thumbnails/" + url_encode(repo) + "/git/trees/";
+            int rc = fetch(api + "master", tmp, insecure_, &http, &finder_pid_);
+            if ((rc == 60 || rc == 77) && !insecure_) {
+                insecure_ = true;
+                rc = fetch(api + "master", tmp, true, &http, &finder_pid_);
+            }
+            std::string sha;
+            if (rc == 0 && http == 200)
+                for (auto& e : tree_entries(read_file(tmp)))
+                    if (e.first == "Named_Boxarts") sha = e.second;
+            if (!sha.empty()) {
+                rc = fetch(api + sha, tmp, insecure_, &http, &finder_pid_);
+                if (rc == 0 && http == 200)
+                    for (auto& e : tree_entries(read_file(tmp)))
+                        if (e.first.size() > 4 && e.first.compare(e.first.size() - 4, 4, ".png") == 0)
+                            names.push_back(e.first.substr(0, e.first.size() - 4));
+            }
+            if (names.empty())
+                why = rc != 0 ? "couldn't reach GitHub (curl " + std::to_string(rc) + ")"
+                    : http == 403 || http == 429 ? "GitHub asked to wait (too many lookups this hour)"
+                                                 : "GitHub answered " + std::to_string(http);
+            std::fprintf(stderr, "spark: box art finder: %s names from GitHub: %d%s%s\n", system_id.c_str(),
+                         int(names.size()), why.empty() ? "" : ", ", why.c_str());
+        }
+        if (names.empty()) {
+            // libretro's own server lists the folder as a web page.
+            std::string url = base_url_ + "/" + url_encode(lib) + "/Named_Boxarts/";
+            int rc = fetch(url, tmp, insecure_, &http, &finder_pid_);
+            if ((rc == 60 || rc == 77) && !insecure_) {
+                insecure_ = true;
+                rc = fetch(url, tmp, true, &http, &finder_pid_);
+            }
+            if (rc == 0 && http == 200) {
+                std::string page = read_file(tmp);
+                size_t p = 0;
+                while ((p = page.find("href=\"", p)) != std::string::npos) {
+                    p += 6;
+                    size_t e = page.find('"', p);
+                    if (e == std::string::npos) break;
+                    std::string n = url_decode(html_unescape(page.substr(p, e - p)));
+                    if (n.size() > 4 && n.compare(n.size() - 4, 4, ".png") == 0 && n.find('/') == std::string::npos)
+                        names.push_back(n.substr(0, n.size() - 4));
+                    p = e;
+                }
+            }
+            if (names.empty() && why.empty())
+                why = rc != 0 ? "no network (curl " + std::to_string(rc) + ")" : "the server answered " + std::to_string(http);
+            std::fprintf(stderr, "spark: box art finder: %s names from %s: %d\n", system_id.c_str(), base_url_.c_str(),
+                         int(names.size()));
+        }
+        std::remove(tmp.c_str());
+        if (names.empty() && !stale.empty()) {
+            names = std::move(stale);  // old list, better than none
+        } else if (names.empty()) {
+            if (error) *error = "Couldn\xE2\x80\x99t get the collection\xE2\x80\x99s names: " + why + ".";
+            return nullptr;
+        } else {
+            std::sort(names.begin(), names.end());
+            names.erase(std::unique(names.begin(), names.end()), names.end());
+            std::ofstream out(cache + ".tmp");
+            out << "# " << now << "\n";
+            for (auto& n : names) out << n << "\n";
+            out.close();
+            std::rename((cache + ".tmp").c_str(), cache.c_str());
+        }
+    }
+    auto pv = std::make_shared<std::vector<artmatch::Parsed>>();
+    pv->reserve(names.size());
+    for (auto& n : names) pv->push_back(artmatch::parse(n));
+    Index ix;
+    ix.names = std::make_shared<const std::vector<std::string>>(std::move(names));
+    ix.parsed = pv;
+    indexes_[system_id] = ix;
+    if (parsed) *parsed = ix.parsed;
+    return ix.names;
+}
+
+std::vector<artmatch::Suggestion> BoxArt::suggest(const std::string& system_id, const std::string& path,
+                                                  const std::string& query, size_t n, std::string* error) {
+    std::shared_ptr<const std::vector<artmatch::Parsed>> parsed;
+    auto names = names_for(system_id, error, &parsed);
+    if (!names) return {};
+    if (!query.empty()) return artmatch::suggest(*names, *parsed, query, n, true);
+    return artmatch::suggest(*names, *parsed, stem_of(path), n);
+}
+
+void BoxArt::note_fresh(const std::string& key) {
+    std::lock_guard<std::mutex> l(dl_mu_);
+    fresh_.push_back(key);
+    changed_ = true;
+}
+
+bool BoxArt::pick(const std::string& system_id, const std::string& path, const std::string& name, std::string* error,
+                  std::atomic<int>* pid) {
+    std::atomic<int> local{0};
+    if (!pid) pid = &local;
+    if (name.empty() || name.find('/') != std::string::npos || !libretro_system(system_id)) {
+        if (error) *error = "That isn't a name in the collection.";
+        return false;
+    }
+    std::string key = key_of(system_id, path);
+    mkdir(art_dir_.c_str(), 0755);
+    mkdir((art_dir_ + "/" + system_id).c_str(), 0755);
+    int rc = download_name(system_id, name, art_dir_ + "/" + key + ".png", pid);
+    if (rc != 0) {
+        if (error)
+            *error = rc == 22 ? "The collection doesn\xE2\x80\x99t have that picture any more."
+                              : "Couldn\xE2\x80\x99t download it (curl " + std::to_string(rc) + ").";
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        missing_set_.erase(key);
+        cleared_.erase(key);
+    }
+    std::ofstream(art_dir_ + "/picked.txt", std::ios::app) << key << "\t" << name << "\n";
+    std::fprintf(stderr, "spark: box art finder: %s -> %s\n", key.c_str(), name.c_str());
+    note_fresh(key);
+    return true;
+}
+
+bool BoxArt::use_file(const std::string& system_id, const std::string& path, const std::string& file,
+                      std::string* error) {
+    int w = 0, h = 0, n = 0;
+    if (!looks_like_image(file) || !stbi_info(file.c_str(), &w, &h, &n) || w < 16 || h < 16 || w > 4096 || h > 4096) {
+        std::remove(file.c_str());
+        if (error) *error = "That isn\xE2\x80\x99t a PNG or JPEG picture Spark can show.";
+        return false;
+    }
+    std::string key = key_of(system_id, path);
+    mkdir(art_dir_.c_str(), 0755);
+    mkdir((art_dir_ + "/" + system_id).c_str(), 0755);
+    std::string dest = art_dir_ + "/" + key + ".png";
+    if (std::rename(file.c_str(), dest.c_str()) != 0) {
+        std::string data = read_file(file);
+        std::ofstream out(dest, std::ios::binary);
+        out.write(data.data(), std::streamsize(data.size()));
+        std::remove(file.c_str());
+        if (!out) {
+            if (error) *error = "Couldn\xE2\x80\x99t save it on the SD card.";
+            return false;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        missing_set_.erase(key);
+        cleared_.erase(key);
+    }
+    std::ofstream(art_dir_ + "/picked.txt", std::ios::app) << key << "\t(own picture)\n";
+    note_fresh(key);
+    return true;
+}
+
+void BoxArt::clear_art(const std::string& system_id, const std::string& path) {
+    std::string key = key_of(system_id, path);
+    std::remove((art_dir_ + "/" + key + ".png").c_str());
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        if (cleared_.insert(key).second) std::ofstream(art_dir_ + "/cleared.txt", std::ios::app) << key << "\n";
+    }
+    std::fprintf(stderr, "spark: box art finder: %s cleared\n", key.c_str());
+    note_fresh(key);
+}
+
+bool BoxArt::has_art(const std::string& system_id, const std::string& path) const {
+    return is_file(art_dir_ + "/" + key_of(system_id, path) + ".png");
+}
+
+void BoxArt::run_guesses(int* net_failures) {
+    std::vector<std::pair<std::string, std::string>> games;
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        games = guess_games_;
+    }
+    std::map<std::string, std::vector<std::string>> by_system;
+    for (auto& g : games) by_system[g.first].push_back(g.second);
+    guessing_now_ = true;
+    int logged = 0;
+    for (auto& sys : by_system) {
+        if (dl_stop_) break;
+        std::vector<std::string> todo;
+        for (auto& path : sys.second) {
+            std::string key = key_of(sys.first, path);
+            std::lock_guard<std::mutex> l(dl_mu_);
+            if (!guess_tried_.count(key) && !cleared_.count(key) && !is_file(art_dir_ + "/" + key + ".png"))
+                todo.push_back(path);
+        }
+        if (todo.empty()) continue;
+        std::string err;
+        std::shared_ptr<const std::vector<artmatch::Parsed>> parsed;
+        auto names = names_for(sys.first, &err, &parsed);
+        if (!names) {
+            std::fprintf(stderr, "spark: box art: best guess for %s: %s\n", sys.first.c_str(), err.c_str());
+            continue;
+        }
+        for (auto& path : todo) {
+            while (paused_ && !dl_stop_) {
+                std::unique_lock<std::mutex> l(dl_mu_);
+                dl_cv_.wait_for(l, std::chrono::milliseconds(500));
+            }
+            if (dl_stop_) break;
+            std::string key = key_of(sys.first, path), stem = stem_of(path);
+            {
+                std::lock_guard<std::mutex> l(dl_mu_);
+                current_ = stem.substr(0, stem.find(" ("));
+            }
+            double score = 0;
+            std::string name = artmatch::best_guess(*names, *parsed, stem, &score);
+            bool done = true;
+            if (!name.empty()) {
+                int rc = download_name(sys.first, name, art_dir_ + "/" + key + ".png", &curl_pid_);
+                if (rc == 0) {
+                    ++guessed_;
+                    *net_failures = 0;
+                    std::ofstream(art_dir_ + "/guessed.txt", std::ios::app) << key << "\t" << name << "\n";
+                    if (logged++ < 5) std::fprintf(stderr, "spark: box art: best guess %s -> %s\n", key.c_str(), name.c_str());
+                    note_fresh(key);
+                } else if (rc != 22) {
+                    done = false;
+                    if (++*net_failures >= 3) {
+                        offline_ = true;
+                        break;
+                    }
+                }
+            }
+            if (done) {
+                std::lock_guard<std::mutex> l(dl_mu_);
+                guess_tried_.insert(key);
+                std::ofstream(art_dir_ + "/guess-tried.txt", std::ios::app) << key << "\n";
+            }
+        }
+        if (offline_) break;
+    }
+    guessing_now_ = false;
+}
+
+void BoxArt::finder_post(std::function<void()> task, const std::string& preview_key) {
+    std::lock_guard<std::mutex> l(finder_mu_);
+    if (finder_stop_) return;
+    if (!finder_thread_.joinable()) finder_thread_ = std::thread([this] { finder_loop(); });
+    if (!preview_key.empty()) {
+        // Only the newest few previews matter: the player has scrolled on.
+        int kept = 0;
+        for (auto it = finder_tasks_.rbegin(); it != finder_tasks_.rend();) {
+            if (!it->first.empty() && ++kept > 2) {
+                previews_.erase(it->first);  // asked for again if it comes back on screen
+                it = decltype(it)(finder_tasks_.erase(std::next(it).base()));
+            } else {
+                ++it;
+            }
+        }
+    }
+    finder_tasks_.emplace_back(preview_key, std::move(task));
+    finder_cv_.notify_one();
+}
+
+void BoxArt::finder_loop() {
+    for (;;) {
+        std::function<void()> task;
+        {
+            std::unique_lock<std::mutex> l(finder_mu_);
+            finder_cv_.wait(l, [&] { return finder_stop_ || !finder_tasks_.empty(); });
+            if (finder_stop_) return;
+            // Look-ups and picks first, then the newest preview.
+            auto it = std::find_if(finder_tasks_.begin(), finder_tasks_.end(),
+                                   [](const std::pair<std::string, std::function<void()>>& t) { return t.first.empty(); });
+            if (it == finder_tasks_.end()) it = std::prev(finder_tasks_.end());
+            task = std::move(it->second);
+            finder_tasks_.erase(it);
+        }
+        task();
+    }
+}
+
+void BoxArt::finder_lookup(const std::string& system_id, const std::string& path) {
+    int gen;
+    {
+        std::lock_guard<std::mutex> l(finder_mu_);
+        gen = ++lookup_gen_;
+        finder_state_.busy = 1;
+        finder_state_.error.clear();
+        finder_state_.picked.clear();
+        finder_state_.results.clear();
+        ++finder_state_.revision;
+    }
+    finder_post([this, gen, system_id, path] {
+        std::string err;
+        auto res = suggest(system_id, path, "", 12, &err);
+        std::lock_guard<std::mutex> l(finder_mu_);
+        if (gen != lookup_gen_) return;
+        finder_state_.busy = 0;
+        finder_state_.results = std::move(res);
+        finder_state_.error = err;
+        if (finder_state_.results.empty() && err.empty()) finder_state_.error = "No names in the collection look like this game.";
+        ++finder_state_.revision;
+        changed_ = true;
+    });
+}
+
+void BoxArt::finder_pick(const std::string& system_id, const std::string& path, const std::string& name) {
+    int gen;
+    {
+        std::lock_guard<std::mutex> l(finder_mu_);
+        gen = lookup_gen_;
+        finder_state_.busy = 2;
+        finder_state_.error.clear();
+        ++finder_state_.revision;
+    }
+    finder_post([this, gen, system_id, path, name] {
+        std::string err;
+        bool ok = pick(system_id, path, name, &err, &finder_pid_);
+        std::lock_guard<std::mutex> l(finder_mu_);
+        if (gen != lookup_gen_) return;
+        finder_state_.busy = 0;
+        if (ok) finder_state_.picked = name;
+        else finder_state_.error = err;
+        ++finder_state_.revision;
+        changed_ = true;
+    });
+}
+
+void BoxArt::finder_clear(const std::string& system_id, const std::string& path) {
+    clear_art(system_id, path);
+    std::lock_guard<std::mutex> l(finder_mu_);
+    finder_state_.picked.clear();
+    ++finder_state_.revision;
+}
+
+const ArtImage* BoxArt::preview(SDL_Renderer* ren, const std::string& system_id, const std::string& name,
+                                bool* failed) {
+    (void)ren;
+    std::string pk = system_id + "/" + name;
+    std::string file = art_dir_ + "/.preview/" + std::to_string(std::hash<std::string>()(pk)) + ".png";
+    int st;
+    bool post = false;
+    {
+        std::lock_guard<std::mutex> l(finder_mu_);
+        auto it = previews_.find(pk);
+        if (it == previews_.end()) {
+            previews_[pk] = 0;
+            post = true;
+            st = 0;
+        } else {
+            st = it->second;
+        }
+    }
+    if (post) {
+        finder_post([this, pk, system_id, name, file] {
+            mkdir(art_dir_.c_str(), 0755);
+            mkdir((art_dir_ + "/.preview").c_str(), 0755);
+            int rc = download_name(system_id, name, file, &finder_pid_);
+            std::lock_guard<std::mutex> l(finder_mu_);
+            previews_[pk] = rc == 0 ? 1 : 2;
+            changed_ = true;
+        }, pk);
+    }
+    if (failed) *failed = st == 2;
+    if (st != 1) return nullptr;
+    return get_file("preview:" + pk, file);
 }
 
 }  // namespace spark
