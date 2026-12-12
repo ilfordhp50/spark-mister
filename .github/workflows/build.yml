@@ -113,6 +113,8 @@ jobs:
         run: tools/test-screenscraper.sh build/desktop/spark
       - name: Upload page
         run: tools/test-web.sh build/desktop/spark
+      - name: Updates (pretend release)
+        run: tools/test-updates.sh build/desktop/spark
       - name: Screenshots
         run: |
           tools/make-fake-sd.sh "$RUNNER_TEMP/sd"
@@ -133,12 +135,40 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: spark-mister
+      - name: Check the version
+        run: |
+          v=$(sed -n 's/^project(spark VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match the version in CMakeLists.txt ($v)"; exit 1
+          fi
+      # The files of the zip, one by one, plus the database update_all and
+      # Spark's own Settings > Updates read (see src/updates.h).
+      - name: Make the update database
+        run: |
+          mkdir stage && unzip -q spark-*-mister.zip -d stage
+          git fetch -q origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" || true
+          notes=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")
+          [ "$notes" = "$(git log -1 --format=%s)" ] && notes=""
+          python3 tools/make-db.py stage "${GITHUB_REF_NAME#v}" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" rel --notes "$notes"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" spark-*-mister.zip \
+          gh release create "$GITHUB_REF_NAME" spark-*-mister.zip rel/assets/* \
             --repo "$GITHUB_REPOSITORY" --title "Spark $GITHUB_REF_NAME" --generate-notes
+      # Last, so update_all only sees a version whose files are up.
+      - name: Publish the update database (branch "db")
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd rel/db
+          git init -q -b db
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Spark $GITHUB_REF_NAME"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/$GITHUB_REPOSITORY.git" db
