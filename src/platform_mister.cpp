@@ -249,11 +249,21 @@ public:
             ssize_t n = read(it->second, ev, sizeof(ev));
             if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
                 close(it->second);  // unplugged
+                devices_.erase(it->first);
                 it = inputs_.erase(it);
                 continue;
             }
             const bool from_main = names_[it->first] == kMainKeysName;
+            Device& dev = devices_[it->first];
+            const bool direct = dev.pad && (capture_ || raw_mode());
             for (ssize_t i = 0; n > 0 && i < n / ssize_t(sizeof(input_event)); ++i) {
+                // Controller setup, or a controller with a saved layout: read
+                // the pad itself, and ignore Main's keys for it.
+                if (direct) {
+                    pad_event(dev, ev[i], out);
+                    continue;
+                }
+                if (from_main && (capture_ || raw_mode())) continue;
                 if (ev[i].type != EV_KEY) continue;
                 double t = double(ev[i].input_event_sec) + ev[i].input_event_usec / 1e6;
                 if (ev[i].value == 1) {
@@ -278,9 +288,11 @@ public:
         // a controller that Main doesn't answer with a key within 150 ms is
         // taken as B. Presses Main does answer (A -> Enter, ...) are dropped
         // here, so nothing counts twice.
+        repeat_held(out);
         timespec ts{};
         clock_gettime(CLOCK_REALTIME, &ts);
         double now_t = double(ts.tv_sec) + ts.tv_nsec / 1e9;
+        if (capture_ || raw_mode()) raw_presses_.clear();
         for (auto p = raw_presses_.begin(); p != raw_presses_.end();) {
             if (last_main_press_ >= p->second - 0.03) {
                 p = raw_presses_.erase(p);  // Main handled it
@@ -304,6 +316,26 @@ public:
             }
         }
         return out;
+    }
+
+    void set_pad_capture(bool on) override {
+        capture_ = on;
+        pad_queue_.clear();
+        held_.clear();
+        for (auto& kv : devices_) kv.second.axis_dir.clear();
+        log("controller setup %s", on ? "started" : "ended");
+    }
+
+    std::vector<PadInput> take_pad_inputs() override {
+        std::vector<PadInput> out;
+        out.swap(pad_queue_);
+        return out;
+    }
+
+    void set_pad_maps(const PadMaps& maps) override {
+        maps_ = maps;
+        held_.clear();
+        log("controller layouts: %d saved", int(maps_.size()));
     }
 
     bool launch(const std::string& path, std::string& error) override {
@@ -521,6 +553,106 @@ private:
         mem_off_ = 0;
     }
 
+    struct Device {
+        std::string id, name;
+        bool pad = false;
+        std::map<int, input_absinfo> abs;  // axis -> range
+        std::map<int, int> axis_dir;       // axis -> -1/0/1, last reported
+    };
+
+    // True when Spark reads controllers itself: some connected controller has
+    // a saved layout. Then Main's keys (which can't be told apart by
+    // controller) are ignored; controllers without a layout use the usual one.
+    bool raw_mode() const {
+        if (maps_.empty()) return false;
+        for (const auto& kv : devices_)
+            if (kv.second.pad && maps_.count(kv.second.id)) return true;
+        return false;
+    }
+
+    static Button default_button(int code) {
+        switch (code) {
+            case BTN_SOUTH: return Button::A;
+            case BTN_EAST: return Button::B;
+            case BTN_NORTH: return Button::X;
+            case BTN_WEST: return Button::Y;
+            case BTN_TL: return Button::L;
+            case BTN_TR: return Button::R;
+            case BTN_START: return Button::Start;
+            case BTN_DPAD_UP: return Button::Up;
+            case BTN_DPAD_DOWN: return Button::Down;
+            case BTN_DPAD_LEFT: return Button::Left;
+            case BTN_DPAD_RIGHT: return Button::Right;
+            case kPadAxis + ABS_HAT0Y * 2: case kPadAxis + ABS_Y * 2: return Button::Up;
+            case kPadAxis + ABS_HAT0Y * 2 + 1: case kPadAxis + ABS_Y * 2 + 1: return Button::Down;
+            case kPadAxis + ABS_HAT0X * 2: case kPadAxis + ABS_X * 2: return Button::Left;
+            case kPadAxis + ABS_HAT0X * 2 + 1: case kPadAxis + ABS_X * 2 + 1: return Button::Right;
+            default: return Button::None;
+        }
+    }
+
+    // One raw input from a controller: a key, or an axis crossing half way.
+    void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
+        auto emit = [&](int code, bool down) {
+            if (capture_) {
+                pad_queue_.push_back({dev.id, dev.name, code, down});
+                if (down) std::fprintf(stderr, "spark: setup: %s input %d\n", dev.id.c_str(), code);
+                return;
+            }
+            Button b = Button::None;
+            auto m = maps_.find(dev.id);
+            if (m != maps_.end()) {
+                auto f = m->second.find(code);
+                if (f != m->second.end()) b = f->second;
+            } else {
+                b = default_button(code);
+            }
+            if (b == Button::None) return;
+            out.push_back({b, down, false});
+            if (down) {
+                held_[b] = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+                std::fprintf(stderr, "spark: pad %s input %d -> button %d\n", dev.id.c_str(), code, int(b));
+                flush_log();
+            } else {
+                held_.erase(b);
+            }
+        };
+        if (e.type == EV_KEY && e.value != 2) {
+            emit(e.code, e.value != 0);
+        } else if (e.type == EV_ABS) {
+            int dir = 0;
+            auto a = dev.abs.find(e.code);
+            if (e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
+                dir = e.value < 0 ? -1 : e.value > 0 ? 1 : 0;
+            } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum) {
+                int mid = (a->second.minimum + a->second.maximum) / 2;
+                int half = (a->second.maximum - a->second.minimum) / 4;  // past half way
+                dir = e.value < mid - half ? -1 : e.value > mid + half ? 1 : 0;
+            } else {
+                return;
+            }
+            int& last = dev.axis_dir[e.code];
+            if (dir == last) return;
+            if (last != 0) emit(kPadAxis + e.code * 2 + (last > 0), false);
+            if (dir != 0) emit(kPadAxis + e.code * 2 + (dir > 0), true);
+            last = dir;
+        }
+    }
+
+    // Held directions and shoulders repeat, like keyboard auto-repeat.
+    void repeat_held(std::vector<ButtonEvent>& out) {
+        auto now = std::chrono::steady_clock::now();
+        for (auto& kv : held_) {
+            Button b = kv.first;
+            bool repeats = b == Button::Up || b == Button::Down || b == Button::Left || b == Button::Right ||
+                           b == Button::L || b == Button::R;
+            if (repeats && now >= kv.second) {
+                out.push_back({b, true, true});
+                kv.second = now + std::chrono::milliseconds(80);
+            }
+        }
+    }
+
     void scan_inputs() {
         DIR* d = opendir("/dev/input");
         if (!d) return;
@@ -541,7 +673,25 @@ private:
             }
             inputs_[path] = fd;
             names_[path] = name;
-            std::fprintf(stderr, "spark: reading %s \"%s\"\n", path.c_str(), name);
+            Device dev;
+            dev.name = name;
+            input_id id{};
+            ioctl(fd, EVIOCGID, &id);
+            char ids[16];
+            std::snprintf(ids, sizeof ids, "%04x:%04x", id.vendor, id.product);
+            dev.id = ids;
+            unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = {};
+            ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
+            auto has_key = [&](int k) { return (keys[k / (8 * sizeof(long))] >> (k % (8 * sizeof(long)))) & 1; };
+            dev.pad = std::strcmp(name, kMainKeysName) != 0 &&
+                      (has_key(BTN_SOUTH) || has_key(BTN_JOYSTICK) || has_key(BTN_TRIGGER));
+            for (int ax : {ABS_X, ABS_Y}) {
+                input_absinfo ai{};
+                if (ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
+            }
+            devices_[path] = dev;
+            std::fprintf(stderr, "spark: reading %s \"%s\" (%s%s)\n", path.c_str(), name, ids,
+                         dev.pad ? ", controller" : "");
         }
         closedir(d);
     }
@@ -565,6 +715,11 @@ private:
     std::vector<std::pair<int, double>> raw_presses_;  // controller button, event time
     double last_main_press_ = 0;
     std::map<std::string, bool> ignored_;
+    std::map<std::string, Device> devices_;
+    bool capture_ = false;
+    std::vector<PadInput> pad_queue_;
+    PadMaps maps_;
+    std::map<Button, std::chrono::steady_clock::time_point> held_;  // for repeat
     std::chrono::steady_clock::time_point next_scan_{};
 };
 

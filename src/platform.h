@@ -9,6 +9,7 @@
 #pragma once
 
 #include <SDL.h>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,6 +28,21 @@ struct ButtonEvent {
     bool down = true;     // false = released
     bool repeat = false;  // key auto-repeat while held
 };
+
+// A raw controller input, for controller setup. code is the evdev key code
+// (BTN_SOUTH = 304, ...) or, for a stick or D-pad axis pushed one way,
+// kPadAxis + axis * 2 + (1 if positive).
+constexpr int kPadAxis = 0x10000;
+struct PadInput {
+    std::string pad;  // "vendor:product", e.g. "2dc8:3106"
+    std::string name;
+    int code = 0;
+    bool down = true;
+};
+
+// Per controller (by "vendor:product"): which raw input is which button.
+using PadMap = std::map<int, Button>;
+using PadMaps = std::map<std::string, PadMap>;
 
 // What the MiSTer is doing while Spark waits for a game.
 enum class HostState {
@@ -48,6 +64,14 @@ public:
     virtual void present() = 0;
 
     virtual std::vector<ButtonEvent> poll() = 0;
+
+    // Controller setup. While capturing, controllers give no buttons; their
+    // raw inputs queue up for take_pad_inputs() (keyboards still work, so Esc
+    // can cancel). With maps set, a controller that has one is read directly
+    // instead of through Main's keys.
+    virtual void set_pad_capture(bool on) { (void)on; }
+    virtual std::vector<PadInput> take_pad_inputs() { return {}; }
+    virtual void set_pad_maps(const PadMaps& maps) { (void)maps; }
 
     // Hand the screen to MiSTer Main and load a core. `launch_path` is an
     // .mgl/.mra/.rbf file Main loads with its load_core command.

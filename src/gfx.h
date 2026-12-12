@@ -11,6 +11,7 @@
 
 #include <list>
 #include <string>
+#include <vector>
 #include <unordered_map>
 
 namespace spark {
@@ -23,17 +24,27 @@ struct Color {
     Color with_alpha(uint8_t na) const { return {r, g, b, na}; }
 };
 
-// Midnight Amber, from the mockups.
+// The colours of the current theme (Settings > Theme). Midnight Amber, from
+// the mockups, until apply() picks another.
 namespace theme {
-constexpr Color bg = Color::hex(0x0D0E1A);
-constexpr Color panel = Color::hex(0x161829);
-constexpr Color panel_hi = Color::hex(0x1D1F36);
-constexpr Color line = Color::hex(0x2A2D48);
-constexpr Color accent = Color::hex(0xFFB547);
-constexpr Color text = Color::hex(0xF2F3FA);
-constexpr Color text_dim = Color::hex(0x9A9DBD);
-constexpr Color text_faint = Color::hex(0x5D6085);
-constexpr Color danger = Color::hex(0xFF6B6B);
+inline Color bg = Color::hex(0x0D0E1A);
+inline Color panel = Color::hex(0x161829);
+inline Color panel_hi = Color::hex(0x1D1F36);
+inline Color line = Color::hex(0x2A2D48);
+inline Color accent = Color::hex(0xFFB547);
+inline Color on_accent = Color::hex(0x0D0E1A);  // text drawn on the accent colour
+inline Color text = Color::hex(0xF2F3FA);
+inline Color text_dim = Color::hex(0x9A9DBD);
+inline Color text_faint = Color::hex(0x5D6085);
+inline Color danger = Color::hex(0xFF6B6B);
+
+struct Info {
+    const char* id;    // kept in settings.ini
+    const char* name;  // shown in Settings
+};
+const std::vector<Info>& all();
+// Switches to the theme with this id; unknown ids get Midnight Amber.
+void apply(const std::string& id);
 }  // namespace theme
 
 enum class Font { Body, Semi, Heavy, Pixel };

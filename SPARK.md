@@ -39,7 +39,12 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 
 ### Stage 2 status (Dec 2026)
 - Favorites: X (or Y: Main sends a pad's top button as Tab on some pads) on a game toggles it; a small spark marks it in lists; Favorites tile shows the count and opens the list; `spark/favorites.txt` (system id, path).
-- Settings screen (rows with values, ‹ › to change): When Spark starts (Home / All games / Favorites / Last game played), Start Spark at boot (edits `linux/user-startup.sh` like the script), Rescan, Exit, About. Choices in `spark/settings.ini` (unknown keys kept).
+- Settings screen (rows with values, ‹ › to change): When Spark starts (Home / All games / Favorites / Last game played), Theme, Start Spark at boot (edits `linux/user-startup.sh` like the script), Box art, Controller setup, Reset controllers, Rescan, Exit, About. Choices in `spark/settings.ini` (unknown keys kept).
+- Controller setup: press Up, Down, Left, Right, A, B, X, Y, L, R, Start (hold any button 2 s to skip one), then "Try it out" (buttons light up; Start saves, hold B to start over, keyboard Esc cancels). The first press picks the controller. Layouts in `spark/controllers.ini` by vendor:product. Once a connected controller has a layout, Spark reads all controllers itself (others get the usual evdev layout) and ignores Main's keys; held directions and L/R repeat. Sticks and hats count as directions (half-way threshold).
+- Box art: downloaded in the background with curl from thumbnails.libretro.com (`<System>/Named_Boxarts/<file name>.png`, also tries the name cut after the first `(...)`), into `spark/boxart/<system id>/`; not-found names in `spark/boxart/missing.txt`. Paused while a game runs; stops after 3 network failures; falls back to `curl -k` if the MiSTer's certificates don't work. Decoded (stb_image) and shrunk on a worker thread. Shown on Continue playing cards and in a preview panel next to game lists. `SPARK_ART_BASE` overrides the server (tests). Neo Geo `.neo` names and arcade MRA names may not match libretro's.
+- Themes: Midnight Amber, Deep Ocean, Neon Arcade, Phosphor, Daylight (palettes from the theme mockup), applied at once.
+- Rig scenario `controller-setup` checks a swapped A/B layout on the real Main.
+- Not done yet: box art download needs checking on hardware (network, certificates, speed); per-system theme/accent options; more controller buttons (Select, L2/R2) aren't used by Spark yet.
 
 ### Stage 1 status (Dec 2026)
 Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan: `docs/testing-stage1.md`.

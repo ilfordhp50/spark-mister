@@ -38,6 +38,7 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/settings.cpp
+  src/boxart.cpp
   src/platform_headless.cpp
   ${EMBED_CPP})
 
@@ -104,6 +105,7 @@ else()
 endif()
 
 target_include_directories(spark PRIVATE src)
+target_include_directories(spark SYSTEM PRIVATE third_party/stb)
 target_compile_definitions(spark PRIVATE SPARK_VERSION="${PROJECT_VERSION}")
 target_compile_options(spark PRIVATE -Wall -Wextra)
 find_package(Threads REQUIRED)

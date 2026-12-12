@@ -238,11 +238,62 @@ void Gfx::spinner(int cx, int cy, int radius, double t, Color c) {
 }
 
 int Gfx::button_hint(int x, int y, const char* button, const std::string& label) {
+    // One letter in a circle; a longer name (Start, Esc) in a pill.
     const int d = 24;
-    round_rect(x, y, d, d, d / 2, theme::text.with_alpha(230));
-    text(button, Font::Heavy, 14, x + d / 2, y + (d - line_height(Font::Heavy, 14)) / 2, theme::bg, Align::Center);
-    int w = text(label, Font::Semi, 16, x + d + 8, y + (d - line_height(Font::Semi, 16)) / 2, theme::text_dim);
-    return d + 8 + w;
+    int bw = std::max(d, text_width(button, Font::Heavy, 13) + 14);
+    round_rect(x, y, bw, d, d / 2, theme::text.with_alpha(230));
+    text(button, Font::Heavy, bw > d ? 13 : 14, x + bw / 2, y + (d - line_height(Font::Heavy, bw > d ? 13 : 14)) / 2,
+         theme::bg, Align::Center);
+    int w = text(label, Font::Semi, 16, x + bw + 8, y + (d - line_height(Font::Semi, 16)) / 2, theme::text_dim);
+    return bw + 8 + w;
 }
+
+namespace theme {
+
+namespace {
+struct Palette {
+    Info info;
+    unsigned bg, panel, panel_hi, line, accent, on_accent, text, muted;
+};
+// From the theme mockups: background, panel, raised panel, lines, accent,
+// text on the accent, text, muted text.
+const Palette kPalettes[] = {
+    {{"midnight", "Midnight Amber"}, 0x0D0E1A, 0x161829, 0x1D1F36, 0x2A2D48, 0xFFB547, 0x0D0E1A, 0xF2F3FA, 0x9A9DBD},
+    {{"ocean", "Deep Ocean"}, 0x071722, 0x0E2433, 0x14304A, 0x1C3B50, 0x4CC9F0, 0x071722, 0xE8F4FA, 0x9DB8C8},
+    {{"neon", "Neon Arcade"}, 0x120A1F, 0x1D1230, 0x28193F, 0x34224F, 0xF72585, 0xFFFFFF, 0xF4EAFB, 0xB9A6CC},
+    {{"phosphor", "Phosphor"}, 0x050C06, 0x0C1A0E, 0x122516, 0x1B3420, 0x7BD88F, 0x050C06, 0xDFF5E3, 0x94B89B},
+    {{"daylight", "Daylight"}, 0xF4F1EA, 0xFFFFFF, 0xFFF7EE, 0xDDD6C8, 0xC2410C, 0xFFFFFF, 0x1E1B16, 0x5E574B},
+};
+
+Color mix(Color a, Color b, double t) {
+    return {uint8_t(a.r + (b.r - a.r) * t), uint8_t(a.g + (b.g - a.g) * t), uint8_t(a.b + (b.b - a.b) * t), 255};
+}
+}  // namespace
+
+const std::vector<Info>& all() {
+    static const std::vector<Info> list = [] {
+        std::vector<Info> v;
+        for (const Palette& p : kPalettes) v.push_back(p.info);
+        return v;
+    }();
+    return list;
+}
+
+void apply(const std::string& id) {
+    const Palette* p = &kPalettes[0];
+    for (const Palette& q : kPalettes)
+        if (id == q.info.id) p = &q;
+    bg = Color::hex(p->bg);
+    panel = Color::hex(p->panel);
+    panel_hi = Color::hex(p->panel_hi);
+    line = Color::hex(p->line);
+    accent = Color::hex(p->accent);
+    on_accent = Color::hex(p->on_accent);
+    text = Color::hex(p->text);
+    text_dim = Color::hex(p->muted);
+    text_faint = p == &kPalettes[0] ? Color::hex(0x5D6085) : mix(Color::hex(p->muted), bg, 0.45);
+}
+
+}  // namespace theme
 
 }  // namespace spark
