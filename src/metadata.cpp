@@ -364,8 +364,9 @@ void Metadata::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-void Metadata::start(std::vector<Wanted> games) {
+void Metadata::start(std::vector<Wanted> games, bool refresh) {
     stop();
+    refresh_ = refresh;
     unsigned gen = ++gen_;
     busy_ = true;
     thread_ = std::thread([this, g = std::move(games), gen]() mutable { run(std::move(g), gen); });
@@ -419,7 +420,7 @@ bool Metadata::load_libretro(const std::string& system_id, Table& out, unsigned 
     long saved = 0;
     Table cached;
     bool have = read_table(cache, cached, &saved);
-    if (have && std::time(nullptr) - saved < kTableDays * 86400) {
+    if (have && !refresh_ && std::time(nullptr) - saved < kTableDays * 86400) {
         out = std::move(cached);
         return true;
     }

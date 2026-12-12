@@ -48,7 +48,8 @@ public:
     struct Wanted {
         std::string system_id, path;
     };
-    void start(std::vector<Wanted> games);
+    // refresh: download libretro's tables again even if they're recent.
+    void start(std::vector<Wanted> games, bool refresh = false);
     void stop();
     // While a game runs, downloads wait.
     void set_paused(bool paused) { paused_ = paused; }
@@ -97,6 +98,7 @@ private:
     std::atomic<int> failed_{0};
     std::thread thread_;
     std::atomic<unsigned> gen_{0};
+    std::atomic<bool> refresh_{false};
     std::atomic<bool> paused_{false}, changed_{false}, busy_{false}, insecure_{false};
     std::atomic<int> curl_pid_{0};
 };

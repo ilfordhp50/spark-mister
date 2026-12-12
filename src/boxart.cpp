@@ -319,6 +319,18 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     dl_thread_ = std::thread([this] { download_loop(); });
 }
 
+void BoxArt::forget_missing() {
+    stop_downloads();
+    std::lock_guard<std::mutex> l(dl_mu_);
+    missing_set_.clear();
+    ss_missing_set_.clear();
+    guess_tried_.clear();
+    for (const char* f : {"/not-found.txt", "/screenscraper-not-found.txt", "/guess-tried.txt"})
+        std::remove((art_dir_ + f).c_str());
+    missing_ = 0;
+    offline_ = false;
+}
+
 void BoxArt::stop_downloads() {
     dl_stop_ = true;
     if (int pid = curl_pid_) kill(pid, SIGTERM);  // don't wait for a slow download
@@ -502,7 +514,7 @@ void BoxArt::download_loop() {
             missing_set_.insert(key);
         }
         if (net_failures >= 3) {
-            std::fprintf(stderr, "spark: box art: no network, stopping downloads until Spark restarts\n");
+            std::fprintf(stderr, "spark: box art: no network, stopping downloads until Spark restarts or Find missing box art is used\n");
             offline_ = true;
             changed_ = true;
             break;
