@@ -34,8 +34,8 @@ art downloads, the bottom bar shows which game it's fetching (All games, below).
 | ![Activity: play time this week and all time, most played games, the last 7 days and time per system](docs/screenshots/activity.png) | ![The Favorites list](docs/screenshots/favorites.png) |
 | **Settings** | |
 | ![Settings: start screen, theme, start at boot, box art, ScreenScraper, upload page](docs/screenshots/settings.png) | |
-| **Controller setup** | **Try it out** |
-| ![Controller setup: front and back views of a controller, with the B button lit](docs/screenshots/controller-setup.png) | ![Trying out the new layout, with the pressed button lit](docs/screenshots/controller-try.png) |
+| **Controller setup** (pad with sticks) | **Try it out** (SNES-style pad) |
+| ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad (no sticks), with the pressed button lit](docs/screenshots/controller-try.png) |
 
 **Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
 

@@ -21,7 +21,7 @@ constexpr int kScreenH = 480;
 
 // Buttons as Spark sees them. On MiSTer, Main turns the controller into
 // keyboard keys while the Linux framebuffer is showing; see platform_mister.cpp.
-enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, L2, R2, Start, Quit };
+enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, L2, R2, Start, Select, Quit };
 
 struct ButtonEvent {
     Button button = Button::None;
@@ -38,6 +38,18 @@ struct PadInput {
     std::string name;
     int code = 0;
     bool down = true;
+    bool sticks = true;  // the controller has a right stick (else: a retro, SNES-style pad)
+};
+
+// Where a controller's sticks are right now, -1..1 each way (y: down is +),
+// and whether they are clicked in (L3/R3). For the controller setup drawing.
+struct PadSticks {
+    float lx = 0, ly = 0, rx = 0, ry = 0;
+    bool l3 = false, r3 = false;
+    bool operator==(const PadSticks& o) const {
+        return lx == o.lx && ly == o.ly && rx == o.rx && ry == o.ry && l3 == o.l3 && r3 == o.r3;
+    }
+    bool operator!=(const PadSticks& o) const { return !(*this == o); }
 };
 
 // Per controller (by "vendor:product"): which raw input is which button.
@@ -72,6 +84,13 @@ public:
     virtual void set_pad_capture(bool on) { (void)on; }
     virtual std::vector<PadInput> take_pad_inputs() { return {}; }
     virtual void set_pad_maps(const PadMaps& maps) { (void)maps; }
+    // The id of a controller whose Select + Start were held for 3 seconds
+    // (the emergency reset of its layout), or "" if none. Read once.
+    virtual std::string take_pad_reset() { return ""; }
+    // Connected controllers, "vendor:product".
+    virtual std::vector<std::string> pad_ids() { return {}; }
+    // The sticks of controller "vendor:product" (see PadSticks).
+    virtual PadSticks pad_sticks(const std::string& pad) { (void)pad; return {}; }
 
     // Hand the screen to MiSTer Main and load a core. `launch_path` is an
     // .mgl/.mra/.rbf file Main loads with its load_core command.

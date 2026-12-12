@@ -69,6 +69,16 @@ public:
             if (up) pad(code, false, out);
             return out;
         }
+        // "stickl:0.5:-1" / "stickr:..." put a stick there; "l3"/"r3" toggle a click.
+        if (t.rfind("stickl:", 0) == 0 || t.rfind("stickr:", 0) == 0) {
+            float x = 0, y = 0;
+            std::sscanf(t.c_str() + 7, "%f:%f", &x, &y);
+            (t[5] == 'l' ? sticks_.lx : sticks_.rx) = x;
+            (t[5] == 'l' ? sticks_.ly : sticks_.ry) = y;
+            return out;
+        }
+        if (t == "l3") { sticks_.l3 = !sticks_.l3; return out; }
+        if (t == "r3") { sticks_.r3 = !sticks_.r3; return out; }
         if (t.rfind("shot:", 0) == 0) save(t.substr(5));
         else if (t == "wait") wait_ = 10;  // about a second
         else
@@ -84,6 +94,8 @@ public:
         return out;
     }
     void set_pad_maps(const PadMaps& maps) override { maps_ = maps; }
+    PadSticks pad_sticks(const std::string&) override { return sticks_; }
+    std::vector<std::string> pad_ids() override { return {"1234:0002"}; }
 
     bool launch(const std::string& path, std::string&) override {
         std::printf("launch: load_core %s\n", path.c_str());
@@ -103,10 +115,11 @@ public:
     std::string temp_dir() const override { return root + "/tmp"; }
 
 private:
+    PadSticks sticks_;
     void pad(int code, bool down, std::vector<ButtonEvent>& out) {
         static const char* kId = "1234:0002";
         if (capture_) {
-            queue_.push_back({kId, "Test Pad", code, down});
+            queue_.push_back({kId, "Test Pad", code, down, std::getenv("SPARK_PAD_RETRO") == nullptr});
             return;
         }
         auto m = maps_.find(kId);

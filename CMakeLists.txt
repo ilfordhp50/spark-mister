@@ -60,6 +60,7 @@ set(SPARK_SOURCES
   src/zip.cpp
   src/settings.cpp
   src/boxart.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp
+    src/hotkeys.cpp
   src/consoles.cpp
   src/platform_headless.cpp
   ${EMBED_CPP}

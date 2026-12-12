@@ -15,6 +15,7 @@ press pad 304          # "B" = the south button
 press pad 307; press pad 308; press pad 310; press pad 311   # X Y L1 R1
 press pad 312; press pad 313                                # L2 R2
 press pad 315          # Start
+press pad 314          # Select
 sleep 1
 shot 02-try-it
 press pad 315          # Start saves
@@ -28,4 +29,15 @@ sleep 1
 shot 04-home
 grep -q "input 305 -> button 5" /media/fat/spark/spark.log || fail "east button wasn't A"
 grep -q "input 304 -> button 6" /media/fat/spark/spark.log || fail "south button wasn't B"
+grep -q "Sim Pad.*controller with sticks" /media/fat/spark/spark.log || fail "the pad's right stick wasn't seen"
 grep "setup\|controller\|pad 1234" /media/fat/spark/spark.log | tail -20
+# Emergency reset: hold Select + Start for 3 seconds. The swapped layout
+# must be gone and the usual one back (south = A again).
+echo "down pad 314" > /tmp/simin; sleep 0.2; echo "down pad 315" > /tmp/simin
+sleep 4
+echo "up pad 315" > /tmp/simin; sleep 0.2; echo "up pad 314" > /tmp/simin
+sleep 1
+shot 05-reset
+grep -q "reset to the usual layout" /media/fat/spark/spark.log || fail "Select + Start didn't reset the layout"
+[ -f /media/fat/spark/controllers.ini ] && fail "controllers.ini still there after the reset"
+grep "Select + Start\|reset to the usual" /media/fat/spark/spark.log
