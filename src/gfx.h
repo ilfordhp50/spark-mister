@@ -74,6 +74,10 @@ public:
     // twice the size and shrunk so the edges are smooth. The caller owns
     // the texture; it is w x h.
     SDL_Texture* shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color fill, Color border, float border_w);
+    // Several outlines merged into one silhouette: borders where they meet
+    // are hidden, so only the outside edge is drawn.
+    SDL_Texture* shapes(const std::vector<std::vector<SDL_FPoint>>& polys, int w, int h, Color fill, Color border,
+                        float border_w);
 
     // The four-point spark, centred on (cx, cy).
     void spark_icon(int cx, int cy, int size, Color c);
