@@ -1634,7 +1634,7 @@ void App::draw_settings() {
             }
             case SetRow::Upload:
                 label = "Upload page";
-                value = settings_.web ? "On" : "Off";
+                value = !settings_.web ? "Off" : web_->running() && !web_address_.empty() ? "PIN " + web_->pin() : "On";
                 if (!settings_.web) about = "Off: turn on to add games from a phone or PC.";
                 else if (!web_->running()) about = "Couldn\xE2\x80\x99t start the upload page.";
                 else if (web_address_.empty()) about = "No network: connect the MiSTer to Wi-Fi or a cable.";
