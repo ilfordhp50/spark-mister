@@ -7,6 +7,8 @@
 #include "library.h"
 #include "platform.h"
 
+#include <csignal>
+
 #include <chrono>
 #include <memory>
 #include <string>
@@ -14,6 +16,10 @@
 #include <vector>
 
 namespace spark {
+
+// Set from a signal handler (another Spark taking over, or Ctrl+C): the
+// main loop ends and the screen is handed back cleanly.
+extern volatile std::sig_atomic_t g_stop_requested;
 
 enum class Screen {
     Splash,     // logo while the library is scanned; B here = safe mode
@@ -97,6 +103,7 @@ private:
 
     // Launch / return cycle.
     int launching_game_ = -1;
+    int offscreen_checks_ = 0;
     int game_phase_ = 0;  // 0 = waiting for the core to start, 1 = waiting for the menu
     Clock::time_point started_;
     Clock::time_point state_since_;
