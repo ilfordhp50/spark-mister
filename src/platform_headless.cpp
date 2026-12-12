@@ -106,7 +106,7 @@ private:
     void pad(int code, bool down, std::vector<ButtonEvent>& out) {
         static const char* kId = "1234:0002";
         if (capture_) {
-            queue_.push_back({kId, "Test Pad", code, down});
+            queue_.push_back({kId, "Test Pad", code, down, std::getenv("SPARK_PAD_RETRO") == nullptr});
             return;
         }
         auto m = maps_.find(kId);
