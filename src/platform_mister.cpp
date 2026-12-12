@@ -706,7 +706,18 @@ private:
             auto m = maps_.find(dev.id);
             if (m != maps_.end()) {
                 auto f = m->second.find(code);
-                if (f != m->second.end()) b = f->second;
+                if (f != m->second.end()) {
+                    b = f->second;
+                } else {
+                    // A button the saved layout doesn't have (Select, in a
+                    // layout made before setup asked for it): the usual one,
+                    // unless the layout gave that job to another button.
+                    Button d = default_button(code);
+                    bool taken = false;
+                    for (const auto& kv : m->second)
+                        if (kv.second == d) taken = true;
+                    if (!taken) b = d;
+                }
             } else {
                 b = default_button(code);
             }
