@@ -32,6 +32,9 @@ struct Placement {
 // files). Exposed for tests.
 Placement place_upload(const std::string& root, const std::string& path, const std::string& name);
 // Where a file goes once the player picked an option id from Placement::options.
+// The files that make up the game at `rel` (relative to root): a .cue and
+// its tracks, a whole .zip for a game inside one, or just the file.
+std::vector<std::string> files_of_game(const std::string& root, const std::string& rel);
 Placement place_as(const std::string& root, const std::string& name, const std::string& option);
 
 struct BiosCheck {
@@ -56,6 +59,10 @@ public:
     // A JSON object with what the page shows about Spark (games, account...).
     void set_status(const std::string& json);
 
+    // The library, for the page's "Your games" list: a JSON array, and for
+    // each game (path relative to the root) its box art file, also relative.
+    void set_games(std::string json, std::map<std::string, std::string> art_by_path);
+
     // True once after files were added / the account was changed.
     bool take_library_changed() { return library_changed_.exchange(false); }
     bool take_account_changed() { return account_changed_.exchange(false); }
@@ -74,6 +81,7 @@ private:
     void handle_upload(int fd, const Request& r, std::string& body_start);
     void handle_place(int fd, const std::string& body);
     void handle_account(int fd, const std::string& body);
+    void handle_remove(int fd, const std::string& body);
     std::string status_json() const;
     void load_pin();
 
@@ -87,6 +95,8 @@ private:
     mutable std::mutex mu_;  // below
     std::condition_variable conn_cv_;
     std::string status_ = "{}", last_added_;
+    std::string games_json_ = "[]";
+    std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> pending_;  // token -> original name (file in upload_dir_)
     int next_token_ = 1;
     int bad_pins_ = 0;

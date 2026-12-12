@@ -63,5 +63,24 @@ for _ in $(seq 30); do
     sleep 0.5
 done
 [ "$after" -ge $((before + 5)) ] || fail "library not rescanned ($before -> $after)"
+# Removing games: only listed games; a .cue goes with its tracks (and its
+# folder when empty), a game in a zip takes the zip, box art goes too.
+C="games/PSX/Castlevania - Symphony of the Night (USA)"
+printf 'FILE "Castlevania - Symphony of the Night (USA).bin" BINARY\n  TRACK 01 MODE2/2352\n' > "$T/sd/$C/Castlevania - Symphony of the Night (USA).cue"
+mkdir -p "$T/sd/spark/boxart/PSX" && echo png > "$T/sd/spark/boxart/PSX/Castlevania - Symphony of the Night (USA).png"
+api "$U/api/games" | grep -q 'Castlevania - Symphony of the Night (USA).cue' || fail "games list"
+rm_() { api --data "{\"path\":$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$1")}" "$U/api/remove"; }
+rm_ "games/PSX/boot.rom" | grep -q '"ok":false' || fail "removed a file that isn't a game"
+rm_ "games/../spark/web.ini" | grep -q '"ok":false' || fail "path trick"
+test -e "$T/sd/games/PSX/boot.rom" || fail "BIOS gone"
+rm_ "$C/Castlevania - Symphony of the Night (USA).cue" | grep -q '"ok":true' || fail "remove cue game"
+test -e "$T/sd/$C" && fail "cue game folder left behind"
+test -e "$T/sd/spark/boxart/PSX/Castlevania - Symphony of the Night (USA).png" && fail "box art left behind"
+z=$(api "$U/api/games" | python3 -c 'import json,sys;print([g["p"] for g in json.load(sys.stdin)["games"] if "Homebrew.zip/" in g["p"]][0])')
+rm_ "$z" | grep -q '"removed":\["games/NES/Homebrew.zip"\]' || fail "game in a zip"
+test -e "$T/sd/games/NES/Homebrew.zip" && fail "zip still there"
+test -e "$T/sd/games/NES/Mega Man 2 (USA).nes" || fail "another game was removed"
+for _ in $(seq 30); do n=$(count); [ "$n" -lt "$after" ] && break; sleep 0.5; done
+[ "$n" -lt "$after" ] || fail "library not rescanned after removing ($after -> $n)"
 grep -q "secret\|password=pw" "$T/spark.log" && fail "password in the log"
 echo "web: passed ($before -> $after games)"

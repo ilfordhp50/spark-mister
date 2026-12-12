@@ -119,6 +119,8 @@ private:
     std::string web_address_;  // "http://10.0.0.60", or "" with no network
     double web_status_at_ = -1;
     bool rescan_wanted_ = false;
+    const Game* web_games_data_ = nullptr;  // the games() the page's list was made from
+    size_t web_games_n_ = 0;
     void start_web();
     void update_web();  // once a frame
     ConsolePictures consoles_;

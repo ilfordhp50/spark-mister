@@ -692,6 +692,37 @@ void App::update_web() {
     }
     if (since(started_) - web_status_at_ < 1.0) return;
     web_status_at_ = since(started_);
+    // The page's "Your games" list, made again when the library changes.
+    if (web_->running() && !lib_.scanning() &&
+        (lib_.games().data() != web_games_data_ || lib_.games().size() != web_games_n_)) {
+        web_games_data_ = lib_.games().data();
+        web_games_n_ = lib_.games().size();
+        std::string prefix = p_.root + "/";
+        auto rel = [&](const std::string& path) {
+            return path.compare(0, prefix.size(), prefix) == 0 ? path.substr(prefix.size()) : path;
+        };
+        auto js = [](const std::string& s) {
+            std::string o = "\"";
+            for (unsigned char c : s) {
+                if (c == '"' || c == '\\') o += '\\';
+                if (c >= 0x20) o += char(c);
+            }
+            return o + "\"";
+        };
+        std::string json = "[";
+        std::map<std::string, std::string> art;
+        for (int i : lib_.all_sorted()) {
+            const Game& g = lib_.games()[i];
+            const System& s = Library::systems()[g.system];
+            std::string r = rel(g.path);
+            art[r] = rel(art_->file_for(g));
+            if (json.size() > 1) json += ",";
+            json += "{\"p\":" + js(r) + ",\"t\":" + js(g.title) + ",\"g\":" + js(g.tags) + ",\"s\":" + js(s.name) +
+                    ",\"i\":" + js(s.id) + "}";
+        }
+        json += "]";
+        web_->set_games(std::move(json), std::move(art));
+    }
     if (web_->running()) {
         std::string ip = local_address();
         web_address_ = ip.empty() ? "" : "http://" + ip + (web_->port() == 80 ? "" : ":" + std::to_string(web_->port()));
