@@ -32,6 +32,14 @@ add_custom_command(
   VERBATIM)
 
 # Console pictures for the Systems screen, compiled in the same way.
+set(EMBED_WEB_CPP ${CMAKE_BINARY_DIR}/embedded_web.cpp)
+add_custom_command(
+  OUTPUT ${EMBED_WEB_CPP}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${EMBED_WEB_CPP} -DFILES=${CMAKE_SOURCE_DIR}/assets/web/index.html -DPREFIX=web_
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${CMAKE_SOURCE_DIR}/assets/web/index.html ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  VERBATIM)
+
 file(GLOB SPARK_IMAGES ${CMAKE_SOURCE_DIR}/assets/consoles/*.png)
 list(SORT SPARK_IMAGES)
 set(EMBED_IMG_CPP ${CMAKE_BINARY_DIR}/embedded_images.cpp)
@@ -51,11 +59,12 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/settings.cpp
-  src/boxart.cpp src/screenscraper.cpp
+  src/boxart.cpp src/screenscraper.cpp src/web.cpp
   src/consoles.cpp
   src/platform_headless.cpp
   ${EMBED_CPP}
-  ${EMBED_IMG_CPP})
+  ${EMBED_IMG_CPP}
+  ${EMBED_WEB_CPP})
 
 # ---------------------------------------------------------------------------
 # Dependencies
