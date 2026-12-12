@@ -31,6 +31,19 @@ add_custom_command(
   COMMENT "Embedding fonts"
   VERBATIM)
 
+# Console pictures for the Systems screen, compiled in the same way.
+file(GLOB SPARK_IMAGES ${CMAKE_SOURCE_DIR}/assets/consoles/*.png)
+list(SORT SPARK_IMAGES)
+set(EMBED_IMG_CPP ${CMAKE_BINARY_DIR}/embedded_images.cpp)
+string(REPLACE ";" "," SPARK_IMAGES_ARG "${SPARK_IMAGES}")
+add_custom_command(
+  OUTPUT ${EMBED_IMG_CPP}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${EMBED_IMG_CPP} "-DFILES=${SPARK_IMAGES_ARG}" -DPREFIX=console_
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${SPARK_IMAGES} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  COMMENT "Embedding console pictures"
+  VERBATIM)
+
 set(SPARK_SOURCES
   src/main.cpp
   src/app.cpp
@@ -39,8 +52,10 @@ set(SPARK_SOURCES
   src/zip.cpp
   src/settings.cpp
   src/boxart.cpp
+  src/consoles.cpp
   src/platform_headless.cpp
-  ${EMBED_CPP})
+  ${EMBED_CPP}
+  ${EMBED_IMG_CPP})
 
 # ---------------------------------------------------------------------------
 # Dependencies

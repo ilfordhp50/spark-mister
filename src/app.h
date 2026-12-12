@@ -4,6 +4,7 @@
 #pragma once
 
 #include "boxart.h"
+#include "consoles.h"
 #include "gfx.h"
 #include "library.h"
 #include "platform.h"
@@ -92,6 +93,7 @@ private:
     void draw_splash();
     void draw_home();
     void draw_list();
+    void draw_systems();
     void draw_settings();
     void draw_message();
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
@@ -105,6 +107,7 @@ private:
     Library lib_;
     Settings settings_;
     std::unique_ptr<BoxArt> art_;
+    ConsolePictures consoles_;
     std::thread scan_thread_;
     std::vector<View> stack_;
     bool running_ = true;

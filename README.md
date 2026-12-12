@@ -25,7 +25,7 @@ for their system; once art is downloaded it shows in the same places.
 | --- | --- |
 | ![Home screen with Continue playing and the four tiles](docs/screenshots/home.png) | ![All games, with a system badge on each game and a preview of the selected one](docs/screenshots/all-games.png) |
 | **Systems** | **One system** |
-| ![Systems that have games, with counts](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
+| ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
 | **Favorites** | **Settings** |
 | ![The Favorites list](docs/screenshots/favorites.png) | ![Settings: start screen, theme, start at boot, box art, controllers](docs/screenshots/settings.png) |
 | **Controller setup** | **Try it out** |
