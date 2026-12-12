@@ -17,6 +17,7 @@ struct Settings {
     // favorites, or resume (start the last game played).
     std::string start_with = "home";
     std::string theme = "midnight";
+    std::string systems_view = "icons";  // Systems screen: "icons" (console grid) or "list"
     bool box_art = true;  // show box art where it's been downloaded
     bool web = true;      // the upload page (a web server on the network)
     bool hotkeys = true;  // in-game hotkeys, written into Main's button maps

@@ -32,8 +32,8 @@ art downloads, the bottom bar shows which game it's fetching (All games, below).
 | ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
 | **Activity** | **Favorites** |
 | ![Activity: play time this week and all time, most played games, the last 7 days and time per system](docs/screenshots/activity.png) | ![The Favorites list](docs/screenshots/favorites.png) |
-| **Settings** | |
-| ![Settings: start screen, theme, start at boot, box art, ScreenScraper, upload page](docs/screenshots/settings.png) | |
+| **Settings** (in groups) | **Systems as a list** (Settings → Look) |
+| ![Settings in six groups: Look, Start-up, Controllers, Network, Library, System](docs/screenshots/settings.png) | ![Systems shown as a plain list with game counts](docs/screenshots/systems-list.png) |
 | **Controller setup** (pad with sticks) | **Try it out** (SNES-style pad) |
 | ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad (no sticks), with the pressed button lit](docs/screenshots/controller-try.png) |
 

@@ -93,8 +93,8 @@ Controller fixes
 • Same X/Y actions on every screen (Y = search, X = favorite)
 • On-screen keyboard for search
 • Clearer two-pane settings (Right = into options, B = back)
-• Organize Settings into groups (Casey, Dec 2026). Proposal: Look (Theme, Systems view, Box art, later Theme maker) · Start-up (When Spark starts, Start at boot) · Controllers (Controller setup, Reset controllers, Hotkeys in games) · Network (Upload page, ScreenScraper) · Library (Rescan games, later hidden systems/folders) · System (Updates, Update with update_all, About, Exit to MiSTer menu, Uninstall)
-• Systems view option (Casey, Dec 2026): "Icons" (the console picture grid, default) or "List" (a plain list of systems with game counts), in Settings > Look
+• Done: Settings in groups (Casey, Dec 2026): Look (Theme, Systems view, Box art, later Theme maker) · Start-up (When Spark starts, Start at boot) · Controllers (Controller setup, Reset controllers, Hotkeys in games) · Network (Upload page, ScreenScraper) · Library (Rescan games, later hidden systems/folders) · System (Updates, Update with update_all, About, Exit to MiSTer menu, Uninstall)
+• Done: Systems view option (Casey, Dec 2026): "Icons" (the console picture grid, default) or "List" (a plain list of systems with game counts), in Settings > Look
 • Hold-to-Home shortcut from anywhere, in-game too
 
 Quitting
