@@ -21,7 +21,7 @@ constexpr int kScreenH = 480;
 
 // Buttons as Spark sees them. On MiSTer, Main turns the controller into
 // keyboard keys while the Linux framebuffer is showing; see platform_mister.cpp.
-enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, L2, R2, Start, Quit };
+enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, L2, R2, Start, Select, Quit };
 
 struct ButtonEvent {
     Button button = Button::None;
@@ -87,6 +87,8 @@ public:
     // The id of a controller whose Select + Start were held for 3 seconds
     // (the emergency reset of its layout), or "" if none. Read once.
     virtual std::string take_pad_reset() { return ""; }
+    // Connected controllers, "vendor:product".
+    virtual std::vector<std::string> pad_ids() { return {}; }
     // The sticks of controller "vendor:product" (see PadSticks).
     virtual PadSticks pad_sticks(const std::string& pad) { (void)pad; return {}; }
 

@@ -31,9 +31,9 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
 const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
-                           SetRow::ResetPads, SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
+                           SetRow::ResetPads, SetRow::Hotkeys,   SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
                            SetRow::Exit,      SetRow::About};
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
@@ -44,7 +44,7 @@ bool row_cycles(SetRow r) {
 // Controller setup asks for these, in this order.
 const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B,
                             Button::X,  Button::Y,    Button::L,    Button::R,     Button::L2,
-                            Button::R2, Button::Start};
+                            Button::R2, Button::Start, Button::Select};
 constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
 constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
 const Color kSetGreen = Color::hex(0x7BD88F);
@@ -92,6 +92,8 @@ int App::run() {
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
+    hotkeys_.load(p_.spark_dir());
+    sync_hotkeys();
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
@@ -228,6 +230,7 @@ void App::launch(int game) {
         show_message("Can't start this game", err);
         return;
     }
+    sync_hotkeys();  // controllers connected since
     launching_game_ = game;
     push(View{Screen::Launching});
     state_since_ = Clock::now();
@@ -319,6 +322,7 @@ void App::tick() {
         }
     }
     if (s == Screen::PadSetup) pad_setup_tick();
+    if (s == Screen::Hotkeys) hotkeys_tick();
     switch (v.screen) {
         case Screen::Splash:
             if ((have_cache_ || !lib_.scanning()) && (fast_start_ || since(started_) >= kSplashMin)) {
@@ -422,6 +426,9 @@ void App::handle(Button b) {
         case Screen::Settings: handle_settings(b); break;
         case Screen::Activity:
             if (b == Button::B) pop();
+            break;
+        case Screen::Hotkeys:
+            handle_hotkeys(b);
             break;
         case Screen::PadSetup:
             // Only keyboards get here while a controller is being set up.
@@ -657,6 +664,17 @@ void App::handle_settings(Button b) {
             std::fprintf(stderr, "spark: controller layouts reset\n");
             show_message("Controllers reset", "Every controller is back to the usual layout.");
             break;
+        case SetRow::Hotkeys:
+            if (b == Button::A) {
+                hk_note_.clear();
+                push(View{Screen::Hotkeys});
+                break;
+            }
+            settings_.hotkeys = !settings_.hotkeys;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: hotkeys %s\n", settings_.hotkeys ? "on" : "off");
+            sync_hotkeys();
+            break;
         case SetRow::Rescan:
             if (b != Button::A) return;
             start_scan();
@@ -866,6 +884,158 @@ void App::draw_art(const Game& g, int x, int y, int w, int h) {
 // ---------------------------------------------------------------------------
 // Controller setup
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// In-game hotkeys
+
+constexpr int kHkRows = kHotActions + 1;  // the actions, then "Reset to the usual hotkeys"
+constexpr double kHkRecordTimeout = 15.0;
+
+void App::sync_hotkeys() {
+    sync_mister_hotkeys(p_.root, settings_.hotkeys, hotkeys_, p_.pad_ids(), pad_maps_);
+}
+
+void App::handle_hotkeys(Button b) {
+    View& v = top();
+    if (hk_record_ >= 0) {  // recording: only keyboards get here
+        if (b == Button::B) {
+            std::fprintf(stderr, "spark: hotkey change cancelled\n");
+            hotkeys_record_end();
+        }
+        return;
+    }
+    switch (b) {
+        case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kHkRows - 1; break;
+        case Button::Down: v.sel = v.sel < kHkRows - 1 ? v.sel + 1 : 0; break;
+        case Button::B: pop(); return;
+        case Button::X:  // turn this one off
+            if (v.sel < kHotActions) {
+                hotkeys_.combos[v.sel].clear();
+                hotkeys_.save(p_.spark_dir());
+                sync_hotkeys();
+                hk_note_ = std::string(hot_action_name(HotAction(v.sel))) + " is off.";
+            }
+            break;
+        case Button::A:
+            if (v.sel == kHotActions) {
+                hotkeys_ = Hotkeys();
+                hotkeys_.save(p_.spark_dir());
+                sync_hotkeys();
+                hk_note_ = "Back to the usual hotkeys.";
+                std::fprintf(stderr, "spark: hotkeys reset\n");
+            } else {
+                hk_record_ = v.sel;
+                hk_pad_.clear();
+                hk_down_.clear();
+                hk_combo_.clear();
+                hk_note_.clear();
+                hk_since_ = Clock::now();
+                p_.set_pad_capture(true);
+                std::fprintf(stderr, "spark: recording a hotkey for %s\n", hot_action_name(HotAction(v.sel)));
+            }
+            break;
+        default: return;
+    }
+    dirty_ = true;
+}
+
+void App::hotkeys_record_end() {
+    hk_record_ = -1;
+    hk_down_.clear();
+    hk_combo_.clear();
+    p_.set_pad_capture(false);
+    dirty_ = true;
+}
+
+void App::hotkeys_tick() {
+    if (hk_record_ < 0) return;
+    for (const PadInput& in : p_.take_pad_inputs()) {
+        if (hk_pad_.empty() && in.down) hk_pad_ = in.pad;
+        if (in.pad != hk_pad_) continue;
+        hk_since_ = Clock::now();
+        auto held = std::find(hk_down_.begin(), hk_down_.end(), in.code);
+        if (in.down) {
+            if (held == hk_down_.end()) hk_down_.push_back(in.code);
+            if (std::find(hk_combo_.begin(), hk_combo_.end(), in.code) == hk_combo_.end()) hk_combo_.push_back(in.code);
+            dirty_ = true;
+            continue;
+        }
+        if (held != hk_down_.end()) hk_down_.erase(held);
+        if (!hk_down_.empty() || hk_combo_.empty()) continue;
+        // All let go: that's the combo.
+        auto lay = pad_maps_.find(hk_pad_);
+        const PadMap* layout = lay == pad_maps_.end() ? nullptr : &lay->second;
+        Combo c;
+        bool known = true;
+        for (int code : hk_combo_) {
+            Button bt = button_for_raw(code, layout);
+            if (bt == Button::None) known = false;
+            else if (std::find(c.begin(), c.end(), bt) == c.end()) c.push_back(bt);
+        }
+        hk_combo_.clear();
+        dirty_ = true;
+        if (!known) {
+            hk_note_ = "Spark doesn't know one of those buttons. Try others, or set up this controller first.";
+        } else if (c.size() < 2 || c.size() > 4) {
+            hk_note_ = "Hold two to four buttons together, then let go.";
+        } else if (HotAction o = hotkeys_.clash(HotAction(hk_record_), c); o != HotAction::Count) {
+            hk_note_ = combo_text(c) + " is already " + hot_action_name(o) + ".";
+        } else {
+            hotkeys_.combos[hk_record_] = c;
+            hotkeys_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: hotkey %s = %s\n", hot_action_name(HotAction(hk_record_)), combo_text(c).c_str());
+            hk_note_ = std::string(hot_action_name(HotAction(hk_record_))) + ": " + combo_text(c) + ".";
+            hotkeys_record_end();
+            sync_hotkeys();
+            return;
+        }
+    }
+    if (since(hk_since_) > kHkRecordTimeout) {
+        hk_note_ = "Nothing changed.";
+        hotkeys_record_end();
+    }
+}
+
+void App::draw_hotkeys() {
+    View& v = top();
+    draw_header("Hotkeys in games", settings_.hotkeys ? "" : "Off");
+    const int x = 20, w = 600, rh = 44, step = 50;
+    int y = kListTop;
+    for (int r = 0; r < kHkRows; ++r, y += step) {
+        bool sel = r == v.sel;
+        bool rec = sel && hk_record_ == r;
+        g_->round_rect(x, y, w, rh, 12, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, rh, 12, 2, theme::accent);
+        int ty = y + (rh - g_->line_height(Font::Semi, 19)) / 2;
+        if (r == kHotActions) {
+            g_->text("Reset to the usual hotkeys", Font::Semi, 19, x + 20, ty, sel ? theme::text : theme::text_dim);
+            continue;
+        }
+        g_->text(hot_action_name(HotAction(r)), Font::Semi, 19, x + 20, ty, sel ? theme::text : theme::text_dim);
+        std::string val;
+        if (rec) {
+            std::string held;
+            auto lay = pad_maps_.find(hk_pad_);
+            for (int code : hk_combo_) {
+                Button bt = button_for_raw(code, lay == pad_maps_.end() ? nullptr : &lay->second);
+                held += (held.empty() ? "" : " + ") + (bt == Button::None ? std::string("?") : combo_text({bt}));
+            }
+            val = held.empty() ? "Press the buttons together\xE2\x80\xA6" : held;
+        } else {
+            val = combo_text(hotkeys_.combos[r]);
+        }
+        g_->text(val, Font::Semi, 18, x + w - 20, ty + 1, rec || sel ? theme::accent : theme::text_faint, Align::Right);
+    }
+    std::string hint = !hk_note_.empty() ? hk_note_
+                       : hk_record_ >= 0 ? "Hold the new buttons together, then let go. Keyboard Esc cancels."
+                       : v.sel == kHotActions ? "Save to slot 1 with Select + R1, load with Select + L1, and so on."
+                       : v.sel == int(HotAction::Menu) ? "Opens MiSTer's menu in any game. Tap Reboot there to come back to Spark."
+                                                       : "Works in SNES, NES, Game Boy, GBA, Master System and PlayStation games.";
+    g_->text(hint, Font::Body, 16, 28, y + 2, theme::text_faint, Align::Left, 584);
+    if (hk_record_ >= 0) draw_help({{"Esc", "Cancel"}});
+    else if (v.sel == kHotActions) draw_help({{"A", "Reset"}, {"B", "Back"}});
+    else draw_help({{"A", "Change"}, {"X", "Turn off"}, {"B", "Back"}});
+}
 
 void App::open_pad_setup() {
     pad_id_.clear();
@@ -1101,7 +1271,7 @@ void App::draw_pad_setup() {
         dot(Button::Y, 262, 150, 15, "Y");
         dot(Button::A, 322, 150, 15, "A");
         dot(Button::B, 292, 180, 15, "B");
-        key(Button::None, 158, 126, 30, 12, 6, nullptr, 0);
+        key(Button::Select, 158, 126, 30, 12, 6, nullptr, 0);
         key(Button::Start, 202, 126, 30, 12, 6, nullptr, 0);
         g_->text("SELECT", Font::Semi, 9, ox + 173, oy + 143, theme::text_faint, Align::Center);
         g_->text("START", Font::Semi, 9, ox + 217, oy + 143, theme::text_dim, Align::Center);
@@ -1132,7 +1302,7 @@ void App::draw_pad_setup() {
         dot(Button::Y, 254, 190, 17, "Y");
         dot(Button::A, 326, 190, 17, "A");
         dot(Button::B, 290, 226, 17, "B");
-        key(Button::None, 164, 198, 26, 11, 5, nullptr, 0);
+        key(Button::Select, 164, 198, 26, 11, 5, nullptr, 0);
         key(Button::Start, 200, 198, 26, 11, 5, nullptr, 0);
         g_->text("SELECT", Font::Semi, 9, ox + 177, oy + 214, theme::text_faint, Align::Center);
         g_->text("START", Font::Semi, 9, ox + 213, oy + 214, theme::text_dim, Align::Center);
@@ -1213,6 +1383,7 @@ void App::draw() {
         case Screen::Settings: draw_settings(); break;
         case Screen::Activity: draw_activity(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
+        case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
         case Screen::InGame: {
@@ -1629,6 +1800,12 @@ void App::draw_settings() {
                 label = "Reset controllers";
                 about = "Forget the layouts made in Controller setup. Or hold Select + Start for 3 seconds.";
                 break;
+            case SetRow::Hotkeys:
+                label = "Hotkeys in games";
+                value = settings_.hotkeys ? "On" : "Off";
+                about = settings_.hotkeys ? "Select + R1 saves a state, Select + L1 loads it. A: see and change them."
+                                          : "Off: no button combos in games.";
+                break;
             case SetRow::Rescan:
                 label = "Rescan games";
                 about = "Look for new or removed games now.";
@@ -1691,7 +1868,7 @@ void App::draw_settings() {
         int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
         g_->text(label, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
         if (!value.empty()) {
-            bool cycles = row_cycles(kSetRows[i]);
+            bool cycles = row_cycles(kSetRows[i]) || kSetRows[i] == SetRow::Hotkeys;
             std::string shown = sel && cycles ? "\xE2\x80\xB9  " + value + "  \xE2\x80\xBA" : value;  // ‹ value ›
             g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
         }
@@ -1699,7 +1876,8 @@ void App::draw_settings() {
     }
     g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
     bool has_value = row_cycles(kSetRows[v.sel]);
-    if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
+    if (kSetRows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
+    else if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
     else draw_help({{"A", "Select"}, {"B", "Back"}});
 }
 

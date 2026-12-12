@@ -4,6 +4,7 @@
 #pragma once
 
 #include "activity.h"
+#include "hotkeys.h"
 #include "boxart.h"
 #include "consoles.h"
 #include "gfx.h"
@@ -39,6 +40,7 @@ enum class Screen {
     InGame,     // a core is running; Spark sleeps
     Returning,  // "Returning to Spark"
     Activity,   // play time: this week, most played, by system
+    Hotkeys,    // in-game hotkeys: the combos, and changing them
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -163,6 +165,20 @@ private:
     SDL_Texture* pad_body_ = nullptr;  // the controller drawing's outline
     SDL_Texture* pad_back_ = nullptr;  // ...and of its back view
     unsigned pad_body_key_ = 0;        // the colours they were drawn in
+
+    // In-game hotkeys (written into Main's button maps).
+    Hotkeys hotkeys_;
+    int hk_record_ = -1;            // action whose new combo is being pressed, or -1
+    std::string hk_pad_;            // the controller it's pressed on
+    std::vector<int> hk_down_;      // inputs held right now
+    std::vector<int> hk_combo_;     // inputs held together so far
+    Clock::time_point hk_since_;    // recording started (it gives up after a while)
+    std::string hk_note_;           // "Hold two to four buttons together" etc.
+    void sync_hotkeys();
+    void hotkeys_tick();
+    void handle_hotkeys(Button b);
+    void draw_hotkeys();
+    void hotkeys_record_end();
 
     // Launch / return cycle.
     int launching_game_ = -1;

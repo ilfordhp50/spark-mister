@@ -15,6 +15,7 @@ press pad 304          # "B" = the south button
 press pad 307; press pad 308; press pad 310; press pad 311   # X Y L1 R1
 press pad 312; press pad 313                                # L2 R2
 press pad 315          # Start
+press pad 314          # Select
 sleep 1
 shot 02-try-it
 press pad 315          # Start saves
