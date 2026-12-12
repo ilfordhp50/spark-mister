@@ -39,6 +39,10 @@ public:
     const std::vector<Session>& sessions() const { return sessions_; }
     // Total seconds played, for one game (absolute path) or everything.
     long long seconds_for(const std::string& abs_path) const;
+    // When a game was last played (Unix time it ended), 0 if never or the date wasn't known.
+    long long last_for(const std::string& abs_path) const;
+    // "Today", "Yesterday", "Tuesday", "Dec 2"; "" for an unknown date.
+    static std::string when(long long t, long long now);
     long long total_seconds() const { return total_; }
     // Changes every time a session is added (for caches built on sessions()).
     int revision() const { return revision_; }
@@ -55,6 +59,7 @@ private:
     std::string dir_, root_;
     std::vector<Session> sessions_;
     std::map<std::string, long long> per_game_;
+    std::map<std::string, long long> last_game_;  // path -> when it last ended
     long long total_ = 0;
     int revision_ = 0;
     int min_seconds_ = 10;

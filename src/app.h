@@ -3,9 +3,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <deque>
+
 #include "activity.h"
 #include "hotkeys.h"
 #include "boxart.h"
+#include "metadata.h"
+#include "wiki.h"
 #include "consoles.h"
 #include "gfx.h"
 #include "library.h"
@@ -42,6 +46,8 @@ enum class Screen {
     Activity,   // play time: this week, most played, by system
     Hotkeys,    // in-game hotkeys: the combos, and changing them
     ArtFinder,  // pick a game's box art from names like it in the collection
+    GameInfo,   // a game's details: picture, facts, description (View::system = the game)
+    Search,     // an on-screen keyboard; results as you type
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -86,7 +92,8 @@ private:
     void pad_setup_close();
     void draw_pad_setup();
     void start_art_downloads();
-    void draw_art(const Game& g, int x, int y, int w, int h);  // fit, centred
+    // bottom: sit the picture on the bottom edge (so a row of them lines up)
+    void draw_art(const Game& g, int x, int y, int w, int h, bool bottom = false);  // fit, centred
 
     void push(View v);
     void pop();
@@ -109,10 +116,26 @@ private:
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
     void draw_header(const std::string& title, const std::string& right);
     void draw_help(const std::vector<std::pair<const char*, std::string>>& hints);
-    bool art_status_shown();      // box art is downloading on a screen that shows it
+    bool art_status_shown();      // something is working in the background, on a screen that shows it
+    std::string status_label(std::string* name);  // what: "Box art" / "Game details", and on what
+    void count_details();         // details_have_ / per system, after details arrive
+    int details_have_ = 0;
+    bool meta_was_busy_ = false;
+    std::map<std::string, std::pair<int, int>> details_by_system_;  // id -> (with details, games)
     void draw_art_status();       // "Box art · Super Metroid" at the right of the help bar
     int help_end_ = 0;            // where the last draw_help's hints ended
     Clock::time_point next_status_frame_{};
+    // Network activity (Settings > Network): bytes a second in and out, the
+    // last minute, read from /proc/net/dev once a second.
+    struct NetRate {
+        double rx = 0, tx = 0;
+    };
+    std::deque<NetRate> net_history_;
+    long long net_rx_ = -1, net_tx_ = -1;  // totals at the last reading
+    std::string net_iface_;
+    Clock::time_point net_at_{};
+    void sample_net();
+    void draw_net_panel(int x, int y, int w, int h);
 
     double since(Clock::time_point t) const;
 
@@ -121,6 +144,9 @@ private:
     Library lib_;
     Settings settings_;
     std::unique_ptr<BoxArt> art_;
+    std::unique_ptr<Metadata> meta_;
+    std::unique_ptr<Wiki> wiki_;
+    int info_rows_ = 4;  // description lines on screen right now
     std::unique_ptr<WebServer> web_;
     std::unique_ptr<Updater> updater_;
     Activity activity_;
@@ -149,6 +175,13 @@ private:
     // Home focus: area 0 = Continue playing row, 1 = the four tiles.
     int home_area_ = 1;
     int home_card_ = 0;
+    // A focused card whose name doesn't fit scrolls it: since when, and whether it's moving.
+    int marquee_key_ = -1;
+    Clock::time_point marquee_since_{};
+    bool marquee_ = false;
+    char letter_flash_ = 0;                // L2/R2 jumped to this letter...
+    Clock::time_point letter_flash_until_{};  // ...shown big until then
+    Clock::time_point next_marquee_frame_{};
     int home_tile_ = 0;
 
     // Controller setup.
@@ -181,6 +214,38 @@ private:
     void draw_hotkeys();
     // Box art finder (View::system = the game).
     void open_art_finder(int game);
+    // Game details (Y on a game).
+    void start_metadata();
+    void open_info(int game);
+    void handle_info(Button b);
+    void draw_info();
+    // Screensaver: after a while without a button, big box art.
+    bool saver_on_ = false;
+    std::chrono::seconds saver_after_{0};  // tests: SPARK_SAVER_AFTER seconds instead of the setting
+    Clock::time_point last_input_ = Clock::now();
+    Clock::time_point saver_next_{};
+    Clock::time_point saver_since_{};        // when it came on
+    Clock::time_point saver_slide_since_{};  // when this slide came on
+    Clock::time_point saver_frame_{};        // next redraw while something moves
+    std::vector<int> saver_games_;  // games with box art, to show in turn
+    int saver_slide_ = 0;
+    int saver_shown_ = -1;  // the game on screen now (A plays it), -1 if none
+    bool saver_dark_ = false;  // after 30 minutes: a black screen
+    std::string saver_style_now() const;
+    void saver_start();
+    void draw_saver();
+    void draw_saver_slideshow();
+    void draw_saver_wall();
+    void draw_saver_clock();
+    void open_search();
+    void handle_search(Button b);
+    void draw_search();
+    void update_search();
+    std::string search_q_;
+    int search_key_ = 14;            // the key the frame is on (row * 10 + column)
+    std::vector<int> search_hits_;   // game indexes, best first
+    std::vector<std::string> info_lines_;  // the description, wrapped
+    int info_lines_game_ = -1;
     void handle_art_finder(Button b);
     void draw_art_finder();
     int art_find_rev_ = -1;

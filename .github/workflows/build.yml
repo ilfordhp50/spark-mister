@@ -119,6 +119,12 @@ jobs:
         run: tools/test-hotkeys.sh build/desktop/spark
       - name: Box art finder (name matching)
         run: tools/test-artmatch.sh
+      - name: Composed box art (cartridges, discs, flags)
+        run: tools/test-artcompose.sh
+      - name: Game details (gamelist.xml, libretro's database)
+        run: tools/test-metadata.sh
+      - name: Wikipedia descriptions (which page is picked)
+        run: tools/test-wiki.sh
       - name: Box art finder (pretend collection)
         run: tools/test-artfinder.sh build/desktop/spark
       - name: Updates (pretend release)

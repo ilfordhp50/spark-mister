@@ -17,6 +17,11 @@ struct Settings {
     // favorites, or resume (start the last game played).
     std::string start_with = "home";
     std::string theme = "midnight";
+    bool wiki = true;
+    int screensaver_min = 5;   // box art after this many minutes without a button; 0 = never
+    std::string saver_style = "slideshow";  // slideshow, wall, clock or mix
+    std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id
+    bool art_composed = true;  // box art with a region flag and a cartridge or disc, or the plain box
     std::string systems_view = "icons";  // Systems screen: "icons" (console grid) or "list"
     bool box_art = true;  // show box art where it's been downloaded
     bool art_guess = false;  // ...and download the closest name for games the collection doesn't have exactly

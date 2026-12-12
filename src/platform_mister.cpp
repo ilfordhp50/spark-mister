@@ -278,6 +278,13 @@ public:
                     if (ev[i].value != 2) out.push_back({Button::Select, ev[i].value != 0, false});
                     continue;
                 }
+                // L2 / R2 (jump by letter) and Start (search): Main sends nothing for them here.
+                if (dev.pad && ev[i].type == EV_KEY &&
+                    (ev[i].code == BTN_TL2 || ev[i].code == BTN_TR2 || ev[i].code == BTN_START)) {
+                    Button pb = ev[i].code == BTN_TL2 ? Button::L2 : ev[i].code == BTN_TR2 ? Button::R2 : Button::Start;
+                    if (ev[i].value != 2) out.push_back({pb, ev[i].value != 0, false});
+                    continue;
+                }
                 if (ev[i].type != EV_KEY) continue;
                 double t = double(ev[i].input_event_sec) + ev[i].input_event_usec / 1e6;
                 if (ev[i].value == 1) {
@@ -706,7 +713,18 @@ private:
             auto m = maps_.find(dev.id);
             if (m != maps_.end()) {
                 auto f = m->second.find(code);
-                if (f != m->second.end()) b = f->second;
+                if (f != m->second.end()) {
+                    b = f->second;
+                } else {
+                    // A button the saved layout doesn't have (Select, in a
+                    // layout made before setup asked for it): the usual one,
+                    // unless the layout gave that job to another button.
+                    Button d = default_button(code);
+                    bool taken = false;
+                    for (const auto& kv : m->second)
+                        if (kv.second == d) taken = true;
+                    if (!taken) b = d;
+                }
             } else {
                 b = default_button(code);
             }
