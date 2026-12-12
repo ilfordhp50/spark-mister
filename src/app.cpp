@@ -33,7 +33,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -45,14 +45,14 @@ const SetGroup kSetGroups[] = {
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
-    {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details}},
+    {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::Wiki}},
     {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll;
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki;
 }
 
 // Controller setup asks for these, in this order.
@@ -116,6 +116,7 @@ int App::run() {
     sync_hotkeys();
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     meta_ = std::make_unique<Metadata>(p_.spark_dir());
+    wiki_ = std::make_unique<Wiki>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
     art_->set_composed(settings_.art_composed);
@@ -143,6 +144,11 @@ int App::run() {
             bool busy = now == Screen::InGame || now == Screen::Launching;
             art_->set_paused(busy);  // the core may be reading the SD card
             meta_->set_paused(busy);
+            wiki_->set_paused(busy);
+            if (!busy && wiki_->take_changes()) {
+                info_lines_game_ = -1;
+                dirty_ = true;
+            }
             if (!busy && meta_->take_changes()) {
                 info_lines_game_ = -1;
                 count_details();
@@ -818,6 +824,11 @@ void App::handle_settings(Button b) {
             if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
             show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
             break;
+        case SetRow::Wiki:
+            settings_.wiki = !settings_.wiki;
+            settings_.save(p_.spark_dir());
+            info_lines_game_ = -1;
+            break;
         case SetRow::Details:
             if (b != Button::A) return;
             start_metadata();  // look again now (a failed download, a new gamelist.xml)
@@ -1006,25 +1017,28 @@ void App::update_web() {
 // ---------------------------------------------------------------------------
 // Game details
 
-constexpr int kInfoLines = 4;  // description lines shown at once
+constexpr int kInfoLines = 4;  // description lines shown at once (3 with the Wikipedia credit)
 
 void App::open_info(int game) {
     std::fprintf(stderr, "spark: game details for %s\n", lib_.games()[game].title.c_str());
     View v(Screen::GameInfo);
     v.system = game;
     info_lines_game_ = -1;
+    const Game& g = lib_.games()[game];
+    const std::string& id = Library::systems()[g.system].id;
+    if (settings_.wiki && meta_->get(id, g.path).desc.empty()) wiki_->want(id, g.path, g.title);
     push(v);
 }
 
 void App::handle_info(Button b) {
     View& v = top();
     const Game& g = lib_.games()[v.system];
-    int max_top = std::max(0, int(info_lines_.size()) - kInfoLines);
+    int max_top = std::max(0, int(info_lines_.size()) - info_rows_);
     switch (b) {
         case Button::Up: v.top = std::max(0, v.top - 1); break;
         case Button::Down: v.top = std::min(max_top, v.top + 1); break;
-        case Button::L: v.top = std::max(0, v.top - kInfoLines); break;
-        case Button::R: v.top = std::min(max_top, v.top + kInfoLines); break;
+        case Button::L: v.top = std::max(0, v.top - info_rows_); break;
+        case Button::R: v.top = std::min(max_top, v.top + info_rows_); break;
         case Button::A: {
             int game = v.system;
             pop();
@@ -1062,6 +1076,11 @@ void App::draw_info() {
     const Game& gm = lib_.games()[v.system];
     const System& s = Library::systems()[gm.system];
     GameInfo info = meta_->get(s.id, gm.path);
+    bool from_wiki = false, wiki_pending = false;
+    if (info.desc.empty() && settings_.wiki) {
+        info.desc = wiki_->get(s.id, gm.path, &wiki_pending);
+        from_wiki = !info.desc.empty();
+    }
     draw_header(gm.title, s.name);
 
     // The description, wrapped once per game.
@@ -1162,6 +1181,10 @@ void App::draw_info() {
             fy += 38;
         }
     }
+    if (tall && wiki_pending) {
+        g_->text("Looking for a description\xE2\x80\xA6", Font::Body, 14, fx, fy + 2, theme::text_faint, Align::Left, fw);
+        fy += 24;
+    }
     if (lib_.is_favorite(gm)) {
         int pw = 26 + g_->text_width("Favorite", Font::Semi, 15) + 18;
         g_->round_rect(fx, fy + 8, pw, 28, 14, theme::panel_hi);
@@ -1172,23 +1195,26 @@ void App::draw_info() {
     int n = int(info_lines_.size());
     if (n) {
         g_->round_rect(20, 306, 600, 124, 14, theme::panel);
-        v.top = std::max(0, std::min(v.top, n - kInfoLines));
-        for (int i = 0; i < kInfoLines && v.top + i < n; ++i) {
-            bool last_shown = i == kInfoLines - 1 && v.top + i < n - 1;
+        const int rows = from_wiki ? kInfoLines - 1 : kInfoLines;
+        info_rows_ = rows;
+        v.top = std::max(0, std::min(v.top, n - rows));
+        for (int i = 0; i < rows && v.top + i < n; ++i) {
+            bool last_shown = i == rows - 1 && v.top + i < n - 1;
             g_->text(info_lines_[v.top + i], Font::Body, 16, 36, 318 + i * 24,
                      last_shown ? theme::text_faint : theme::text_dim);
         }
-        if (n > kInfoLines) {
-            const int track = 100;
-            int h = std::max(16, track * kInfoLines / n);
-            int y = 318 + (track - h) * v.top / std::max(1, n - kInfoLines);
+        if (from_wiki) g_->text("From Wikipedia \xC2\xB7 CC BY-SA", Font::Body, 13, 36, 393, theme::text_faint);
+        if (n > rows) {
+            const int track = from_wiki ? 70 : 100;
+            int h = std::max(16, track * rows / n);
+            int y = 318 + (track - h) * v.top / std::max(1, n - rows);
             g_->round_rect(606, 318, 3, track, 2, theme::line);
             g_->round_rect(606, y, 3, h, 2, theme::text_faint);
         }
     }
 
     bool fav = lib_.is_favorite(gm);
-    if (n > kInfoLines)
+    if (n > info_rows_)
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"\xE2\x86\x95", "Read more"}, {"B", "Back"}});
     else
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"B", "Back"}});
@@ -2560,6 +2586,12 @@ void App::draw_settings() {
             case SetRow::Rescan:
                 label = "Rescan games";
                 about = "Look for new or removed games now.";
+                break;
+            case SetRow::Wiki:
+                label = "Descriptions from Wikipedia";
+                value = settings_.wiki ? "On" : "Off";
+                about = settings_.wiki ? "Games without a description get Wikipedia\xE2\x80\x99s, when you open their details."
+                                       : "Off: only descriptions from your gamelist.xml files.";
                 break;
             case SetRow::Details: {
                 label = "Game details";
