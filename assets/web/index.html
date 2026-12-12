@@ -27,7 +27,9 @@
   .drop strong { color: var(--text); display: block; font-size: 17px; margin-bottom: 4px; }
   button, .btn { background: var(--accent); color: #1a1205; border: 0; border-radius: 9px; padding: 9px 16px;
                  font: inherit; font-weight: 700; cursor: pointer; }
-  button.ghost, a.ghost-a { background: var(--panel-hi); color: var(--text); }
+  button.ghost, a.ghost-a, .btn.ghost { background: var(--panel-hi); color: var(--text); }
+  .btn { display: inline-block; }
+  button.danger-text { color: var(--bad); }
   button:disabled { opacity: .5; cursor: default; }
   input[type=text], input[type=password], select {
     width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
@@ -111,6 +113,34 @@
   .cover .ct { font-size: 13px; font-weight: 600; margin-top: 5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2;
                -webkit-box-orient: vertical; overflow: hidden; }
   .cover .cg { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cover .artbtn { position: absolute; top: 6px; right: 6px; height: 24px; padding: 0 7px; border-radius: 7px; border: 0;
+                   background: rgba(13,15,26,.72); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .03em; cursor: pointer; }
+  .cover .artbtn:hover, .cover.noart .artbtn { background: var(--accent); color: #1a1205; }
+  .filters { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .filters .selall { padding-top: 12px; }
+  .modal { position: fixed; inset: 0; background: rgba(5,6,12,.72); z-index: 20; display: flex; align-items: flex-start;
+           justify-content: center; padding: 24px 12px; overflow-y: auto; }
+  .modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; width: 100%;
+                max-width: 760px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .modal .head { display: flex; gap: 14px; align-items: flex-start; }
+  .modal .head .now { width: 84px; flex: none; aspect-ratio: 3 / 4; border-radius: 8px; background: var(--panel-hi);
+                      display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 11px;
+                      color: var(--faint); text-align: center; padding: 4px; }
+  .modal .head .now img { width: 100%; height: 100%; object-fit: contain; background: #0b0c14; }
+  .modal .head .info { flex: 1; min-width: 0; }
+  .modal .head h3 { margin: 0 0 2px; font-size: 19px; color: var(--text); }
+  .modal .head .x { padding: 6px 12px; }
+  .modal .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .modal .row input[type=text] { flex: 1; min-width: 180px; margin: 0; }
+  .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px 10px; margin-top: 12px; }
+  .pick { cursor: pointer; min-width: 0; background: none; border: 0; padding: 0; color: var(--text); text-align: left; font: inherit; }
+  .pick .pic { aspect-ratio: 3 / 4; border-radius: 9px; overflow: hidden; background: var(--panel-hi); outline: 3px solid transparent;
+               outline-offset: -3px; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 12px; }
+  .pick:hover .pic { outline-color: var(--accent); }
+  .pick .pic img { width: 100%; height: 100%; object-fit: contain; background: #0b0c14; }
+  .pick .t { font-size: 12px; margin-top: 5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3;
+             -webkit-box-orient: vertical; overflow: hidden; }
+  .pick .t b { color: var(--accent); font-size: 11px; display: block; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
   .speeds { display: flex; gap: 12px; }
@@ -201,9 +231,35 @@
         <span id="g-title"></span></div>
       <div class="sysgrid" id="g-systems"></div>
       <div class="az hidden" id="g-az"></div>
-      <label class="selall hidden" id="g-selall"><input type="checkbox" id="g-all"><span id="g-all-text">Select all</span></label>
+      <div class="filters">
+        <label class="selall hidden" id="g-selall"><input type="checkbox" id="g-all"><span id="g-all-text">Select all</span></label>
+        <label class="selall hidden" id="g-noart-l"><input type="checkbox" id="g-noart"><span>Only games without box art</span></label>
+      </div>
       <div class="covers" id="g-grid"></div>
       <p class="note" id="g-more"></p>
+      <div class="modal hidden" id="art">
+        <div class="box">
+          <div class="head">
+            <div class="now" id="art-now"></div>
+            <div class="info">
+              <h3 id="art-title"></h3>
+              <p class="note" id="art-sub"></p>
+            </div>
+            <button class="ghost x" id="art-close">Close</button>
+          </div>
+          <div class="row">
+            <input type="text" id="art-q" placeholder="Search the collection by name" autocomplete="off">
+            <button id="art-go">Search</button>
+          </div>
+          <p class="msg" id="art-msg"></p>
+          <div class="picks" id="art-picks"></div>
+          <div class="row">
+            <label><input type="file" id="art-file" accept="image/*" hidden><span class="btn ghost">Use my own picture…</span></label>
+            <button class="ghost danger-text hidden" id="art-clear">No box art</button>
+          </div>
+          <p class="note">Pictures come from the libretro thumbnail collection. Tap one to use it on the TV.</p>
+        </div>
+      </div>
       <div class="bulk hidden" id="bulk">
         <span class="what" id="bulk-what"></span>
         <button class="danger" id="bulk-remove">Remove selected</button>
@@ -475,9 +531,10 @@ const SHOW = 400;     // covers drawn at once for a search
 
 function matching() {
   const q = $("g-search").value.trim().toLowerCase();
-  if (q) return games.filter((g) => (gSys === "" || gSys === "*" || g.i === gSys) && (g.t + " " + g.g).toLowerCase().includes(q));
+  const art = (g) => !$("g-noart").checked || noArt.has(g.p);
+  if (q) return games.filter((g) => (gSys === "" || gSys === "*" || g.i === gSys) && art(g) && (g.t + " " + g.g).toLowerCase().includes(q));
   if (!gSys) return [];
-  return gSys === "*" ? games : games.filter((g) => g.i === gSys);
+  return gSys === "*" ? games.filter(art) : games.filter((g) => g.i === gSys && art(g));
 }
 
 function updateBulk() {
@@ -535,7 +592,7 @@ $("bulk-remove").onclick = () => {
 };
 
 function loadGames() {
-  return api("/api/games").then((j) => {
+  return Promise.all([api("/api/games"), loadNoArt()]).then(([j]) => {
     games = j.games;
     if (gSys && gSys !== "*" && !games.some((g) => g.i === gSys)) gSys = "";
     showGames();
@@ -588,14 +645,17 @@ function showSystems() {
 function cover(g, showSystem) {
   const d = document.createElement("div");
   d.className = "cover" + (selected.has(g.p) ? " on" : "");
-  d.innerHTML = '<div class="pic"><div class="ph"><b></b><span></span></div><span class="tick"></span></div><div class="ct"></div><div class="cg"></div>';
+  d.innerHTML = '<div class="pic"><div class="ph"><b></b><span></span></div><span class="tick"></span>' +
+    '<button class="artbtn" title="Find box art">ART</button></div><div class="ct"></div><div class="cg"></div>';
+  if (noArt.has(g.p)) d.classList.add("noart");
+  d.querySelector(".artbtn").onclick = (e) => { e.stopPropagation(); openArt(g); };
   const ph = d.querySelector(".ph");
   ph.style.background = g.k;
   ph.querySelector("b").textContent = g.h;
   ph.querySelector("span").textContent = g.t;
   const img = document.createElement("img");
   img.loading = "lazy"; img.alt = "";
-  img.src = "/api/art?" + pinQ() + "&path=" + encodeURIComponent(g.p);
+  img.src = "/api/art?" + pinQ() + "&path=" + encodeURIComponent(g.p) + (artVer[g.p] ? "&v=" + artVer[g.p] : "");
   img.onload = () => ph.remove();
   img.onerror = () => img.remove();
   d.querySelector(".pic").prepend(img);
@@ -630,6 +690,7 @@ function showGames() {
   small.textContent = hits.length.toLocaleString() + (hits.length === 1 ? " game" : " games");
   if (!grid) $("g-title").append(small);
   $("g-selall").classList.toggle("hidden", grid || !hits.length);
+  $("g-noart-l").classList.toggle("hidden", grid);
 
   // A-Z, for a whole system.
   const az = $("g-az");
@@ -666,6 +727,112 @@ function showGames() {
 }
 
 $("g-back").onclick = () => { gSys = ""; $("g-search").value = ""; showGames(); };
+
+// ---- box art finder ----
+let noArt = new Set();     // games without a picture
+const artVer = {};         // bumped when a game's picture changes, so the browser fetches it again
+let artGame = null;
+function loadNoArt() {
+  return api("/api/art/missing").then((j) => { noArt = new Set(j.paths); }).catch(() => {});
+}
+$("g-noart").onchange = () => loadNoArt().then(showGames);
+
+function artNow(g) {
+  const box = $("art-now");
+  box.textContent = "No box art yet";
+  const img = document.createElement("img");
+  img.alt = "";
+  img.src = "/api/art?" + pinQ() + "&path=" + encodeURIComponent(g.p) + "&v=" + (artVer[g.p] || 0) + "-" + Date.now();
+  img.onload = () => box.replaceChildren(img);
+}
+
+function artSearch() {
+  const g = artGame, q = $("art-q").value.trim();
+  $("art-msg").textContent = q ? "Searching…" : "Looking for names like this game… (the first time for a system takes a few seconds)";
+  $("art-msg").className = "msg";
+  $("art-picks").innerHTML = "";
+  api("/api/art/suggest?path=" + encodeURIComponent(g.p) + "&q=" + encodeURIComponent(q)).then((j) => {
+    if (artGame !== g) return;
+    $("art-clear").classList.toggle("hidden", !j.has);
+    $("art-msg").textContent = j.results.length ? "" : "Nothing in the collection matches. Try fewer words.";
+    for (const r of j.results) {
+      const b = document.createElement("button");
+      b.className = "pick";
+      b.innerHTML = '<div class="pic">Loading…</div><div class="t"></div>';
+      const img = document.createElement("img");
+      img.alt = ""; img.referrerPolicy = "no-referrer"; img.src = r.url;
+      img.onload = () => b.querySelector(".pic").replaceChildren(img);
+      img.onerror = () => { b.querySelector(".pic").textContent = "No preview"; };
+      const t = b.querySelector(".t");
+      if (r.same) { const s = document.createElement("b"); s.textContent = "SAME NAME"; t.append(s); }
+      t.append(r.name);
+      b.title = r.name;
+      b.onclick = () => artPick(r.name);
+      $("art-picks").appendChild(b);
+    }
+  }).catch((e) => { if (e.message !== "pin") { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; } });
+}
+
+function artChanged(g, msg) {
+  artVer[g.p] = (artVer[g.p] || 0) + 1;
+  loadNoArt().then(() => { showGames(); });
+  $("art-msg").textContent = msg;
+  $("art-msg").className = "msg have";
+  artNow(g);
+}
+
+function artPick(name) {
+  const g = artGame;
+  $("art-msg").textContent = "Downloading it to the MiSTer…";
+  $("art-msg").className = "msg";
+  api("/api/art/pick", {method: "POST", body: JSON.stringify({path: g.p, name})})
+    .then(() => { artChanged(g, "Done: the TV shows this picture now."); $("art-clear").classList.remove("hidden"); })
+    .catch((e) => { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; });
+}
+
+function openArt(g) {
+  artGame = g;
+  $("art-title").textContent = g.t;
+  $("art-sub").textContent = g.s + (g.g ? " · " + g.g : "");
+  $("art-q").value = "";
+  artNow(g);
+  $("art").classList.remove("hidden");
+  artSearch();
+}
+$("art-close").onclick = () => { $("art").classList.add("hidden"); artGame = null; };
+$("art").onclick = (e) => { if (e.target === $("art")) $("art-close").click(); };
+$("art-go").onclick = artSearch;
+$("art-q").addEventListener("keydown", (e) => { if (e.key === "Enter") artSearch(); });
+$("art-clear").onclick = () => {
+  const g = artGame;
+  api("/api/art/clear", {method: "POST", body: JSON.stringify({path: g.p})})
+    .then(() => { artChanged(g, "Removed. Spark won't look for one again unless you pick one."); $("art-clear").classList.add("hidden"); })
+    .catch((e) => { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; });
+};
+// Your own picture: made into a PNG no bigger than 512 pixels here, then sent.
+$("art-file").onchange = () => {
+  const f = $("art-file").files[0], g = artGame;
+  $("art-file").value = "";
+  if (!f || !g) return;
+  $("art-msg").textContent = "Preparing the picture…";
+  $("art-msg").className = "msg";
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    const s = Math.min(1, 512 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.max(16, Math.round(img.width * s)); c.height = Math.max(16, Math.round(img.height * s));
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    c.toBlob((blob) => {
+      api("/api/art/upload?path=" + encodeURIComponent(g.p), {method: "POST", body: blob, headers: {"Content-Type": "image/png"}})
+        .then(() => { artChanged(g, "Done: the TV shows your picture now."); $("art-clear").classList.remove("hidden"); })
+        .catch((e) => { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; });
+    }, "image/png");
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); $("art-msg").textContent = "That file isn't a picture this browser can read."; $("art-msg").className = "msg missing"; };
+  img.src = url;
+};
 let searchTimer = 0;
 $("g-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(showGames, 150); });
 

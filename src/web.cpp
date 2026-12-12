@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
 
+#include "boxart.h"
+
 #include "consoles.h"
 
 #include "library.h"
@@ -473,10 +475,12 @@ void WebServer::set_status(const std::string& json) {
     status_ = json;
 }
 
-void WebServer::set_games(std::string json, std::map<std::string, std::string> art_by_path) {
+void WebServer::set_games(std::string json, std::map<std::string, std::string> art_by_path,
+                          std::map<std::string, std::string> system_by_path) {
     std::lock_guard<std::mutex> l(mu_);
     games_json_ = std::move(json);
     games_ = std::move(art_by_path);
+    game_systems_ = std::move(system_by_path);
 }
 
 std::string WebServer::last_added() const {
@@ -700,6 +704,18 @@ void WebServer::serve(int fd) {
         handle_art(fd, query_param(r.query, "path"));
         return;
     }
+    if (r.method == "GET" && r.path == "/api/art/suggest") {
+        handle_art_suggest(fd, query_param(r.query, "path"), query_param(r.query, "q"));
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/art/missing") {
+        handle_art_missing(fd);
+        return;
+    }
+    if (r.method == "POST" && r.path == "/api/art/upload") {
+        handle_art_upload(fd, r, rest);
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/console") {
         handle_console(fd, query_param(r.query, "id"));
         return;
@@ -749,6 +765,8 @@ void WebServer::serve(int fd) {
     if (r.method == "POST" && r.path == "/api/place") handle_place(fd, body);
     else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
+    else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
+    else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
     else reply_error(fd, 404, "Not found");
 }
 
@@ -1307,6 +1325,129 @@ void WebServer::handle_console(int fd, const std::string& id) {
         return;
     }
     send_bytes(fd, "image/png", std::string(reinterpret_cast<const char*>(data), size), 86400);
+}
+
+// ---- box art finder ------------------------------------------------------------
+
+bool WebServer::game_system(const std::string& game, std::string* system_id, std::string* error) {
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = game_systems_.find(game);
+    if (it == game_systems_.end() || !art_) {
+        *error = "That game isn\xE2\x80\x99t in Spark\xE2\x80\x99s list.";
+        return false;
+    }
+    *system_id = it->second;
+    return true;
+}
+
+void WebServer::handle_art_suggest(int fd, const std::string& game, const std::string& query) {
+    std::string sid, err;
+    if (!game_system(game, &sid, &err)) {
+        reply_error(fd, 404, err);
+        return;
+    }
+    if (!BoxArt::libretro_system(sid)) {
+        reply_error(fd, 404, "The collection has no box art for this system.");
+        return;
+    }
+    std::string q = query.substr(0, 100);
+    auto res = art_->suggest(sid, game, q, 24, &err);
+    if (res.empty() && !err.empty()) {
+        reply_error(fd, 502, err);
+        return;
+    }
+    std::string out = "{\"ok\":true,\"has\":" + std::string(art_->has_art(sid, game) ? "true" : "false") + ",\"results\":[";
+    for (size_t i = 0; i < res.size(); ++i) {
+        if (i) out += ",";
+        out += "{\"name\":" + json_str(res[i].name) + ",\"url\":" + json_str(art_->remote_url(sid, res[i].name)) +
+               ",\"same\":" + (res[i].same_title ? "true" : "false") + "}";
+    }
+    reply(fd, 200, out + "]}");
+}
+
+void WebServer::handle_art_change(int fd, const std::string& what, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string game = j["path"].text(), sid, err;
+    if (!game_system(game, &sid, &err)) {
+        reply_error(fd, 404, err);
+        return;
+    }
+    if (what == "clear") {
+        art_->clear_art(sid, game);
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    if (!art_->pick(sid, game, j["name"].text(), &err)) {
+        reply_error(fd, 502, err);
+        return;
+    }
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+void WebServer::handle_art_upload(int fd, const Request& r, std::string& rest) {
+    std::string game = query_param(r.query, "path"), sid, err;
+    if (!game_system(game, &sid, &err)) {
+        reply_error(fd, 404, err);
+        return;
+    }
+    if (r.length <= 0 || r.length > 8LL * 1024 * 1024) {
+        reply_error(fd, 413, "Pictures up to 8 MB.");
+        return;
+    }
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    std::string data = rest;
+    char chunk[16384];
+    while ((long long)data.size() < r.length) {
+        ssize_t n = recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) return;
+        data.append(chunk, size_t(n));
+    }
+    data.resize(size_t(r.length));
+    std::string tmp = spark_dir_ + "/boxart/upload.part";
+    mkdir((spark_dir_ + "/boxart").c_str(), 0755);
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(data.data(), std::streamsize(data.size()));
+        if (!out) {
+            reply_error(fd, 500, "Couldn\xE2\x80\x99t save it on the SD card.");
+            return;
+        }
+    }
+    if (!art_->use_file(sid, game, tmp, &err)) {
+        reply_error(fd, 400, err);
+        return;
+    }
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+void WebServer::handle_art_missing(int fd) {
+    std::map<std::string, std::string> games;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        games = games_;
+    }
+    std::string out = "{\"ok\":true,\"paths\":[";
+    bool first = true;
+    for (auto& g : games) {
+        struct stat st{};
+        std::string p = root_ + "/" + g.second;
+        if (stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) continue;
+        if (!first) out += ",";
+        first = false;
+        out += json_str(g.first);
+    }
+    reply(fd, 200, out + "]}");
 }
 
 }  // namespace spark

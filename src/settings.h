@@ -19,6 +19,7 @@ struct Settings {
     std::string theme = "midnight";
     std::string systems_view = "icons";  // Systems screen: "icons" (console grid) or "list"
     bool box_art = true;  // show box art where it's been downloaded
+    bool art_guess = false;  // ...and download the closest name for games the collection doesn't have exactly
     bool web = true;      // the upload page (a web server on the network)
     bool hotkeys = true;  // in-game hotkeys, written into Main's button maps
 
