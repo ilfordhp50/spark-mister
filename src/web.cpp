@@ -332,6 +332,29 @@ Placement place_upload(const std::string& root, const std::string& path, const s
     return p;
 }
 
+std::vector<std::string> files_of_game(const std::string& root, const std::string& rel) {
+    std::string low = lower(rel);
+    size_t z = low.find(".zip/");
+    if (z != std::string::npos) return {rel.substr(0, z + 4)};  // the zip holding it
+    std::vector<std::string> out = {rel};
+    if (ext_of(rel) == ".cue") {
+        std::string dir = rel.substr(0, rel.find_last_of('/') + 1);
+        std::ifstream f(root + "/" + rel);
+        std::string line;
+        while (std::getline(f, line)) {
+            size_t a = line.find('"'), b = a == std::string::npos ? a : line.find('"', a + 1);
+            if (lower(line).find("file") == std::string::npos || b == std::string::npos) continue;
+            std::string track = line.substr(a + 1, b - a - 1);
+            if (track.empty() || track.find('/') != std::string::npos || track.find('\\') != std::string::npos ||
+                track.find("..") != std::string::npos)
+                continue;
+            if (exists(root + "/" + dir + track) && std::find(out.begin(), out.end(), dir + track) == out.end())
+                out.push_back(dir + track);
+        }
+    }
+    return out;
+}
+
 std::vector<BiosCheck> check_bios(const std::string& root) {
     std::vector<BiosCheck> out;
     auto folder = [&](const char* id) {
@@ -445,6 +468,12 @@ void WebServer::stop() {
 void WebServer::set_status(const std::string& json) {
     std::lock_guard<std::mutex> l(mu_);
     status_ = json;
+}
+
+void WebServer::set_games(std::string json, std::map<std::string, std::string> art_by_path) {
+    std::lock_guard<std::mutex> l(mu_);
+    games_json_ = std::move(json);
+    games_ = std::move(art_by_path);
 }
 
 std::string WebServer::last_added() const {
@@ -578,6 +607,15 @@ void WebServer::serve(int fd) {
         bad_pins_ = 0;
     }
 
+    if (r.method == "GET" && r.path == "/api/games") {
+        std::string json;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            json = games_json_;
+        }
+        reply(fd, 200, "{\"ok\":true,\"games\":" + json + "}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/status") {
         reply(fd, 200, status_json());
         return;
@@ -600,6 +638,7 @@ void WebServer::serve(int fd) {
     }
     if (r.method == "POST" && r.path == "/api/place") handle_place(fd, body);
     else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
+    else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else reply_error(fd, 404, "Not found");
 }
 
@@ -768,6 +807,63 @@ void WebServer::handle_place(int fd, const std::string& body) {
     library_changed_ = true;
     reply(fd, 200, "{\"ok\":true,\"placed\":" + json_str(p.folder + "/" + p.name) + ",\"label\":" + json_str(p.label) +
                        ",\"replaced\":" + (replaced ? "true" : "false") + "}");
+}
+
+void WebServer::handle_remove(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    std::string rel = j["path"].text();
+    std::vector<std::string> art;
+    {
+        // Only what Spark lists as a game can be removed.
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = games_.find(rel);
+        if (it == games_.end()) {
+            reply_error(fd, 404, "That game isn't in Spark's list (any more).");
+            return;
+        }
+        // A zip goes with every game in it: their pictures too.
+        std::vector<std::string> files = files_of_game(root_, rel);
+        for (const auto& g : games_)
+            for (const std::string& f : files)
+                if (g.first == f || g.first.rfind(f + "/", 0) == 0) art.push_back(g.second);
+    }
+    std::vector<std::string> files = files_of_game(root_, rel);
+    std::string removed;
+    for (const std::string& f : files) {
+        if (std::remove((root_ + "/" + f).c_str()) != 0 && exists(root_ + "/" + f)) {
+            reply_error(fd, 500, "Couldn't remove " + f);
+            return;
+        }
+        std::fprintf(stderr, "spark: upload page: removed %s\n", f.c_str());
+        removed += (removed.empty() ? "" : ",") + json_str(f);
+    }
+    for (const std::string& a : art)
+        if (!a.empty()) std::remove((root_ + "/" + a).c_str());
+    // A game in its own folder (games/PSX/Game/...): drop the folder if it's empty now.
+    size_t slash = rel.find_last_of('/');
+    if (slash != std::string::npos && std::count(rel.begin(), rel.end(), '/') >= 3 &&
+        lower(rel).find(".zip/") == std::string::npos)
+        rmdir((root_ + "/" + rel.substr(0, slash)).c_str());
+    sync();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (auto it = games_.begin(); it != games_.end();) {
+            bool gone = false;
+            for (const std::string& f : files)
+                if (it->first == f || it->first.rfind(f + "/", 0) == 0) gone = true;
+            it = gone ? games_.erase(it) : std::next(it);
+        }
+    }
+    library_changed_ = true;
+    reply(fd, 200, "{\"ok\":true,\"removed\":[" + removed + "]}");
 }
 
 void WebServer::handle_account(int fd, const std::string& body) {

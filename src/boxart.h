@@ -59,6 +59,9 @@ public:
     // The ScreenScraper account (read again by every start_downloads).
     const ScreenScraper& screenscraper() const { return *ss_; }
 
+    // Where the game's picture is (or would be) on the card.
+    std::string file_for(const Game& g) const;
+
     // Exposed for tests: how libretro names a file, and its URL.
     static std::string libretro_name(const std::string& stem);
     static const char* libretro_system(const std::string& system_id);
@@ -76,7 +79,6 @@ private:
         int w = 0, h = 0;
     };
 
-    std::string file_for(const Game& g) const;
     std::string key_for(const Game& g) const;
     void download_loop();
     void decode_loop();

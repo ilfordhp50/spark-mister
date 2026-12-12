@@ -57,6 +57,18 @@
   .msg { margin-top: 10px; font-size: 14px; }
   .warn { background: #3a2a10; color: var(--accent); padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; }
   .hidden { display: none; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tools input { flex: 2; min-width: 160px; }
+  .tools select { flex: 1; min-width: 140px; }
+  li.game { display: flex; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); }
+  li.game .info { flex: 1; min-width: 0; }
+  li.game .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li.game .t span { color: var(--faint); }
+  li.game small { display: block; }
+  li.game button { padding: 6px 12px; font-size: 14px; }
+  button.danger { background: var(--bad); color: #1a0505; }
+  .confirm { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .confirm span { font-size: 14px; color: var(--text); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
 </style>
@@ -93,6 +105,17 @@
     </section>
 
     <section>
+      <h2>Your games</h2>
+      <p class="sub">Remove a game from the SD card. Its saves stay, so they're still there if you add it back.</p>
+      <div class="tools">
+        <input id="g-search" type="text" placeholder="Search" autocomplete="off">
+        <select id="g-system"><option value="">All systems</option></select>
+      </div>
+      <ul id="g-list"></ul>
+      <p class="note" id="g-more"></p>
+    </section>
+
+    <section>
       <h2>BIOS files</h2>
       <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
       <table id="bios"></table>
@@ -119,6 +142,7 @@
 const $ = (id) => document.getElementById(id);
 let pin = localStorage.getItem("spark-pin") || "";
 let status = null;
+let shownCount = -1;
 
 function api(path, opts = {}) {
   opts.headers = Object.assign({"X-Spark-Pin": pin}, opts.headers || {});
@@ -170,6 +194,7 @@ function refresh() {
     $("ss-state").textContent = ss.text || "";
     if (ss.user && !$("ss-user").value) $("ss-user").value = ss.user;
     $("foot").textContent = "Spark " + s.version;
+    if (s.spark && s.spark.games !== shownCount) { shownCount = s.spark.games; loadGames(); }
   }).catch((e) => { if (e.message !== "pin") $("meta").textContent = "Can't reach Spark: " + e.message; });
 }
 
@@ -272,6 +297,86 @@ $("files").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
 drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+
+// ---- your games ----
+let games = [];
+const SHOW = 100;
+
+function loadGames() {
+  return api("/api/games").then((j) => {
+    games = j.games;
+    const sel = $("g-system"), cur = sel.value;
+    const systems = [...new Set(games.map((g) => g.s))].sort();
+    sel.innerHTML = '<option value="">All systems</option>';
+    for (const s of systems) {
+      const o = document.createElement("option");
+      o.value = o.textContent = s;
+      sel.appendChild(o);
+    }
+    sel.value = systems.includes(cur) ? cur : "";
+    showGames();
+  }).catch(() => {});
+}
+
+function zipOf(p) {
+  const i = p.toLowerCase().indexOf(".zip/");
+  return i < 0 ? "" : p.slice(0, i + 4);
+}
+
+function showGames() {
+  const q = $("g-search").value.trim().toLowerCase(), sys = $("g-system").value;
+  const hits = games.filter((g) => (!sys || g.s === sys) && (!q || (g.t + " " + g.g).toLowerCase().includes(q)));
+  const ul = $("g-list");
+  ul.innerHTML = "";
+  for (const g of hits.slice(0, SHOW)) {
+    const li = document.createElement("li");
+    li.className = "game";
+    li.innerHTML = '<div class="info"><div class="t"></div><small></small></div><button class="ghost">Remove</button>';
+    li.querySelector(".t").textContent = g.t + " ";
+    const tags = document.createElement("span");
+    tags.textContent = g.g;
+    li.querySelector(".t").appendChild(tags);
+    li.querySelector("small").textContent = g.s;
+    li.querySelector("button").onclick = () => confirmRemove(li, g);
+    ul.appendChild(li);
+  }
+  $("g-more").textContent = hits.length > SHOW ? "Showing " + SHOW + " of " + hits.length.toLocaleString() + ". Search to find more."
+                          : hits.length ? "" : (games.length ? "No games match." : "No games yet.");
+}
+
+function confirmRemove(li, g) {
+  const btn = li.querySelector("button");
+  const zip = zipOf(g.p);
+  const inZip = zip ? games.filter((x) => zipOf(x.p) === zip).length : 0;
+  const box = document.createElement("div");
+  box.className = "confirm";
+  const text = document.createElement("span");
+  text.textContent = inZip > 1 ? "Remove " + zip.split("/").pop() + " with its " + inZip + " games?" : "Remove it?";
+  const yes = document.createElement("button");
+  yes.className = "danger";
+  yes.textContent = "Remove";
+  const no = document.createElement("button");
+  no.className = "ghost";
+  no.textContent = "Keep";
+  box.append(text, yes, no);
+  btn.replaceWith(box);
+  no.onclick = () => box.replaceWith(btn);
+  yes.onclick = () => {
+    yes.disabled = no.disabled = true;
+    api("/api/remove", {method: "POST", body: JSON.stringify({path: g.p})}).then((r) => {
+      const gone = new Set(r.removed);
+      games = games.filter((x) => !gone.has(x.p) && !gone.has(zipOf(x.p)));
+      li.querySelector(".t").style.textDecoration = "line-through";
+      text.textContent = "Removed";
+      yes.remove(); no.remove();
+      setTimeout(showGames, 1200);
+      refresh();
+    }).catch((e) => { text.textContent = e.message; yes.remove(); no.textContent = "OK"; no.disabled = false; no.onclick = () => box.replaceWith(btn); });
+  };
+}
+
+$("g-search").addEventListener("input", showGames);
+$("g-system").addEventListener("change", showGames);
 
 // ---- account ----
 $("ss-save").onclick = () => {
