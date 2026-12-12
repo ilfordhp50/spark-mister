@@ -754,7 +754,11 @@ void App::update_web() {
             art[r] = rel(art_->file_for(g));
             if (json.size() > 1) json += ",";
             json += "{\"p\":" + js(r) + ",\"t\":" + js(g.title) + ",\"g\":" + js(g.tags) + ",\"s\":" + js(s.name) +
-                    ",\"i\":" + js(s.id) + "}";
+                    ",\"i\":" + js(s.id) + ",\"h\":" + js(s.short_name) + ",\"k\":\"" + [&] {
+                        char c[8];
+                        std::snprintf(c, sizeof c, "#%06X", s.color);
+                        return std::string(c);
+                    }() + "\"}";
         }
         json += "]";
         web_->set_games(std::move(json), std::move(art));

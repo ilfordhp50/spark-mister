@@ -54,6 +54,14 @@ const std::map<std::string, Blob>& blobs() {
 }
 }  // namespace
 
+bool console_png(const std::string& id, const unsigned char** data, size_t* size) {
+    auto it = blobs().find(id);
+    if (it == blobs().end()) return false;
+    *data = it->second.data;
+    *size = it->second.size;
+    return true;
+}
+
 const ConsoleInfo* console_info(const std::string& id) {
     static const std::map<std::string, ConsoleInfo> m = {
         {"NES", {"Nintendo \xC2\xB7 1985"}},     {"SNES", {"Nintendo \xC2\xB7 1991"}},

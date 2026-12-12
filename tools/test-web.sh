@@ -89,6 +89,13 @@ test -e "$T/sd/games/SNES/F-Zero (USA).sfc" && fail "bulk remove left a game"
 for _ in $(seq 30); do n=$(count); [ "$n" -le $((after - 4)) ] && break; sleep 0.5; done
 [ "$n" -le $((after - 4)) ] || fail "library not rescanned after removing ($after -> $n)"
 grep -q "secret\|password=pw" "$T/spark.log" && fail "password in the log"
+# Pictures for the games grid: console pictures, and box art only for games in the list
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/console?pin=4321&id=SNES")" = 200 ] || fail "console picture"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/console?id=SNES")" = 401 ] || fail "console without PIN"
+mkdir -p "$T/sd/spark/boxart/NES"
+printf 'PNG' > "$T/sd/spark/boxart/NES/Mega Man 2 (USA).png"
+[ "$(curl -s "$U/api/art?pin=4321&path=games%2FNES%2FMega%20Man%202%20(USA).nes")" = PNG ] || fail "box art"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/art?pin=4321&path=spark%2Fweb.ini")" = 404 ] || fail "art for a non-game"
 # Network activity and speed test
 sleep 2.2
 api "$U/api/net" | python3 -c '
