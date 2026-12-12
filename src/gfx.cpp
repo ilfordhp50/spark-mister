@@ -128,6 +128,11 @@ void Gfx::round_rect(int x, int y, int w, int h, int radius, Color c) {
 
 SDL_Texture* Gfx::shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color fill, Color border,
                         float border_w) {
+    return shapes({pts}, w, h, fill, border, border_w);
+}
+
+SDL_Texture* Gfx::shapes(const std::vector<std::vector<SDL_FPoint>>& polys, int w, int h, Color fill, Color border,
+                         float border_w) {
     const int k = 2;  // drawn at 2x, shrunk when copied
     SDL_Texture* big = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w * k, h * k);
     if (!big) return nullptr;
@@ -136,38 +141,46 @@ SDL_Texture* Gfx::shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color 
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(r_, 0, 0, 0, 0);
     SDL_RenderClear(r_);
-    // Fill: one span per row between crossings (even-odd).
-    SDL_SetRenderDrawColor(r_, fill.r, fill.g, fill.b, fill.a);
-    size_t n = pts.size();
-    std::vector<float> xs;
-    for (int y = 0; y < h * k; ++y) {
-        float fy = (y + 0.5f) / k;
-        xs.clear();
-        for (size_t i = 0; i < n; ++i) {
-            SDL_FPoint a = pts[i], b = pts[(i + 1) % n];
-            if ((a.y <= fy) != (b.y <= fy)) xs.push_back(a.x + (fy - a.y) / (b.y - a.y) * (b.x - a.x));
-        }
-        std::sort(xs.begin(), xs.end());
-        for (size_t i = 0; i + 1 < xs.size(); i += 2)
-            SDL_RenderDrawLine(r_, int(xs[i] * k + 0.5f), y, int(xs[i + 1] * k + 0.5f) - 1, y);
-    }
-    // Border: a thick quad along each edge, plus a dot at each corner.
+    // Borders of every outline first, then every fill on top, so only the
+    // outside edge of the merged silhouette stays visible.
     if (border_w > 0) {
         SDL_Color bc{border.r, border.g, border.b, border.a};
         float hw = border_w * k / 2;
         std::vector<SDL_Vertex> v;
-        for (size_t i = 0; i < n; ++i) {
-            SDL_FPoint a{pts[i].x * k, pts[i].y * k}, b{pts[(i + 1) % n].x * k, pts[(i + 1) % n].y * k};
-            float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
-            if (len < 0.001f) continue;
-            float nx = -dy / len * hw, ny = dx / len * hw;
-            // extend a little past each end so joins have no gaps
-            float ex = dx / len * hw * 0.5f, ey = dy / len * hw * 0.5f;
-            SDL_FPoint p0{a.x + nx - ex, a.y + ny - ey}, p1{b.x + nx + ex, b.y + ny + ey},
-                p2{b.x - nx + ex, b.y - ny + ey}, p3{a.x - nx - ex, a.y - ny - ey};
-            for (SDL_FPoint p : {p0, p1, p2, p0, p2, p3}) v.push_back({p, bc, {0, 0}});
+        for (const auto& pts : polys) {
+            size_t n = pts.size();
+            for (size_t i = 0; i < n; ++i) {
+                SDL_FPoint a{pts[i].x * k, pts[i].y * k}, b{pts[(i + 1) % n].x * k, pts[(i + 1) % n].y * k};
+                float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
+                if (len < 0.001f) continue;
+                float nx = -dy / len * hw, ny = dx / len * hw;
+                float ex = dx / len * hw * 0.5f, ey = dy / len * hw * 0.5f;  // no gaps at joins
+                SDL_FPoint p0{a.x + nx - ex, a.y + ny - ey}, p1{b.x + nx + ex, b.y + ny + ey},
+                    p2{b.x - nx + ex, b.y - ny + ey}, p3{a.x - nx - ex, a.y - ny - ey};
+                for (SDL_FPoint p : {p0, p1, p2, p0, p2, p3}) v.push_back({p, bc, {0, 0}});
+            }
         }
         SDL_RenderGeometry(r_, nullptr, v.data(), int(v.size()), nullptr, 0);
+    }
+    // Fills: one span per row between crossings (even-odd), per outline.
+    SDL_SetRenderDrawColor(r_, fill.r, fill.g, fill.b, fill.a);
+    std::vector<float> xs;
+    for (const auto& pts : polys) {
+        size_t n = pts.size();
+        for (int y = 0; y < h * k; ++y) {
+            float fy = (y + 0.5f) / k;
+            xs.clear();
+            for (size_t i = 0; i < n; ++i) {
+                SDL_FPoint a = pts[i], b = pts[(i + 1) % n];
+                if ((a.y <= fy) != (b.y <= fy)) xs.push_back(a.x + (fy - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+            std::sort(xs.begin(), xs.end());
+            for (size_t i = 0; i + 1 < xs.size(); i += 2) {
+                // (the fill covers the inner half of the border: the outer half shows)
+                int x0 = int(xs[i] * k + 0.5f), x1 = int(xs[i + 1] * k + 0.5f) - 1;
+                if (x1 >= x0) SDL_RenderDrawLine(r_, x0, y, x1, y);
+            }
+        }
     }
     SDL_SetRenderTarget(r_, old);
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
