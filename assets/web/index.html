@@ -331,6 +331,22 @@
     </section>
 
     <section>
+      <h2>Game details</h2>
+      <p class="sub">Year, genre, developer, publisher and players come from libretro's free game database on
+        their own. For descriptions too, make a <b>gamelist.xml</b> with Skraper on your PC (EmulationStation
+        format) and add it here, one for each system. Press Y on a game in Spark to see its details.</p>
+      <div class="grid">
+        <div><label for="d-sys">System</label><select id="d-sys"></select></div>
+        <div><label for="d-file">gamelist.xml</label><input id="d-file" type="file" accept=".xml,text/xml"></div>
+      </div>
+      <p style="margin:14px 0 0"><button id="d-send">Add this list</button></p>
+      <div class="msg" id="d-msg"></div>
+      <table id="d-lists"></table>
+      <h3>Games with details</h3>
+      <table id="d-cov"></table>
+    </section>
+
+    <section>
       <h2>BIOS files</h2>
       <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
       <table id="bios"></table>
@@ -594,6 +610,8 @@ $("bulk-remove").onclick = () => {
 function loadGames() {
   return Promise.all([api("/api/games"), loadNoArt()]).then(([j]) => {
     games = j.games;
+    fillDetailSystems();
+    loadDetails();
     if (gSys && gSys !== "*" && !games.some((g) => g.i === gSys)) gSys = "";
     showGames();
   }).catch(() => {});
@@ -1135,6 +1153,59 @@ $("a-csv").onclick = () => {
 $("s-system").addEventListener("change", showSaves);
 
 if (pin) refresh(); else showPin();
+// ---- Game details: Skraper's gamelist.xml ----
+function fillDetailSystems() {
+  const sel = $("d-sys"), keep = sel.value;
+  const by = new Map();
+  for (const g of games) by.set(g.i, g.s);
+  sel.innerHTML = "";
+  for (const [id, name] of [...by.entries()].sort((a, b) => a[1].localeCompare(b[1]))) {
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = name;
+    sel.appendChild(o);
+  }
+  if (keep && by.has(keep)) sel.value = keep;
+}
+
+function loadDetails() {
+  return api("/api/details").then((j) => {
+    const t = $("d-lists");
+    t.innerHTML = "";
+    for (const l of j.lists) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td><b></b><br><small></small></td><td class='state'><button class='ghost'>Remove</button></td>";
+      tr.querySelector("b").textContent = l.name + " · gamelist.xml";
+      tr.querySelector("small").textContent = l.games + (l.games === 1 ? " game" : " games") + " in the list · " +
+        l.matched + " of your " + l.yours + " found in it";
+      tr.querySelector("button").onclick = () =>
+        api("/api/details/remove", {method: "POST", body: JSON.stringify({system: l.id})}).then(loadDetails).catch(() => {});
+      t.appendChild(tr);
+    }
+    const c = $("d-cov");
+    c.innerHTML = "";
+    for (const l of (j.coverage || [])) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td></td><td class='state'></td>";
+      tr.children[0].textContent = l.name;
+      tr.children[1].textContent = l.have.toLocaleString() + " of " + l.games.toLocaleString();
+      c.appendChild(tr);
+    }
+    if (!c.children.length) c.innerHTML = "<tr><td><small>Counting… Spark downloads the details when the MiSTer is online.</small></td></tr>";
+  }).catch(() => {});
+}
+
+$("d-send").onclick = () => {
+  const f = $("d-file").files[0], sys = $("d-sys").value;
+  const msg = $("d-msg");
+  if (!f) { msg.textContent = "Choose a gamelist.xml first."; return; }
+  if (!sys) { msg.textContent = "Pick its system."; return; }
+  msg.textContent = "Sending…";
+  api("/api/details/upload?system=" + encodeURIComponent(sys), {method: "POST", body: f})
+    .then((j) => { msg.textContent = "Added: " + j.games + (j.games === 1 ? " game" : " games") + " with details. Spark shows them in a few seconds."; $("d-file").value = ""; loadDetails(); })
+    .catch((e) => { if (e.message !== "pin") msg.textContent = e.message; });
+};
+
 setInterval(() => { if (!uploading && !$("app").classList.contains("hidden")) refresh(); }, 10000);
 setInterval(netTick, 1000);
 setInterval(() => { if (!$("app").classList.contains("hidden")) loadSaves(); }, 30000);

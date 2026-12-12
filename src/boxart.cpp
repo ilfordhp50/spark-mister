@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boxart.h"
 
+#include "artcompose.h"
+
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -33,7 +35,8 @@ namespace spark {
 namespace {
 
 constexpr int kMaxW = 200, kMaxH = 260;  // art is shrunk to fit this
-constexpr size_t kMaxTextures = 48;
+constexpr size_t kMaxTextures = 64;
+constexpr int kComposedW = 256, kComposedH = 192;  // composed art (4:3)
 
 std::string stem_of(const std::string& path) {
     size_t slash = path.find_last_of('/');
@@ -316,6 +319,18 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     dl_thread_ = std::thread([this] { download_loop(); });
 }
 
+void BoxArt::forget_missing() {
+    stop_downloads();
+    std::lock_guard<std::mutex> l(dl_mu_);
+    missing_set_.clear();
+    ss_missing_set_.clear();
+    guess_tried_.clear();
+    for (const char* f : {"/not-found.txt", "/screenscraper-not-found.txt", "/guess-tried.txt"})
+        std::remove((art_dir_ + f).c_str());
+    missing_ = 0;
+    offline_ = false;
+}
+
 void BoxArt::stop_downloads() {
     dl_stop_ = true;
     if (int pid = curl_pid_) kill(pid, SIGTERM);  // don't wait for a slow download
@@ -499,7 +514,7 @@ void BoxArt::download_loop() {
             missing_set_.insert(key);
         }
         if (net_failures >= 3) {
-            std::fprintf(stderr, "spark: box art: no network, stopping downloads until Spark restarts\n");
+            std::fprintf(stderr, "spark: box art: no network, stopping downloads until Spark restarts or Find missing box art is used\n");
             offline_ = true;
             changed_ = true;
             break;
@@ -518,7 +533,7 @@ void BoxArt::download_loop() {
 
 void BoxArt::decode_loop() {
     for (;;) {
-        std::pair<std::string, std::string> req;
+        DecReq req;
         {
             std::unique_lock<std::mutex> l(dec_mu_);
             dec_cv_.wait(l, [&] { return dec_stop_ || !dec_queue_.empty(); });
@@ -527,10 +542,73 @@ void BoxArt::decode_loop() {
             dec_queue_.pop_back();
         }
         Decoded d;
-        d.key = req.first;
+        d.key = req.key;
+        d.composed = req.composed;
         int w = 0, h = 0, n = 0;
-        unsigned char* px = is_file(req.second) ? stbi_load(req.second.c_str(), &w, &h, &n, 4) : nullptr;
-        if (px && w > 0 && h > 0) {
+        unsigned char* px = is_file(req.file) ? stbi_load(req.file.c_str(), &w, &h, &n, 4) : nullptr;
+        if (px && w > 0 && h > 0 && req.backdrop) {
+            // Average the cover into 8x6 blocks, then spread those smoothly
+            // over 160x120, darkened: a soft glow of the cover's colours.
+            constexpr int GW = 8, GH = 6, BW = 160, BH = 120;
+            float grid[GH][GW][3];
+            for (int gy = 0; gy < GH; ++gy)
+                for (int gx = 0; gx < GW; ++gx) {
+                    int x0 = gx * w / GW, x1 = std::max(x0 + 1, (gx + 1) * w / GW);
+                    int y0 = gy * h / GH, y1 = std::max(y0 + 1, (gy + 1) * h / GH);
+                    double acc[3] = {0, 0, 0};
+                    long c = 0;
+                    for (int yy = y0; yy < y1; yy += 2)
+                        for (int xx = x0; xx < x1; xx += 2, ++c)
+                            for (int k = 0; k < 3; ++k) acc[k] += px[(size_t(yy) * w + xx) * 4 + k];
+                    for (int k = 0; k < 3; ++k) grid[gy][gx][k] = float(acc[k] / std::max(1L, c));
+                }
+            d.w = BW;
+            d.h = BH;
+            d.pixels.resize(size_t(BW) * BH);
+            for (int y = 0; y < BH; ++y) {
+                float fy = std::min(float(GH - 1), std::max(0.f, (y + 0.5f) * GH / BH - 0.5f));
+                int y0 = int(fy), y1 = std::min(GH - 1, y0 + 1);
+                float ty = fy - y0;
+                for (int x = 0; x < BW; ++x) {
+                    float fx = std::min(float(GW - 1), std::max(0.f, (x + 0.5f) * GW / BW - 0.5f));
+                    int x0 = int(fx), x1 = std::min(GW - 1, x0 + 1);
+                    float tx = fx - x0;
+                    // Darker towards the edges.
+                    float ex = (x - BW / 2.f) / (BW / 2.f), ey = (y - BH / 2.f) / (BH / 2.f);
+                    float dim = 0.34f * std::max(0.f, 1.f - 0.45f * (ex * ex + ey * ey));
+                    uint32_t c[3];
+                    for (int k = 0; k < 3; ++k) {
+                        float v = (grid[y0][x0][k] * (1 - tx) + grid[y0][x1][k] * tx) * (1 - ty) +
+                                  (grid[y1][x0][k] * (1 - tx) + grid[y1][x1][k] * tx) * ty;
+                        c[k] = uint32_t(std::min(255.f, v * dim + 6));
+                    }
+                    d.pixels[size_t(y) * BW + x] = 0xFF000000u | c[0] << 16 | c[1] << 8 | c[2];
+                }
+            }
+        } else if (px && w > 0 && h > 0 && req.composed) {
+            // Shrink big covers first (averaging), then lay out the pieces.
+            double s = std::min(1.0, 480.0 / std::max(w, h));
+            int sw = std::max(1, int(w * s + 0.5)), sh = std::max(1, int(h * s + 0.5));
+            std::vector<uint8_t> small(size_t(sw) * sh * 4);
+            for (int y = 0; y < sh; ++y) {
+                int y0 = y * h / sh, y1 = std::max(y0 + 1, (y + 1) * h / sh);
+                for (int x = 0; x < sw; ++x) {
+                    int x0 = x * w / sw, x1 = std::max(x0 + 1, (x + 1) * w / sw);
+                    unsigned acc[4] = {0, 0, 0, 0}, c = 0;
+                    for (int yy = y0; yy < y1; ++yy)
+                        for (int xx = x0; xx < x1; ++xx, ++c)
+                            for (int k = 0; k < 4; ++k) acc[k] += px[(size_t(yy) * w + xx) * 4 + k];
+                    for (int k = 0; k < 4; ++k) small[(size_t(y) * sw + x) * 4 + k] = uint8_t(acc[k] / c);
+                }
+            }
+            artcompose::Picture pic = artcompose::compose(small.data(), sw, sh, req.support, req.region, kComposedW, kComposedH);
+            d.w = pic.w;
+            d.h = pic.h;
+            d.pixels.resize(size_t(pic.w) * pic.h);
+            for (size_t i = 0; i < d.pixels.size(); ++i)
+                d.pixels[i] = uint32_t(pic.rgba[i * 4 + 3]) << 24 | uint32_t(pic.rgba[i * 4]) << 16 |
+                              uint32_t(pic.rgba[i * 4 + 1]) << 8 | pic.rgba[i * 4 + 2];
+        } else if (px && w > 0 && h > 0) {
             // Shrink to fit kMaxW x kMaxH, averaging the pixels each one covers.
             double s = std::min(1.0, std::min(double(kMaxW) / w, double(kMaxH) / h));
             int dw = std::max(1, int(w * s + 0.5)), dh = std::max(1, int(h * s + 0.5));
@@ -560,10 +638,39 @@ void BoxArt::decode_loop() {
 
 const ArtImage* BoxArt::get(SDL_Renderer* ren, const Game& g) {
     (void)ren;
-    return get_file(key_for(g), file_for(g));
+    if (!composed_) return get_file(key_for(g), file_for(g));
+    const std::string& id = Library::systems()[g.system].id;
+    DecReq r;
+    r.key = key_for(g);
+    r.file = file_for(g);
+    r.composed = true;
+    r.support = artcompose::support_for(id);
+    r.region = artcompose::region_for(id, stem_of(g.path));
+    return get_req(std::move(r));
+}
+
+const ArtImage* BoxArt::get_plain(const Game& g) {
+    if (!composed_) return get(nullptr, g);
+    return get_file("plain:" + key_for(g), file_for(g));
+}
+
+const ArtImage* BoxArt::backdrop(const Game& g) {
+    DecReq r;
+    r.key = "bg:" + key_for(g);
+    r.file = file_for(g);
+    r.backdrop = true;
+    return get_req(std::move(r));
 }
 
 const ArtImage* BoxArt::get_file(const std::string& key, const std::string& file) {
+    DecReq r;
+    r.key = key;
+    r.file = file;
+    return get_req(std::move(r));
+}
+
+const ArtImage* BoxArt::get_req(DecReq req) {
+    const std::string key = req.key;
     auto it = cache_.find(key);
     if (it != cache_.end()) {
         lru_.remove(key);
@@ -572,7 +679,7 @@ const ArtImage* BoxArt::get_file(const std::string& key, const std::string& file
     }
     if (pending_.insert(key).second) {
         std::lock_guard<std::mutex> l(dec_mu_);
-        dec_queue_.emplace_back(key, file);
+        dec_queue_.push_back(std::move(req));
         if (dec_queue_.size() > 24) dec_queue_.pop_front();  // scrolled past: forget the oldest
         dec_cv_.notify_one();
     }
@@ -587,12 +694,14 @@ bool BoxArt::take_changes(SDL_Renderer* ren) {
         done.swap(decoded_);
         // Requests dropped from the queue can be asked for again.
         std::set<std::string> queued;
-        for (auto& q : dec_queue_) queued.insert(q.first);
+        for (auto& q : dec_queue_) queued.insert(q.key);
         for (auto p = pending_.begin(); p != pending_.end();)
             p = queued.count(*p) ? std::next(p) : pending_.erase(p);
     }
     for (Decoded& d : done) {
         pending_.erase(d.key);
+        bool any_style = d.key.rfind("plain:", 0) == 0 || d.key.rfind("bg:", 0) == 0;
+        if (!any_style && d.composed != composed_) continue;  // made before the style changed
         ArtImage img;
         if (!d.pixels.empty()) {
             img.tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, d.w, d.h);

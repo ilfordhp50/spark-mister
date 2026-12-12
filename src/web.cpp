@@ -8,6 +8,7 @@
 #include "consoles.h"
 
 #include "library.h"
+#include "metadata.h"
 #include "screenscraper.h"
 #include "zip.h"
 
@@ -712,6 +713,14 @@ void WebServer::serve(int fd) {
         handle_art_missing(fd);
         return;
     }
+    if (r.method == "GET" && r.path == "/api/details") {
+        handle_details(fd);
+        return;
+    }
+    if (r.method == "POST" && r.path == "/api/details/upload") {
+        handle_details_upload(fd, r, rest);
+        return;
+    }
     if (r.method == "POST" && r.path == "/api/art/upload") {
         handle_art_upload(fd, r, rest);
         return;
@@ -767,6 +776,7 @@ void WebServer::serve(int fd) {
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
+    else if (r.method == "POST" && r.path == "/api/details/remove") handle_details_remove(fd, body);
     else reply_error(fd, 404, "Not found");
 }
 
@@ -1428,6 +1438,113 @@ void WebServer::handle_art_upload(int fd, const Request& r, std::string& rest) {
         reply_error(fd, 400, err);
         return;
     }
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+// ---- Game details: Skraper's gamelist.xml, one per system ----
+
+namespace {
+bool known_system(const std::string& id) {
+    for (const System& s : Library::systems())
+        if (s.id == id) return true;
+    return false;
+}
+}  // namespace
+
+// For each system: whether it has a gamelist.xml here, how many games the
+// file describes, and how many of yours it matches.
+void WebServer::handle_details(int fd) {
+    std::map<std::string, std::vector<std::string>> stems;  // system -> file stems
+    std::map<std::string, std::pair<int, int>> counts;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        counts = details_counts_;
+        for (auto& kv : game_systems_) {
+            std::string name = kv.first.substr(kv.first.find_last_of('/') + 1);
+            size_t dot = name.find_last_of('.');
+            stems[kv.second].push_back(dot == std::string::npos ? name : name.substr(0, dot));
+        }
+    }
+    std::string out = "[";
+    for (const System& s : Library::systems()) {
+        std::ifstream f(spark_dir_ + "/meta/" + s.id + ".xml", std::ios::binary);
+        if (!f) continue;
+        std::ostringstream text;
+        text << f.rdbuf();
+        Metadata::Table t;
+        for (auto& kv : Metadata::parse_gamelist(text.str())) t.add(kv.first, kv.second);
+        int matched = 0;
+        for (auto& st : stems[s.id])
+            if (t.find(st)) ++matched;
+        if (out.size() > 1) out += ",";
+        out += "{\"id\":" + json_str(s.id) + ",\"name\":" + json_str(s.name) +
+               ",\"games\":" + std::to_string(t.by_name.size()) + ",\"matched\":" + std::to_string(matched) +
+               ",\"yours\":" + std::to_string(stems[s.id].size()) + "}";
+    }
+    // Every system with games: how many have details, from any source.
+    std::string cov = "[";
+    for (const System& s : Library::systems()) {
+        auto c = counts.find(s.id);
+        if (c == counts.end() || c->second.second == 0) continue;
+        if (cov.size() > 1) cov += ",";
+        cov += "{\"id\":" + json_str(s.id) + ",\"name\":" + json_str(s.name) +
+               ",\"have\":" + std::to_string(c->second.first) + ",\"games\":" + std::to_string(c->second.second) + "}";
+    }
+    reply(fd, 200, "{\"ok\":true,\"lists\":" + out + "],\"coverage\":" + cov + "]}");
+}
+
+void WebServer::handle_details_upload(int fd, const Request& r, std::string& rest) {
+    std::string sid = query_param(r.query, "system");
+    if (!known_system(sid)) {
+        reply_error(fd, 400, "Pick the system this list is for.");
+        return;
+    }
+    if (r.length <= 0 || r.length > 48LL * 1024 * 1024) {
+        reply_error(fd, 413, "Lists up to 48 MB.");
+        return;
+    }
+    std::string data = rest;
+    char chunk[16384];
+    while ((long long)data.size() < r.length) {
+        ssize_t n = recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) return;
+        data.append(chunk, size_t(n));
+    }
+    data.resize(size_t(r.length));
+    auto games = Metadata::parse_gamelist(data);
+    if (games.empty()) {
+        reply_error(fd, 400, "No games with details in this file. Is it a gamelist.xml from Skraper?");
+        return;
+    }
+    std::string dir = spark_dir_ + "/meta", file = dir + "/" + sid + ".xml", tmp = file + ".part";
+    mkdir(dir.c_str(), 0755);
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), std::streamsize(data.size()));
+        if (!out) {
+            reply_error(fd, 500, "Couldn\xE2\x80\x99t save it on the SD card.");
+            return;
+        }
+    }
+    if (std::rename(tmp.c_str(), file.c_str()) != 0) {
+        reply_error(fd, 500, "Couldn\xE2\x80\x99t save it on the SD card.");
+        return;
+    }
+    std::fprintf(stderr, "spark: web: gamelist.xml for %s (%zu games)\n", sid.c_str(), games.size());
+    details_changed_ = true;
+    reply(fd, 200, "{\"ok\":true,\"games\":" + std::to_string(games.size()) + "}");
+}
+
+void WebServer::handle_details_remove(int fd, const std::string& body) {
+    Json j;
+    std::string sid;
+    if (Json::parse(body, j)) sid = j["system"].text();
+    if (!known_system(sid)) {
+        reply_error(fd, 400, "Unknown system.");
+        return;
+    }
+    std::remove((spark_dir_ + "/meta/" + sid + ".xml").c_str());
+    details_changed_ = true;
     reply(fd, 200, "{\"ok\":true}");
 }
 

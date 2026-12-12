@@ -12,7 +12,7 @@ tools/make-fake-sd.sh "$T/sd" >/dev/null
 mkdir -p "$T/sd/spark"
 printf 'pin=4321\n' > "$T/sd/spark/web.ini"
 keys=$(printf 'wait,%.0s' $(seq 40))wait
-SPARK_WEB_PORT=$PORT SPARK_ART_BASE=http://127.0.0.1:1 "$SPARK" --headless --root "$T/sd" --keys "$keys" > "$T/spark.log" 2>&1 &
+SPARK_WEB_PORT=$PORT SPARK_ART_BASE=http://127.0.0.1:1 SPARK_META_BASE=http://127.0.0.1:1 "$SPARK" --headless --root "$T/sd" --keys "$keys" > "$T/spark.log" 2>&1 &
 PID=$!
 U="http://127.0.0.1:$PORT"
 for _ in $(seq 50); do curl -s -o /dev/null "$U/" && break; sleep 0.2; done
@@ -129,4 +129,26 @@ assert z.read("saves/SNES/EarthBound (USA).sav") == b"save-one"
 P
 curl -s -o "$T/snes.zip" "$U/api/saves.zip?pin=4321&kind=savestates&folder=SNES"
 python3 -c 'import sys,zipfile;assert zipfile.ZipFile(sys.argv[1]).namelist()==["savestates/SNES/EarthBound (USA)_1.ss"]' "$T/snes.zip" || fail "states zip"
+# Game details: a Skraper gamelist.xml for a system.
+cat > "$T/gamelist.xml" <<'X'
+<?xml version="1.0"?>
+<gameList>
+  <game><path>./EarthBound (USA).sfc</path><name>EarthBound</name><desc>A boy &amp; his friends.</desc><players>1</players></game>
+  <game><path>./Not Here (USA).sfc</path><name>Not Here</name><genre>Puzzle</genre></game>
+</gameList>
+X
+api --data-binary "@$T/gamelist.xml" "$U/api/details/upload?system=SNES" | grep -q '"games":2' || fail "gamelist upload"
+test -s "$T/sd/spark/meta/SNES.xml" || fail "gamelist not saved"
+api "$U/api/details" | grep -q '"id":"SNES","name":"Super Nintendo","games":2,"matched":1' || fail "details list: $(api "$U/api/details")"
+api --data-binary "@$T/gamelist.xml" "$U/api/details/upload?system=Nope" | grep -q '"ok":false' || fail "unknown system accepted"
+echo '<gameList></gameList>' > "$T/empty.xml"
+api --data-binary "@$T/empty.xml" "$U/api/details/upload?system=NES" | grep -q 'No games with details' || fail "empty list accepted"
+for _ in $(seq 20); do grep -q "SNES: 2 games from gamelist.xml" "$T/spark.log" && break; sleep 0.3; done
+grep -q "SNES: 2 games from gamelist.xml" "$T/spark.log" || fail "Spark didn't read the new gamelist.xml"
+# The count of games with details (from any source) reaches the page.
+for _ in $(seq 20); do api "$U/api/details" | grep -q '{"id":"SNES","name":"Super Nintendo","have":1,"games":12}' && break; sleep 0.3; done
+api "$U/api/details" | grep -q '{"id":"SNES","name":"Super Nintendo","have":1,"games":12}' || fail "details count: $(api "$U/api/details")"
+api --data '{"system":"SNES"}' "$U/api/details/remove" | grep -q '"ok":true' || fail "remove gamelist"
+test ! -e "$T/sd/spark/meta/SNES.xml" || fail "gamelist not removed"
+
 echo "web: passed ($before -> $after games)"

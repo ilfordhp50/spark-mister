@@ -80,7 +80,10 @@ std::string Activity::rel(const std::string& abs_path) const {
 void Activity::add(const Session& s, bool write) {
     sessions_.push_back(s);
     total_ += s.seconds;
-    if (!s.path.empty()) per_game_[s.path] += s.seconds;
+    if (!s.path.empty()) {
+        per_game_[s.path] += s.seconds;
+        if (known_date(s.start)) last_game_[s.path] = std::max(last_game_[s.path], s.start + s.seconds);
+    }
     ++revision_;
     if (!write) return;
     bool fresh = !std::ifstream(dir_ + "/" + kHistory).good();
@@ -128,6 +131,31 @@ void Activity::end() {
 long long Activity::seconds_for(const std::string& abs_path) const {
     auto it = per_game_.find(rel(abs_path));
     return it == per_game_.end() ? 0 : it->second;
+}
+
+long long Activity::last_for(const std::string& abs_path) const {
+    auto it = last_game_.find(rel(abs_path));
+    return it == last_game_.end() ? 0 : it->second;
+}
+
+std::string Activity::when(long long t, long long now) {
+    if (!known_date(t) || !known_date(now)) return "";
+    time_t a = time_t(t), b = time_t(now);
+    struct tm ta {}, tb {};
+    localtime_r(&a, &ta);
+    localtime_r(&b, &tb);
+    // Whole days between the two dates (noon to noon dodges clock changes).
+    ta.tm_hour = tb.tm_hour = 12;
+    ta.tm_min = tb.tm_min = ta.tm_sec = tb.tm_sec = 0;
+    long long days = (long long)(std::difftime(mktime(&tb), mktime(&ta)) / 86400.0 + 0.5);
+    if (days <= 0) return "Today";
+    if (days == 1) return "Yesterday";
+    static const char* wd[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char* mo[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    if (days < 7) return wd[ta.tm_wday];
+    std::string s = std::string(mo[ta.tm_mon]) + " " + std::to_string(ta.tm_mday);
+    if (ta.tm_year != tb.tm_year) s += ", " + std::to_string(1900 + ta.tm_year);
+    return s;
 }
 
 std::string Activity::duration(long long s) {
