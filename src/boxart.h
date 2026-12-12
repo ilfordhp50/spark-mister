@@ -53,6 +53,12 @@ public:
     int downloaded() const { return downloaded_; }
     int missing() const { return missing_; }
     bool downloading() const { return downloading_; }
+    // The game whose art is being fetched now ("" if none) and how many wait.
+    std::string current(int* waiting) const {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        if (waiting) *waiting = int(jobs_.size());
+        return current_;
+    }
     bool offline() const { return offline_; }
     int last_error() const { return last_error_; }  // curl's last failure code, 0 if none
     int from_screenscraper() const { return ss_downloaded_; }
@@ -93,7 +99,8 @@ private:
 
     // Downloads.
     std::thread dl_thread_;
-    std::mutex dl_mu_;
+    mutable std::mutex dl_mu_;
+    std::string current_;
     std::condition_variable dl_cv_;
     std::deque<Job> jobs_;
     std::set<std::string> missing_set_;  // "system/stem" known not to exist

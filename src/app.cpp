@@ -123,6 +123,10 @@ int App::run() {
         }
 
         Screen s = top().screen;
+        if (art_status_shown() && Clock::now() >= next_status_frame_) {
+            next_status_frame_ = Clock::now() + std::chrono::milliseconds(120);
+            dirty_ = true;
+        }
         bool animating = s == Screen::Splash || s == Screen::Launching || s == Screen::Returning ||
                          (s == Screen::PadSetup && pad_held_ >= 0);
         if (s != Screen::InGame && (dirty_ || animating)) {
@@ -1296,6 +1300,7 @@ void App::draw() {
             g_->spinner(kScreenW / 2, 330, 16, since(state_since_), theme::accent);
             break;
     }
+    draw_art_status();
 }
 
 void App::draw_splash() {
@@ -1319,6 +1324,37 @@ void App::draw_help(const std::vector<std::pair<const char*, std::string>>& hint
     g_->rect(0, kHelpY, kScreenW, 1, theme::line);
     int x = 24;
     for (const auto& h : hints) x += g_->button_hint(x, kHelpY + 8, h.first, h.second) + 22;
+    help_end_ = x - 22;
+}
+
+bool App::art_status_shown() {
+    Screen s = top().screen;
+    return settings_.box_art && art_->downloading() &&
+           (s == Screen::Home || s == Screen::Systems || s == Screen::Games || s == Screen::Settings);
+}
+
+void App::draw_art_status() {
+    if (!art_status_shown()) return;
+    int waiting = 0;
+    std::string name = art_->current(&waiting);
+    if (name.empty()) return;
+    const int right = kScreenW - 24, y = kHelpY + 11;
+    int avail = right - (help_end_ + 24);
+    const std::string label = "Box art";
+    int lw = g_->text_width(label, Font::Semi, 15);
+    if (avail < 22 + lw) return;
+    int sep = g_->text_width(" \xC2\xB7 ", Font::Body, 15);
+    int name_max = avail - 22 - lw - sep;
+    int nw = name_max >= 40 ? std::min(g_->text_width(name, Font::Body, 15), name_max) : 0;
+    int x = right - (22 + lw + (nw ? sep + nw : 0));
+    g_->spinner(x + 7, kHelpY + 20, 6, since(started_), theme::accent);
+    x += 22;
+    g_->text(label, Font::Semi, 15, x, y, theme::text_dim);
+    x += lw;
+    if (nw) {
+        g_->text(" \xC2\xB7 ", Font::Body, 15, x, y, theme::text_faint);
+        g_->text(name, Font::Body, 15, x + sep, y, theme::text_faint, Align::Left, name_max);
+    }
 }
 
 void App::draw_home() {
@@ -1403,7 +1439,8 @@ void App::draw_home() {
     }
 
     draw_help({{"A", "Select"}});
-    g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
+    if (!art_status_shown())
+        g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
 }
 
 void App::draw_systems() {
