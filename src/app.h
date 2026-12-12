@@ -9,6 +9,7 @@
 #include "hotkeys.h"
 #include "boxart.h"
 #include "metadata.h"
+#include "wiki.h"
 #include "consoles.h"
 #include "gfx.h"
 #include "library.h"
@@ -143,6 +144,8 @@ private:
     Settings settings_;
     std::unique_ptr<BoxArt> art_;
     std::unique_ptr<Metadata> meta_;
+    std::unique_ptr<Wiki> wiki_;
+    int info_rows_ = 4;  // description lines on screen right now
     std::unique_ptr<WebServer> web_;
     std::unique_ptr<Updater> updater_;
     Activity activity_;
