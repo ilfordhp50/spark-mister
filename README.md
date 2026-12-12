@@ -8,20 +8,32 @@ Spark runs on top of an **unmodified** MiSTer install: it's one small program
 in `/media/fat/spark/` that draws its own 480p screen and asks MiSTer to load
 games. The MiSTer's own menu (F12) is still there in every game.
 
-> Stage 1: home screen, Continue playing, game lists per system, launching,
-> coming back after a game, safe mode. Box art, favorites and themes are next.
-> See [SPARK.md](SPARK.md) for the plan.
+> Stage 1 (tested on a MiSTer): home screen, Continue playing, game lists per
+> system, launching, coming back after a game, safe mode.
+> Stage 2 (in testing): favorites, settings and startup options, controller
+> setup, box art and themes. See [SPARK.md](SPARK.md) for the plan.
 
 ## Screenshots
 
 These are Spark's real 640×480 screens, drawn by the program itself (from a
 pretend SD card). On the MiSTer they're scaled up and shown in 4:3.
 
+No box art had been downloaded yet in these, so games show a coloured tile
+for their system; once art is downloaded it shows in the same places.
+
 | Home | All games |
 | --- | --- |
-| ![Home screen with Continue playing and the four tiles](docs/screenshots/home.png) | ![All games, with a system badge on each game](docs/screenshots/all-games.png) |
+| ![Home screen with Continue playing and the four tiles](docs/screenshots/home.png) | ![All games, with a system badge on each game and a preview of the selected one](docs/screenshots/all-games.png) |
 | **Systems** | **One system** |
-| ![Systems that have games, with counts](docs/screenshots/systems.png) | ![Super Nintendo game list](docs/screenshots/snes.png) |
+| ![Systems that have games, with counts](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
+| **Favorites** | **Settings** |
+| ![The Favorites list](docs/screenshots/favorites.png) | ![Settings: start screen, theme, start at boot, box art, controllers](docs/screenshots/settings.png) |
+| **Controller setup** | **Try it out** |
+| ![Controller setup asking for the B button](docs/screenshots/controller-setup.png) | ![Trying out the new layout, with the pressed button lit](docs/screenshots/controller-try.png) |
+
+**Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
+
+![The home screen in four other themes](docs/screenshots/themes.png)
 
 ## Try it
 
