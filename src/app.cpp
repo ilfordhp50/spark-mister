@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
 
+#include <set>
+#include <ctime>
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -33,7 +35,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Screensaver, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -41,7 +43,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle}},
+    {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::Screensaver}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
@@ -52,7 +54,7 @@ constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki;
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::Screensaver;
 }
 
 // Controller setup asks for these, in this order.
@@ -117,6 +119,7 @@ int App::run() {
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     meta_ = std::make_unique<Metadata>(p_.spark_dir());
     wiki_ = std::make_unique<Wiki>(p_.spark_dir());
+    if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
     art_->set_composed(settings_.art_composed);
@@ -136,7 +139,30 @@ int App::run() {
         }
         for (const ButtonEvent& e : p_.poll()) {
             if (e.button == Button::Quit) running_ = false;
-            else if (e.down) handle(e.button);
+            else if (e.down) {
+                last_input_ = Clock::now();
+                if (saver_on_) {  // any button just wakes the screen
+                    saver_on_ = false;
+                    dirty_ = true;
+                    continue;
+                }
+                handle(e.button);
+            }
+        }
+        {
+            Screen now = top().screen;
+            bool can = settings_.screensaver_min > 0 && now != Screen::InGame && now != Screen::Launching &&
+                       now != Screen::Returning && now != Screen::Splash && now != Screen::PadSetup;
+            if (!can) last_input_ = Clock::now();
+            else if (!saver_on_ &&
+                     Clock::now() - last_input_ >= (saver_after_.count() ? saver_after_
+                                                                           : std::chrono::seconds(60 * settings_.screensaver_min)))
+                saver_start();
+            if (saver_on_ && Clock::now() >= saver_next_) {  // the next game every 15 s
+                ++saver_slide_;
+                saver_next_ = Clock::now() + std::chrono::seconds(15);
+                dirty_ = true;
+            }
         }
         tick();
         {
@@ -622,6 +648,7 @@ void App::handle_list(Button b) {
             v.sel = i;
             v.top = std::max(0, std::min(v.sel, n - kListRows));
             letter_flash_ = L(v.sel);
+            std::fprintf(stderr, "spark: jump to letter %c\n", letter_flash_);
             letter_flash_until_ = Clock::now() + std::chrono::milliseconds(800);
             break;
         }
@@ -829,6 +856,16 @@ void App::handle_settings(Button b) {
             if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
             show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
             break;
+        case SetRow::Screensaver: {
+            static const int opts[] = {0, 3, 5, 10};
+            int cur = 2;
+            for (int k = 0; k < 4; ++k)
+                if (settings_.screensaver_min == opts[k]) cur = k;
+            int step = b == Button::Left ? -1 : 1;
+            settings_.screensaver_min = opts[(cur + step + 4) % 4];
+            settings_.save(p_.spark_dir());
+            break;
+        }
         case SetRow::Wiki:
             settings_.wiki = !settings_.wiki;
             settings_.save(p_.spark_dir());
@@ -1912,6 +1949,7 @@ void App::draw_pad_setup() {
 // ---------------------------------------------------------------------------
 
 void App::draw() {
+    if (saver_on_) return draw_saver();
     g_->clear(theme::bg);
     switch (top().screen) {
         case Screen::Splash: draw_splash(); break;
@@ -2342,6 +2380,7 @@ void App::open_search() {
     if (lib_.games().empty()) return;
     View v(Screen::Search);
     push(v);
+    std::fprintf(stderr, "spark: search\n");
     update_search();
 }
 
@@ -2407,6 +2446,65 @@ void App::handle_search(Button b) {
         default: return;
     }
     search_key_ = r * 10 + c;
+}
+
+// ---- Screensaver ----------------------------------------------------------------
+
+void App::saver_start() {
+    saver_on_ = true;
+    saver_slide_ = 0;
+    saver_next_ = Clock::now() + std::chrono::seconds(15);
+    dirty_ = true;
+    // Recent games and favorites first, then the rest, shuffled: those with box art on the card.
+    saver_games_.clear();
+    if (!settings_.box_art) return;
+    std::vector<int> order;
+    for (int i : lib_.recent()) order.push_back(i);
+    for (int i : lib_.favorites()) order.push_back(i);
+    std::vector<int> rest = lib_.all_sorted();
+    for (size_t i = rest.size(); i > 1; --i) std::swap(rest[i - 1], rest[size_t(std::rand()) % i]);
+    order.insert(order.end(), rest.begin(), rest.end());
+    std::set<int> seen;
+    struct stat st;
+    for (int i : order) {
+        if (saver_games_.size() >= 40) break;
+        if (!seen.insert(i).second) continue;
+        if (stat(art_->file_for(lib_.games()[i]).c_str(), &st) == 0) saver_games_.push_back(i);
+    }
+    std::fprintf(stderr, "spark: screensaver (%zu games with box art)\n", saver_games_.size());
+}
+
+void App::draw_saver() {
+    g_->clear(Color::hex(0x05060C));
+    int n = int(saver_games_.size());
+    if (n == 0) {
+        g_->spark_icon(kScreenW / 2, 210, 48, theme::accent);
+        g_->text("Press any button", Font::Semi, 13, kScreenW / 2, 452, theme::text_faint, Align::Center);
+        return;
+    }
+    // Faded covers in the corners, a little tilted.
+    struct Spot { int x, y, w; double angle; };
+    static const Spot spots[] = {{20, 20, 150, -8}, {480, 18, 130, 6}, {36, 300, 130, 5}, {470, 300, 140, -5}};
+    for (int k = 0; k < 4 && n > 1; ++k) {
+        const Game& g = lib_.games()[saver_games_[(saver_slide_ + 1 + k) % n]];
+        const ArtImage* a = art_->get(p_.renderer(), g);
+        if (!a) continue;
+        int w = spots[k].w, h = w * a->h / std::max(1, a->w);
+        SDL_Rect dst{spots[k].x, spots[k].y, w, h};
+        SDL_SetTextureAlphaMod(a->tex, 80);
+        SDL_RenderCopyEx(p_.renderer(), a->tex, nullptr, &dst, spots[k].angle, nullptr, SDL_FLIP_NONE);
+        SDL_SetTextureAlphaMod(a->tex, 255);
+    }
+    // The game, big, with its name.
+    const Game& gm = lib_.games()[saver_games_[saver_slide_ % n]];
+    if (!art_->get(p_.renderer(), gm)) dirty_ = true;  // still loading: draw again soon
+    draw_art(gm, 170, 96, 300, 214, true);
+    g_->text(gm.title, Font::Heavy, 22, kScreenW / 2, 326, theme::text, Align::Center, 560);
+    std::string sub = Library::systems()[gm.system].name;
+    std::string when = Activity::when(activity_.last_for(gm.path), (long long)std::time(nullptr));
+    if (!when.empty()) sub += " \xC2\xB7 last played " + (when == "Today" ? std::string("today") : when == "Yesterday" ? std::string("yesterday") : when);
+    g_->text(sub, Font::Body, 14, kScreenW / 2, 358, theme::text_dim, Align::Center, 560);
+    g_->text("Press any button", Font::Semi, 13, kScreenW / 2, 452, theme::text_faint, Align::Center);
 }
 
 void App::draw_search() {
@@ -2722,6 +2820,12 @@ void App::draw_settings() {
             case SetRow::Rescan:
                 label = "Rescan games";
                 about = "Look for new or removed games now.";
+                break;
+            case SetRow::Screensaver:
+                label = "Screensaver";
+                value = settings_.screensaver_min ? "After " + std::to_string(settings_.screensaver_min) + " min" : "Off";
+                about = settings_.screensaver_min ? "Your box art, big, when no button is pressed for a while."
+                                                  : "Off: the screen stays as it is.";
                 break;
             case SetRow::Wiki:
                 label = "Descriptions from Wikipedia";

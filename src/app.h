@@ -219,6 +219,15 @@ private:
     void open_info(int game);
     void handle_info(Button b);
     void draw_info();
+    // Screensaver: after a while without a button, big box art.
+    bool saver_on_ = false;
+    std::chrono::seconds saver_after_{0};  // tests: SPARK_SAVER_AFTER seconds instead of the setting
+    Clock::time_point last_input_ = Clock::now();
+    Clock::time_point saver_next_{};
+    std::vector<int> saver_games_;  // games with box art, to show in turn
+    int saver_slide_ = 0;
+    void saver_start();
+    void draw_saver();
     void open_search();
     void handle_search(Button b);
     void draw_search();
