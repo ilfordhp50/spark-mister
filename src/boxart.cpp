@@ -10,6 +10,7 @@
 #define STBI_NO_STDIO_FAILURE_STRINGS
 #include "stb_image.h"
 
+#include <fcntl.h>
 #include <spawn.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -102,6 +103,7 @@ BoxArt::BoxArt(std::string spark_dir)
     const char* base = std::getenv("SPARK_ART_BASE");  // tests point this at local files
     base_url_ = base && *base ? base : "https://thumbnails.libretro.com";
     github_ = !(base && *base);
+    ss_ = std::make_unique<ScreenScraper>(spark_dir_);
     load_missing();
     dec_thread_ = std::thread([this] { decode_loop(); });
 }
@@ -125,6 +127,9 @@ void BoxArt::load_missing() {
     std::string line;
     while (std::getline(f, line))
         if (!line.empty()) missing_set_.insert(line);
+    std::ifstream f2(art_dir_ + "/screenscraper-not-found.txt");
+    while (std::getline(f2, line))
+        if (!line.empty()) ss_missing_set_.insert(line);
 }
 
 std::string BoxArt::key_for(const Game& g) const {
@@ -149,14 +154,20 @@ std::string BoxArt::file_for(const Game& g) const { return art_dir_ + "/" + key_
 
 void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     stop_downloads();
+    ss_->load_account();
+    bool ss_on = ss_->state() == ScreenScraper::State::Checking;
     std::deque<Job> jobs;
     std::set<std::string> seen;
     for (const Game* g : games) {
         const std::string& sid = Library::systems()[g->system].id;
         if (!libretro_system(sid)) continue;
         std::string key = key_for(*g);
-        if (!seen.insert(key).second || missing_set_.count(key) || is_file(art_dir_ + "/" + key + ".png")) continue;
+        if (!seen.insert(key).second || is_file(art_dir_ + "/" + key + ".png")) continue;
+        bool skip_libretro = missing_set_.count(key) > 0;
+        if (skip_libretro && (!ss_on || ss_missing_set_.count(key) || !ScreenScraper::system_number(sid))) continue;
         Job j;
+        j.game = *g;
+        j.skip_libretro = skip_libretro;
         j.system_id = sid;
         j.dir = art_dir_ + "/" + sid;
         j.stem = libretro_name(stem_of(g->path));
@@ -197,26 +208,87 @@ void BoxArt::stop_downloads() {
 
 // Runs curl (it's on every MiSTer). Returns curl's exit code, or -1 if it
 // couldn't be started.
-int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure) {
-    std::vector<std::string> args = {"curl", "-sfL", "--connect-timeout", "8", "--max-time", "30",
+int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure, int* http) {
+    std::vector<std::string> args = {"curl", http ? "-sL" : "-sfL", "--connect-timeout", "8", "--max-time", "30",
                                      "-o",   dest};
     if (insecure) args.push_back("-k");
+    std::string code_file = dest + ".http";
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    if (http) {
+        *http = 0;
+        args.push_back("-w");
+        args.push_back("%{http_code}");
+        posix_spawn_file_actions_addopen(&fa, 1, code_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
     args.push_back(url);
     std::vector<char*> argv;
     for (auto& a : args) argv.push_back(&a[0]);
     argv.push_back(nullptr);
     pid_t pid;
-    if (posix_spawnp(&pid, "curl", nullptr, nullptr, argv.data(), environ) != 0) return -1;
+    int sp = posix_spawnp(&pid, "curl", &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (sp != 0) return -1;
     curl_pid_ = pid;
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
     curl_pid_ = 0;
+    if (http) {
+        std::ifstream f(code_file);
+        f >> *http;
+        std::remove(code_file.c_str());
+    }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std::string& dest) {
+    auto get = [&](const std::string& url, const std::string& to, int* http) {
+        int rc = fetch(url, to, insecure_, http);
+        if ((rc == 60 || rc == 77) && !insecure_) {
+            insecure_ = true;
+            rc = fetch(url, to, true, http);
+        }
+        return rc;
+    };
+    std::string media;
+    std::string key = job.system_id + "/" + job.stem;
+    switch (ss_->find_box(get, tmp, job.system_id, job.game, &media)) {
+        case ScreenScraper::Find::Stop: return false;
+        case ScreenScraper::Find::NotFound:
+            std::ofstream(art_dir_ + "/screenscraper-not-found.txt", std::ios::app) << key << "\n";
+            {
+                std::lock_guard<std::mutex> l(dl_mu_);
+                ss_missing_set_.insert(key);
+            }
+            return false;
+        case ScreenScraper::Find::Found: break;
+    }
+    int http = 0;
+    int rc = get(media, tmp, &http);
+    if (rc == 0 && http == 200 && is_file(tmp) && looks_like_image(tmp) && std::rename(tmp.c_str(), dest.c_str()) == 0) {
+        ++ss_downloaded_;
+        return true;
+    }
+    std::fprintf(stderr, "spark: screenscraper: picture download failed (curl %d, HTTP %d)\n", rc, http);
+    std::remove(tmp.c_str());
+    return false;
 }
 
 void BoxArt::download_loop() {
     int net_failures = 0;
+    if (ss_->state() == ScreenScraper::State::Checking) {
+        auto get = [&](const std::string& url, const std::string& to, int* http) {
+            int rc = fetch(url, to, insecure_, http);
+            if ((rc == 60 || rc == 77) && !insecure_) {
+                insecure_ = true;
+                rc = fetch(url, to, true, http);
+            }
+            return rc;
+        };
+        ss_->check_login(get, art_dir_ + "/login.part");
+        changed_ = true;
+    }
     while (!dl_stop_) {
         if (paused_) {
             std::unique_lock<std::mutex> l(dl_mu_);
@@ -234,7 +306,7 @@ void BoxArt::download_loop() {
         std::string dest = job.dir + "/" + job.stem + ".png";
         std::string tmp = dest + ".part";
         bool got = false, not_found = true;
-        for (size_t i = 0; i < job.names.size() && !dl_stop_; ++i) {
+        for (size_t i = 0; i < job.names.size() && !dl_stop_ && !job.skip_libretro; ++i) {
             std::string url = url_for(job.system_id, job.names[i]);
             int rc = fetch(url, tmp, insecure_);
             if ((rc == 60 || rc == 77) && !insecure_) {
@@ -290,14 +362,17 @@ void BoxArt::download_loop() {
             }
             break;
         }
+        bool libretro_missing = !got && not_found && !job.skip_libretro;
+        if (!got && not_found && !dl_stop_ && ss_->usable()) got = try_screenscraper(job, tmp, dest);
         if (got) {
             net_failures = 0;
             ++downloaded_;
             std::lock_guard<std::mutex> l(dl_mu_);
             fresh_.push_back(job.system_id + "/" + job.stem);
             changed_ = true;
-        } else if (not_found && !dl_stop_) {
-            ++missing_;
+        }
+        if (libretro_missing && !dl_stop_) {
+            if (!got) ++missing_;
             std::string key = job.system_id + "/" + job.stem;
             std::ofstream(art_dir_ + "/not-found.txt", std::ios::app) << key << "\n";
             std::lock_guard<std::mutex> l(dl_mu_);

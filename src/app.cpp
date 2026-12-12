@@ -24,8 +24,8 @@ constexpr double kReturnPause = 0.8;
 
 const char* kTiles[4] = {"All games", "Systems", "Favorites", "Settings"};
 // Settings rows, in order.
-enum class SetRow { StartWith, Theme, BootStart, BoxArt, Controller, ResetPads, Rescan, Exit, About };
-const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::Controller,
+enum class SetRow { StartWith, Theme, BootStart, BoxArt, ScreenScraper, Controller, ResetPads, Rescan, Exit, About };
+const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Controller,
                            SetRow::ResetPads, SetRow::Rescan,    SetRow::Exit,      SetRow::About};
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt;
@@ -518,6 +518,18 @@ void App::handle_settings(Button b) {
             std::fprintf(stderr, "spark: box art %s\n", settings_.box_art ? "on" : "off");
             if (settings_.box_art) start_art_downloads();
             else art_->stop_downloads();
+            break;
+        case SetRow::ScreenScraper:
+            if (b != Button::A) return;
+            if (!settings_.box_art) {
+                show_message("Box art is off", "Turn Box art on first: ScreenScraper only adds pictures.");
+                break;
+            }
+            start_art_downloads();  // reads screenscraper.ini again and signs in
+            if (art_->screenscraper().state() == ScreenScraper::State::NotSetUp)
+                show_message("Add your account",
+                             "Put your ScreenScraper username and password in spark/screenscraper.ini "
+                             "on the SD card, then press A here again.");
             break;
         case SetRow::Controller:
             if (b != Button::A) return;
@@ -1309,6 +1321,47 @@ void App::draw_settings() {
                             (art_->last_error() ? " (network error " + std::to_string(art_->last_error()) + ")" : "") + ".";
                 else about = "Pictures from the libretro thumbnail collection, saved in spark/boxart.";
                 break;
+            case SetRow::ScreenScraper: {
+                label = "ScreenScraper";
+                const ScreenScraper& ss = art_->screenscraper();
+                std::string d = ss.detail();
+                switch (ss.state()) {
+                    case ScreenScraper::State::NotSetUp:
+                        value = "Not set up";
+                        about = "More box art: put your account in spark/screenscraper.ini, then press A.";
+                        break;
+                    case ScreenScraper::State::NoDevKey:
+                        value = "Not available";
+                        about = "This Spark has no ScreenScraper developer key yet.";
+                        break;
+                    case ScreenScraper::State::Checking:
+                        value = "Signing in\xE2\x80\xA6";
+                        about = "Checking your account with ScreenScraper.";
+                        break;
+                    case ScreenScraper::State::SignedIn:
+                        value = ss.user();
+                        about = "Signed in. " + std::to_string(art_->from_screenscraper()) + " pictures from ScreenScraper" +
+                                (d.empty() ? "." : ", " + d + ".");
+                        break;
+                    case ScreenScraper::State::BadLogin:
+                        value = "Login failed";
+                        about = "Check the username and password in spark/screenscraper.ini, then press A.";
+                        break;
+                    case ScreenScraper::State::Closed:
+                        value = "Busy";
+                        about = "ScreenScraper is closed or too busy right now. Press A to try again later.";
+                        break;
+                    case ScreenScraper::State::Quota:
+                        value = "Limit reached";
+                        about = "No more ScreenScraper lookups today" + (d.empty() ? "." : " (" + d + ").");
+                        break;
+                    case ScreenScraper::State::NetError:
+                        value = "Can\xE2\x80\x99t connect";
+                        about = "Couldn\xE2\x80\x99t reach ScreenScraper (" + d + "). Press A to try again.";
+                        break;
+                }
+                break;
+            }
             case SetRow::Controller:
                 label = "Controller setup";
                 value = pad_maps_.empty() ? "Not set up" : plural(int(pad_maps_.size()), "controller", "controllers");
