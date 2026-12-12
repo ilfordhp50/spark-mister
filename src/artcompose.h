@@ -30,8 +30,10 @@ std::string support_for(const std::string& system_id);
 // or "" for none (Arcade).
 std::string region_for(const std::string& system_id, const std::string& file_stem);
 
-// The finished picture, w x h (4:3 suits it), transparent around the pieces.
+// The finished picture, laid out on a w x h canvas (4:3 suits it). With
+// trim, the empty space around the pieces is cut off, so a squarer box
+// doesn't leave a wide empty band at its side.
 Picture compose(const uint8_t* cover_rgba, int cw, int ch, const std::string& support, const std::string& region,
-                int w, int h);
+                int w, int h, bool trim = true);
 
 }  // namespace spark::artcompose

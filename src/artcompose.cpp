@@ -451,7 +451,7 @@ std::string region_for(const std::string& system_id, const std::string& file_ste
 }
 
 Picture compose(const uint8_t* rgba, int cw, int ch, const std::string& support, const std::string& region, int w,
-                int h) {
+                int h, bool trim) {
     Img cover(cw, ch);
     for (size_t i = 0; i < size_t(cw) * ch; ++i) {
         float a = rgba[i * 4 + 3] / 255.f;
@@ -465,16 +465,35 @@ Picture compose(const uint8_t* rgba, int cw, int ch, const std::string& support,
         bool big = support == "disc";
         place(canvas, big ? disc(cover) : cart(cover, support), .99, .99, big ? .60 : .35, big ? .60 : .35, true, true);
     }
-    Picture out;
-    out.w = w;
-    out.h = h;
-    out.rgba.resize(size_t(w) * h * 4);
-    for (size_t i = 0; i < size_t(w) * h; ++i) {
-        float a = std::clamp(canvas.p[i * 4 + 3], 0.f, 1.f);
-        for (int k = 0; k < 3; ++k)
-            out.rgba[i * 4 + k] = a > 0 ? uint8_t(std::clamp(canvas.p[i * 4 + k] / a, 0.f, 1.f) * 255 + 0.5f) : 0;
-        out.rgba[i * 4 + 3] = uint8_t(a * 255 + 0.5f);
+    // What's drawn (ignoring the faint edge of the shadows), plus a little.
+    int x0 = 0, y0 = 0, x1 = w, y1 = h;
+    if (trim) {
+        x0 = w, y0 = h, x1 = 0, y1 = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (canvas.at(x, y)[3] > 0.12f) {
+                    x0 = std::min(x0, x);
+                    y0 = std::min(y0, y);
+                    x1 = std::max(x1, x + 1);
+                    y1 = std::max(y1, y + 1);
+                }
+        if (x1 <= x0 || y1 <= y0) x0 = 0, y0 = 0, x1 = w, y1 = h;
+        const int m = std::max(1, w / 128);
+        x0 = std::max(0, x0 - m), y0 = std::max(0, y0 - m);
+        x1 = std::min(w, x1 + m), y1 = std::min(h, y1 + m);
     }
+    Picture out;
+    out.w = x1 - x0;
+    out.h = y1 - y0;
+    out.rgba.resize(size_t(out.w) * out.h * 4);
+    for (int y = 0; y < out.h; ++y)
+        for (int x = 0; x < out.w; ++x) {
+            const float* c = canvas.at(x0 + x, y0 + y);
+            uint8_t* o = &out.rgba[(size_t(y) * out.w + x) * 4];
+            float a = std::clamp(c[3], 0.f, 1.f);
+            for (int k = 0; k < 3; ++k) o[k] = a > 0 ? uint8_t(std::clamp(c[k] / a, 0.f, 1.f) * 255 + 0.5f) : 0;
+            o[3] = uint8_t(a * 255 + 0.5f);
+        }
     return out;
 }
 
