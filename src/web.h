@@ -77,6 +77,8 @@ public:
     // True once after files were added / the account was changed.
     bool take_library_changed() { return library_changed_.exchange(false); }
     bool take_account_changed() { return account_changed_.exchange(false); }
+    // A gamelist.xml was added or removed: game details need reading again.
+    bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
     std::string last_added() const;
 
@@ -101,6 +103,9 @@ private:
     void handle_art_change(int fd, const std::string& what, const std::string& body);
     void handle_art_upload(int fd, const Request& r, std::string& rest);
     void handle_art_missing(int fd);
+    void handle_details(int fd);
+    void handle_details_upload(int fd, const Request& r, std::string& rest);
+    void handle_details_remove(int fd, const std::string& body);
     bool game_system(const std::string& game, std::string* system_id, std::string* error);
     void send_bytes(int fd, const std::string& type, const std::string& body, int max_age);
     void handle_saves_zip(int fd, const std::string& kind, const std::string& folder);
@@ -116,7 +121,8 @@ private:
     std::string pin_;
     int listen_fd_ = -1, port_ = 0;
     std::thread thread_;
-    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false};
+    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false},
+        details_changed_{false};
     std::atomic<int> added_{0};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below

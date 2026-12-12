@@ -6,6 +6,7 @@
 #include "activity.h"
 #include "hotkeys.h"
 #include "boxart.h"
+#include "metadata.h"
 #include "consoles.h"
 #include "gfx.h"
 #include "library.h"
@@ -42,6 +43,7 @@ enum class Screen {
     Activity,   // play time: this week, most played, by system
     Hotkeys,    // in-game hotkeys: the combos, and changing them
     ArtFinder,  // pick a game's box art from names like it in the collection
+    GameInfo,   // a game's details: picture, facts, description (View::system = the game)
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -121,6 +123,7 @@ private:
     Library lib_;
     Settings settings_;
     std::unique_ptr<BoxArt> art_;
+    std::unique_ptr<Metadata> meta_;
     std::unique_ptr<WebServer> web_;
     std::unique_ptr<Updater> updater_;
     Activity activity_;
@@ -181,6 +184,13 @@ private:
     void draw_hotkeys();
     // Box art finder (View::system = the game).
     void open_art_finder(int game);
+    // Game details (Y on a game).
+    void start_metadata();
+    void open_info(int game);
+    void handle_info(Button b);
+    void draw_info();
+    std::vector<std::string> info_lines_;  // the description, wrapped
+    int info_lines_game_ = -1;
     void handle_art_finder(Button b);
     void draw_art_finder();
     int art_find_rev_ = -1;
