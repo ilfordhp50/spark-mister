@@ -4,6 +4,8 @@
 
 #include "wiki.h"
 
+#include <dirent.h>
+
 #include <signal.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -335,6 +337,38 @@ void Wiki::run() {
         f << job.stem << '\t' << escape(text) << '\n';
         changed_ = true;
     }
+}
+
+void Wiki::retry_missing() {
+    std::lock_guard<std::mutex> l(mu_);
+    DIR* d = opendir(dir_.c_str());
+    if (d) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n.rfind("wiki-", 0) != 0 || n.size() < 9 || n.compare(n.size() - 4, 4, ".tsv") != 0) continue;
+            std::string path = dir_ + "/" + n;
+            std::map<std::string, std::string> keep;  // the last answer for each game
+            {
+                std::ifstream f(path, std::ios::binary);
+                std::string line;
+                while (std::getline(f, line)) {
+                    size_t t = line.find('\t');
+                    if (t == std::string::npos) continue;
+                    keep[line.substr(0, t)] = line.substr(t + 1);
+                }
+            }
+            std::ofstream f(path + ".tmp", std::ios::binary);
+            for (auto& kv : keep)
+                if (!kv.second.empty()) f << kv.first << '\t' << kv.second << '\n';
+            f.close();
+            std::rename((path + ".tmp").c_str(), path.c_str());
+        }
+        closedir(d);
+    }
+    cache_.clear();
+    loaded_.clear();
+    queued_.clear();
+    changed_ = true;
 }
 
 }  // namespace spark

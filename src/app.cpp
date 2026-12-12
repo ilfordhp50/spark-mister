@@ -35,7 +35,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -43,7 +43,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
@@ -914,10 +914,42 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             info_lines_game_ = -1;
             break;
-        case SetRow::Details:
+        case SetRow::Details: {
             if (b != Button::A) return;
-            start_metadata();  // look again now (a failed download, a new gamelist.xml)
+            // Download everything again (libretro's tables, and Wikipedia
+            // for games it had nothing for), and read the gamelist.xml files.
+            std::vector<Metadata::Wanted> w;
+            w.reserve(lib_.games().size());
+            for (const Game& g : lib_.games()) w.push_back({Library::systems()[g.system].id, g.path});
+            meta_->start(std::move(w), true);
+            wiki_->retry_missing();
+            info_lines_game_ = -1;
+            std::fprintf(stderr, "spark: refreshing game details\n");
+            show_message("Refreshing game details",
+                         "Downloading the details for all your systems again.\nWikipedia descriptions missing before are "
+                         "looked up again when you open a game.");
             break;
+        }
+        case SetRow::ArtRefresh: {
+            if (b != Button::A) return;
+            if (!settings_.box_art) {
+                show_message("Box art is off", "Turn on Box art first.");
+                break;
+            }
+            int without = 0;
+            struct stat st;
+            for (const Game& g : lib_.games())
+                if (stat(art_->file_for(g).c_str(), &st) != 0) ++without;
+            art_->forget_missing();
+            start_art_downloads();
+            std::fprintf(stderr, "spark: looking again for box art (%d games without)\n", without);
+            show_message("Looking for missing box art",
+                         without ? "Looking again for " + plural(without, "game", "games") +
+                                       " without box art, including ones not found before.\nWatch the bottom of the "
+                                       "screen to see it working."
+                                 : std::string("Every game already has box art."));
+            break;
+        }
         case SetRow::Exit:
             if (b == Button::A) leave_to_mister();
             break;
@@ -3042,6 +3074,11 @@ void App::draw_settings() {
                 about = settings_.screensaver_min ? "Your box art, big, when no button is pressed for a while."
                                                   : "Off: the screen stays as it is.";
                 break;
+            case SetRow::ArtRefresh:
+                label = "Find missing box art";
+                if (art_->downloading()) value = "Working\xE2\x80\xA6";
+                about = "A: look again for every game without box art, including ones not found before.";
+                break;
             case SetRow::SaverStyle: {
                 label = "Screensaver style";
                 const std::string& st = settings_.saver_style;
@@ -3071,7 +3108,7 @@ void App::draw_settings() {
                                        : "Off: only descriptions from your gamelist.xml files.";
                 break;
             case SetRow::Details: {
-                label = "Game details";
+                label = "Refresh game details";
                 int total = int(lib_.games().size());
                 value = group_digits(details_have_) + " of " + group_digits(total);
                 std::string now = meta_->downloading();
@@ -3082,7 +3119,7 @@ void App::draw_settings() {
                 else if (meta_->failed() > 0)
                     about = "Couldn\xE2\x80\x99t download details for " + plural(meta_->failed(), "system", "systems") +
                             ". Is the MiSTer online? A: try again.";
-                else about = "Games with a year, genre or description. A: look again.";
+                else about = "Games with a year, genre or description. A: download them all again.";
                 break;
             }
             case SetRow::Updates: {

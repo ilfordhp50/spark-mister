@@ -42,6 +42,10 @@ public:
     // yet. Replaces any earlier list. Runs until done or stop_downloads().
     void start_downloads(const std::vector<const Game*>& games);
     void stop_downloads();
+    // Forget which games weren't found (libretro, ScreenScraper, best
+    // guesses), so the next start_downloads asks again. Games set to
+    // "No box art" in the finder stay that way.
+    void forget_missing();
     // While a game runs, downloads wait (the core may be reading the card).
     void set_paused(bool paused) { paused_ = paused; }
 

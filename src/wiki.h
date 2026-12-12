@@ -33,6 +33,8 @@ public:
     void want(const std::string& system_id, const std::string& path, const std::string& title);
     // While a game runs, lookups wait.
     void set_paused(bool p) { paused_ = p; }
+    // Forget "no page found" answers, so those games are looked up again.
+    void retry_missing();
     // True once after a lookup finished (call once a frame).
     bool take_changes() { return changed_.exchange(false); }
 
