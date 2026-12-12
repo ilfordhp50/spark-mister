@@ -35,7 +35,7 @@ namespace spark {
 namespace {
 
 constexpr int kMaxW = 200, kMaxH = 260;  // art is shrunk to fit this
-constexpr size_t kMaxTextures = 48;
+constexpr size_t kMaxTextures = 64;
 constexpr int kComposedW = 256, kComposedH = 192;  // composed art (4:3)
 
 std::string stem_of(const std::string& path) {
@@ -534,7 +534,46 @@ void BoxArt::decode_loop() {
         d.composed = req.composed;
         int w = 0, h = 0, n = 0;
         unsigned char* px = is_file(req.file) ? stbi_load(req.file.c_str(), &w, &h, &n, 4) : nullptr;
-        if (px && w > 0 && h > 0 && req.composed) {
+        if (px && w > 0 && h > 0 && req.backdrop) {
+            // Average the cover into 8x6 blocks, then spread those smoothly
+            // over 160x120, darkened: a soft glow of the cover's colours.
+            constexpr int GW = 8, GH = 6, BW = 160, BH = 120;
+            float grid[GH][GW][3];
+            for (int gy = 0; gy < GH; ++gy)
+                for (int gx = 0; gx < GW; ++gx) {
+                    int x0 = gx * w / GW, x1 = std::max(x0 + 1, (gx + 1) * w / GW);
+                    int y0 = gy * h / GH, y1 = std::max(y0 + 1, (gy + 1) * h / GH);
+                    double acc[3] = {0, 0, 0};
+                    long c = 0;
+                    for (int yy = y0; yy < y1; yy += 2)
+                        for (int xx = x0; xx < x1; xx += 2, ++c)
+                            for (int k = 0; k < 3; ++k) acc[k] += px[(size_t(yy) * w + xx) * 4 + k];
+                    for (int k = 0; k < 3; ++k) grid[gy][gx][k] = float(acc[k] / std::max(1L, c));
+                }
+            d.w = BW;
+            d.h = BH;
+            d.pixels.resize(size_t(BW) * BH);
+            for (int y = 0; y < BH; ++y) {
+                float fy = std::min(float(GH - 1), std::max(0.f, (y + 0.5f) * GH / BH - 0.5f));
+                int y0 = int(fy), y1 = std::min(GH - 1, y0 + 1);
+                float ty = fy - y0;
+                for (int x = 0; x < BW; ++x) {
+                    float fx = std::min(float(GW - 1), std::max(0.f, (x + 0.5f) * GW / BW - 0.5f));
+                    int x0 = int(fx), x1 = std::min(GW - 1, x0 + 1);
+                    float tx = fx - x0;
+                    // Darker towards the edges.
+                    float ex = (x - BW / 2.f) / (BW / 2.f), ey = (y - BH / 2.f) / (BH / 2.f);
+                    float dim = 0.34f * std::max(0.f, 1.f - 0.45f * (ex * ex + ey * ey));
+                    uint32_t c[3];
+                    for (int k = 0; k < 3; ++k) {
+                        float v = (grid[y0][x0][k] * (1 - tx) + grid[y0][x1][k] * tx) * (1 - ty) +
+                                  (grid[y1][x0][k] * (1 - tx) + grid[y1][x1][k] * tx) * ty;
+                        c[k] = uint32_t(std::min(255.f, v * dim + 6));
+                    }
+                    d.pixels[size_t(y) * BW + x] = 0xFF000000u | c[0] << 16 | c[1] << 8 | c[2];
+                }
+            }
+        } else if (px && w > 0 && h > 0 && req.composed) {
             // Shrink big covers first (averaging), then lay out the pieces.
             double s = std::min(1.0, 480.0 / std::max(w, h));
             int sw = std::max(1, int(w * s + 0.5)), sh = std::max(1, int(h * s + 0.5));
@@ -598,6 +637,19 @@ const ArtImage* BoxArt::get(SDL_Renderer* ren, const Game& g) {
     return get_req(std::move(r));
 }
 
+const ArtImage* BoxArt::get_plain(const Game& g) {
+    if (!composed_) return get(nullptr, g);
+    return get_file("plain:" + key_for(g), file_for(g));
+}
+
+const ArtImage* BoxArt::backdrop(const Game& g) {
+    DecReq r;
+    r.key = "bg:" + key_for(g);
+    r.file = file_for(g);
+    r.backdrop = true;
+    return get_req(std::move(r));
+}
+
 const ArtImage* BoxArt::get_file(const std::string& key, const std::string& file) {
     DecReq r;
     r.key = key;
@@ -636,7 +688,8 @@ bool BoxArt::take_changes(SDL_Renderer* ren) {
     }
     for (Decoded& d : done) {
         pending_.erase(d.key);
-        if (d.composed != composed_) continue;  // made before the style changed
+        bool any_style = d.key.rfind("plain:", 0) == 0 || d.key.rfind("bg:", 0) == 0;
+        if (!any_style && d.composed != composed_) continue;  // made before the style changed
         ArtImage img;
         if (!d.pixels.empty()) {
             img.tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, d.w, d.h);

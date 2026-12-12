@@ -56,6 +56,10 @@ void Settings::load(const std::string& spark_dir) {
         } else if (k == "screensaver") {
             screensaver_min = std::atoi(v.c_str());
             if (screensaver_min != 0 && screensaver_min != 3 && screensaver_min != 10) screensaver_min = 5;
+        } else if (k == "saver_style") {
+            if (v == "slideshow" || v == "wall" || v == "clock" || v == "mix") saver_style = v;
+        } else if (k == "saver_games") {
+            if (!v.empty()) saver_games = v;
         } else if (k == "wiki") {
             wiki = v != "off";
         } else if (k == "art_style") {
@@ -80,6 +84,8 @@ void Settings::save(const std::string& spark_dir) const {
       << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "wiki=" << (wiki ? "on" : "off") << "\n"
       << "screensaver=" << screensaver_min << "\n"
+      << "saver_style=" << saver_style << "\n"
+      << "saver_games=" << saver_games << "\n"
       << "systems_view=" << systems_view << "\n"
       << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
