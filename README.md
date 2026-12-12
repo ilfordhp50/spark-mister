@@ -29,7 +29,7 @@ for their system; once art is downloaded it shows in the same places.
 | **Favorites** | **Settings** |
 | ![The Favorites list](docs/screenshots/favorites.png) | ![Settings: start screen, theme, start at boot, box art, controllers](docs/screenshots/settings.png) |
 | **Controller setup** | **Try it out** |
-| ![Controller setup asking for the B button](docs/screenshots/controller-setup.png) | ![Trying out the new layout, with the pressed button lit](docs/screenshots/controller-try.png) |
+| ![Controller setup: the B button lit on a drawing of a controller](docs/screenshots/controller-setup.png) | ![Trying out the new layout, with the pressed button lit](docs/screenshots/controller-try.png) |
 
 **Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
 
