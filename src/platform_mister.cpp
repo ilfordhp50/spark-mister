@@ -285,10 +285,18 @@ public:
             if (last_main_press_ >= p->second - 0.03) {
                 p = raw_presses_.erase(p);  // Main handled it
             } else if (now_t - p->second > 0.15) {
-                if (p->first == BTN_SOUTH || p->first == BTN_EAST) {
-                    std::fprintf(stderr, "spark: key %d had no key from Main -> B\n", p->first);
+                // Pads whose buttons Main doesn't turn into keys (an 8BitDo's B,
+                // for one): A/B -> Back (Main always sends A as Enter when
+                // it sends anything), X/Y -> X and Y.
+                Button fb = Button::None;
+                if (p->first == BTN_SOUTH || p->first == BTN_EAST) fb = Button::B;
+                else if (p->first == BTN_NORTH) fb = Button::X;
+                else if (p->first == BTN_WEST) fb = Button::Y;
+                if (fb != Button::None) {
+                    std::fprintf(stderr, "spark: key %d had no key from Main -> %s\n", p->first,
+                                 fb == Button::B ? "B" : fb == Button::X ? "X" : "Y");
                     flush_log();
-                    out.push_back({Button::B, true, false});
+                    out.push_back({fb, true, false});
                 }
                 p = raw_presses_.erase(p);
             } else {

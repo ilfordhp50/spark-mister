@@ -26,13 +26,14 @@ enum class Screen {
     Home,       // Continue playing + All games / Systems / Favorites / Settings
     Systems,
     Games,      // one system, or all games
-    Favorites,  // Stage 2; a placeholder for now
     Settings,
     Message,    // a friendly error or info card
     Launching,  // "Starting Super Metroid"
     InGame,     // a core is running; Spark sleeps
     Returning,  // "Returning to Spark"
 };
+
+constexpr int kFavoritesList = -2;  // View::system for the Favorites list
 
 struct View {
     View() = default;
@@ -41,7 +42,7 @@ struct View {
     Screen screen = Screen::Home;
     int sel = 0;
     int top = 0;            // first visible row in lists
-    int system = -1;        // Games: which system, -1 = all
+    int system = -1;        // Games: which system, -1 = all, kFavoritesList = favorites
     std::vector<int> items; // Games: game indexes; Systems: system indexes
     std::string title, body;  // Message
 };
@@ -69,6 +70,8 @@ private:
     void pop();
     View& top() { return stack_.back(); }
     void open_games(int system);
+    void open_favorites();
+    void toggle_favorite();
     void open_systems();
     void show_message(const std::string& title, const std::string& body);
     void launch(int game);

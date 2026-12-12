@@ -78,6 +78,14 @@ public:
     void add_recent(const Game& g, const std::string& spark_dir);
     std::vector<int> recent() const;  // indexes into games()
 
+    // Favorites, kept in <spark_dir>/favorites.txt (system id, path).
+    void load_favorites(const std::string& spark_dir);
+    bool is_favorite(const Game& g) const;
+    // Adds or removes g; returns true if it is now a favorite.
+    bool toggle_favorite(const Game& g, const std::string& spark_dir);
+    std::vector<int> favorites() const;  // indexes into games(), by title
+    int favorite_count() const { return int(favorites().size()); }
+
     const std::string& root() const { return root_; }
 
 private:
@@ -89,6 +97,7 @@ private:
     std::vector<Game> pending_;          // written by scan(), taken by apply_scan()
     std::atomic<bool> has_pending_{false};
     std::vector<std::pair<std::string, std::string>> recent_;  // system id, path
+    std::vector<std::pair<std::string, std::string>> favorites_;  // system id, path
     std::atomic<bool> scanning_{false};
     std::atomic<int> found_{0};
 };
