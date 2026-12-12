@@ -70,6 +70,11 @@ public:
     int text_width(const std::string& s, Font f, int size);
     int line_height(Font f, int size);
 
+    // A filled outline (closed polygon, any shape) with a border, drawn at
+    // twice the size and shrunk so the edges are smooth. The caller owns
+    // the texture; it is w x h.
+    SDL_Texture* shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color fill, Color border, float border_w);
+
     // The four-point spark, centred on (cx, cy).
     void spark_icon(int cx, int cy, int size, Color c);
     // An arc spinner; t in seconds.

@@ -129,6 +129,8 @@ private:
     Clock::time_point pad_held_since_;
     std::vector<int> pad_lit_;  // inputs held while trying it out
     std::string pad_note_;      // "That's already A" etc.
+    SDL_Texture* pad_body_ = nullptr;  // the controller drawing's outline
+    unsigned pad_body_key_ = 0;        // the colours it was drawn in
 
     // Launch / return cycle.
     int launching_game_ = -1;
