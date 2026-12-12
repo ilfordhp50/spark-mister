@@ -1272,7 +1272,7 @@ void App::draw_list() {
     if (sys_list) draw_help({{"A", "Open"}, {"B", "Back"}});
     else {
         bool fav = !v.items.empty() && lib_.is_favorite(lib_.games()[v.items[v.sel]]);
-        draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"R", "Page"}});
+        draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"L1/R1", "Page"}});
     }
 }
 
