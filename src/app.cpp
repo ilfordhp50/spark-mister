@@ -168,6 +168,10 @@ void App::tick() {
     View& v = top();
     switch (v.screen) {
         case Screen::Splash:
+            if (!lib_.scanning() && !scan_logged_) {
+                scan_logged_ = true;
+                std::fprintf(stderr, "spark: found %d games in %.1fs\n", int(lib_.games().size()), since(started_));
+            }
             if (!lib_.scanning() && (fast_start_ || since(started_) >= kSplashMin)) {
                 v.screen = Screen::Home;
                 auto recent = lib_.recent();
