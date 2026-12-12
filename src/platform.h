@@ -77,6 +77,8 @@ public:
     // .mgl/.mra/.rbf file Main loads with its load_core command.
     virtual bool launch(const std::string& launch_path, std::string& error) = 0;
     virtual HostState host_state() = 0;
+    // The core MiSTer is running ("SNES"), or "" if unknown.
+    virtual std::string core_name() { return ""; }
     // Take the screen back after a game, once host_state() is Menu again.
     virtual bool reclaim_screen(std::string& error) = 0;
 

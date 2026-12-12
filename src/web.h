@@ -63,6 +63,11 @@ public:
     // The library, for the page's "Your games" list: a JSON array, and for
     // each game (path relative to the root) its box art file, also relative.
     void set_games(std::string json, std::map<std::string, std::string> art_by_path);
+    // Play history for the Activity section (a JSON object).
+    void set_activity(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        activity_json_ = std::move(json);
+    }
 
     // True once after files were added / the account was changed.
     bool take_library_changed() { return library_changed_.exchange(false); }
@@ -105,6 +110,7 @@ private:
     std::condition_variable conn_cv_;
     std::string status_ = "{}", last_added_;
     std::string games_json_ = "[]";
+    std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> pending_;  // token -> original name (file in upload_dir_)
     int next_token_ = 1;

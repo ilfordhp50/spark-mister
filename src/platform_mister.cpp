@@ -352,6 +352,8 @@ public:
         return true;
     }
 
+    std::string core_name() override { return read_line(kCoreName); }
+
     HostState host_state() override {
         std::string core = read_line(kCoreName);
         if (core != last_core_) {

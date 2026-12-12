@@ -59,7 +59,7 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/settings.cpp
-  src/boxart.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp
+  src/boxart.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp
   src/consoles.cpp
   src/platform_headless.cpp
   ${EMBED_CPP}

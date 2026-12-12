@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "activity.h"
 #include "boxart.h"
 #include "consoles.h"
 #include "gfx.h"
@@ -37,6 +38,7 @@ enum class Screen {
     Launching,  // "Starting Super Metroid"
     InGame,     // a core is running; Spark sleeps
     Returning,  // "Returning to Spark"
+    Activity,   // play time: this week, most played, by system
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -99,6 +101,7 @@ private:
     void draw_list();
     void draw_systems();
     void draw_settings();
+    void draw_activity();
     void draw_message();
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
     void draw_header(const std::string& title, const std::string& right);
@@ -113,6 +116,8 @@ private:
     std::unique_ptr<BoxArt> art_;
     std::unique_ptr<WebServer> web_;
     std::unique_ptr<Updater> updater_;
+    Activity activity_;
+    void begin_session();
     Updater::State shown_update_ = Updater::State::Idle;
     void confirm(int what);
     void restart_spark();
@@ -121,6 +126,7 @@ private:
     bool rescan_wanted_ = false;
     const Game* web_games_data_ = nullptr;  // the games() the page's list was made from
     size_t web_games_n_ = 0;
+    int web_activity_rev_ = -1;
     void start_web();
     void update_web();  // once a frame
     ConsolePictures consoles_;
