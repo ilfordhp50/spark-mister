@@ -113,6 +113,8 @@ jobs:
         run: tools/test-screenscraper.sh build/desktop/spark
       - name: Upload page
         run: tools/test-web.sh build/desktop/spark
+      - name: Play history
+        run: tools/test-activity.sh build/desktop/spark
       - name: Updates (pretend release)
         run: tools/test-updates.sh build/desktop/spark
       - name: Screenshots

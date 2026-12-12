@@ -4,6 +4,8 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <cstdlib>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -25,7 +27,9 @@ constexpr double kSplashMin = 1.5;      // seconds the splash stays up (safe-mod
 constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a core
 constexpr double kReturnPause = 0.8;
 
-const char* kTiles[4] = {"All games", "Systems", "Favorites", "Settings"};
+// Home tiles: three on top, two wider ones below.
+const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
+constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
 enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
 const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
@@ -83,6 +87,7 @@ int App::run() {
 
     lib_.load_recent(p_.spark_dir());
     lib_.load_favorites(p_.spark_dir());
+    activity_.load(p_.spark_dir(), p_.root);
     settings_.load(p_.spark_dir());
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
@@ -240,6 +245,29 @@ void App::launch(int game) {
     state_since_ = next_host_check_ = Clock::now();
 }
 
+// A core is running a game: Spark's own launch, or one from MiSTer's menu
+// (then only the core is known).
+void App::begin_session() {
+    if (launching_game_ >= 0) {
+        const Game& g = lib_.games()[launching_game_];
+        activity_.begin(Library::systems()[g.system].id, g.path, g.title);
+        return;
+    }
+    std::string core = p_.core_name();
+    std::string lower;
+    for (char c : core) lower += char(std::tolower((unsigned char)c));
+    for (const System& s : Library::systems()) {
+        std::string base = s.rbf.substr(s.rbf.find_last_of('/') + 1), b;
+        for (char c : base) b += char(std::tolower((unsigned char)c));
+        if (!b.empty() && b == lower) {
+            activity_.begin(s.id, "", s.name + " (from MiSTer's menu)");
+            return;
+        }
+    }
+    activity_.begin(core.empty() ? "core:?" : "core:" + core, "",
+                    core.empty() ? "A game from MiSTer's menu" : core + " (from MiSTer's menu)");
+}
+
 void App::leave_to_mister() {
     p_.exit_to_mister_menu();
     running_ = false;
@@ -254,7 +282,7 @@ void App::tick() {
     // Take a finished scan, but only where no list of games is on screen
     // (lists hold indexes into games()).
     Screen s = v.screen;
-    if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings ||
+    if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings || s == Screen::Activity ||
                              s == Screen::Message)) {
         bool first = !scan_logged_;
         bool changed = lib_.apply_scan();
@@ -288,12 +316,14 @@ void App::tick() {
             break;
 
         case Screen::InGame: {
+            activity_.tick();
             if (Clock::now() < next_host_check_) break;
             next_host_check_ = Clock::now() + std::chrono::milliseconds(500);
             HostState h = p_.host_state();
             if (game_phase_ == 0) {
                 if (h == HostState::Game) {
                     game_phase_ = 1;
+                    begin_session();
                 } else if (launching_game_ >= 0 && since(state_since_) > kCoreStartTimeout) {
                     // Main never left the menu: the load failed.
                     std::string err;
@@ -303,6 +333,7 @@ void App::tick() {
                                  "MiSTer didn't load the core. Check that the core and any BIOS files are installed.");
                 }
             } else if (h == HostState::Menu && game_phase_ == 1) {
+                activity_.end();
                 std::string err;
                 if (!p_.reclaim_screen(err)) {
                     std::fprintf(stderr, "spark: couldn't take the screen back: %s\n", err.c_str());
@@ -351,6 +382,7 @@ void App::tick() {
                 push(View{Screen::InGame});
                 game_phase_ = 1;
                 state_since_ = Clock::now();
+                begin_session();
             }
             break;
         }
@@ -372,6 +404,9 @@ void App::handle(Button b) {
         case Screen::Systems:
         case Screen::Games: handle_list(b); break;
         case Screen::Settings: handle_settings(b); break;
+        case Screen::Activity:
+            if (b == Button::B) pop();
+            break;
         case Screen::PadSetup:
             // Only keyboards get here while a controller is being set up.
             if (b == Button::B) {
@@ -401,26 +436,27 @@ void App::handle_home(Button b) {
         switch (b) {
             case Button::Left: home_card_ = std::max(0, home_card_ - 1); break;
             case Button::Right: home_card_ = std::min(cards - 1, home_card_ + 1); break;
-            case Button::Down: home_area_ = 1; home_tile_ = std::min(1, home_card_ * 2 / 3); break;
+            case Button::Down: home_area_ = 1; home_tile_ = std::min(2, home_card_); break;
             case Button::A: launch(recent[home_card_]); break;
             default: break;
         }
         return;
     }
     switch (b) {
-        case Button::Left: if (home_tile_ % 2 == 1) --home_tile_; break;
-        case Button::Right: if (home_tile_ % 2 == 0) ++home_tile_; break;
+        case Button::Left: if (home_tile_ != 0 && home_tile_ != 3) --home_tile_; break;
+        case Button::Right: if (home_tile_ != 2 && home_tile_ != 4) ++home_tile_; break;
         case Button::Up:
-            if (home_tile_ >= 2) home_tile_ -= 2;
-            else if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_ == 0 ? 0 : cards - 1); }
+            if (home_tile_ >= 3) home_tile_ = home_tile_ == 3 ? 0 : 1;
+            else if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_); }
             break;
-        case Button::Down: if (home_tile_ < 2) home_tile_ += 2; break;
+        case Button::Down: if (home_tile_ < 3) home_tile_ = home_tile_ == 0 ? 3 : 4; break;
         case Button::A:
             switch (home_tile_) {
-                case 0: open_games(-1); break;
-                case 1: open_systems(); break;
-                case 2: open_favorites(); break;
-                case 3: push(View{Screen::Settings}); break;
+                case kTileAll: open_games(-1); break;
+                case kTileSystems: open_systems(); break;
+                case kTileActivity: push(View{Screen::Activity}); break;
+                case kTileFavorites: open_favorites(); break;
+                case kTileSettings: push(View{Screen::Settings}); break;
             }
             break;
         default: break;
@@ -722,6 +758,36 @@ void App::update_web() {
         }
         json += "]";
         web_->set_games(std::move(json), std::move(art));
+    }
+    if (activity_.revision() != web_activity_rev_) {
+        web_activity_rev_ = activity_.revision();
+        auto js = [](const std::string& s) {
+            std::string o = "\"";
+            for (unsigned char c : s) {
+                if (c == '"' || c == '\\') o += '\\';
+                if (c >= 0x20) o += char(c);
+            }
+            return o + "\"";
+        };
+        std::string json = "{\"sessions\":[";
+        bool first = true;
+        for (const Session& s : activity_.sessions()) {
+            if (!first) json += ",";
+            first = false;
+            json += "[" + std::to_string(s.start) + "," + std::to_string(s.seconds) + "," + js(s.system) + "," +
+                    js(s.path) + "," + js(s.title) + "]";
+        }
+        json += "],\"systems\":{";
+        first = true;
+        for (const System& s : Library::systems()) {
+            char col[8];
+            std::snprintf(col, sizeof col, "#%06X", s.color);
+            if (!first) json += ",";
+            first = false;
+            json += js(s.id) + ":{\"name\":" + js(s.name) + ",\"color\":\"" + col + "\"}";
+        }
+        json += "}}";
+        web_->set_activity(std::move(json));
     }
     if (web_->running()) {
         std::string ip = local_address();
@@ -1210,6 +1276,7 @@ void App::draw() {
         case Screen::Systems:
         case Screen::Games: draw_list(); break;
         case Screen::Settings: draw_settings(); break;
+        case Screen::Activity: draw_activity(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
@@ -1284,41 +1351,50 @@ void App::draw_home() {
         g_->text(sys.name, Font::Body, 16, x + 14, cy + 136, theme::text_dim, Align::Left, cw - 28);
     }
 
-    // The four tiles.
-    const int tw = 282, th = 60, ty = 294;
-    for (int i = 0; i < 4; ++i) {
-        int x = 28 + (i % 2) * (tw + 20), y = ty + (i / 2) * (th + 14);
+    // The tiles: three on top, two wider ones below.
+    const int th = 60, ty = 294, tgap = 14;
+    for (int i = 0; i < 5; ++i) {
+        bool top_row = i < 3;
+        int tw = top_row ? (584 - 2 * tgap) / 3 : (584 - tgap) / 2;
+        int x = 28 + (top_row ? i : i - 3) * (tw + tgap), y = top_row ? ty : ty + th + tgap;
         bool focus = home_area_ == 1 && home_tile_ == i;
         if (focus) g_->round_frame(x - 5, y - 5, tw + 10, th + 10, 16, 3, theme::accent);
         g_->round_rect(x, y, tw, th, 12, focus ? theme::panel_hi : theme::panel);
 
         // Little icons, drawn rather than loaded.
-        int ix = x + 18, iy = y + 16;
+        int ix = x + 16, iy = y + 16;
         Color ic = focus ? theme::accent : theme::text_dim;
         switch (i) {
-            case 0:
+            case kTileAll:
                 for (int k = 0; k < 3; ++k) g_->round_rect(ix, iy + 3 + k * 9, 28, 5, 2, ic);
                 break;
-            case 1:
+            case kTileSystems:
                 for (int k = 0; k < 4; ++k) g_->round_rect(ix + (k % 2) * 15, iy + (k / 2) * 15, 12, 12, 3, ic);
                 break;
-            case 2: g_->spark_icon(ix + 14, iy + 14, 30, ic); break;
-            case 3:
+            case kTileActivity:
+                for (int k = 0; k < 4; ++k) {
+                    int h = 8 + ((k * 7 + 3) % 4) * 6;
+                    g_->round_rect(ix + k * 7 + 1, iy + 28 - h, 5, h, 2, ic);
+                }
+                break;
+            case kTileFavorites: g_->spark_icon(ix + 14, iy + 14, 30, ic); break;
+            case kTileSettings:
                 g_->round_frame(ix + 3, iy + 3, 22, 22, 11, 5, ic);
                 g_->round_rect(ix + 11, iy + 11, 6, 6, 3, ic);
                 break;
         }
-        g_->text(kTiles[i], Font::Semi, 21, x + 62, y + (th - g_->line_height(Font::Semi, 21)) / 2, theme::text);
+        int tx = x + 58;
+        int lw = g_->text(kTiles[i], Font::Semi, 21, tx, y + (th - g_->line_height(Font::Semi, 21)) / 2, theme::text);
         std::string right;
-        if (i == 0) right = std::to_string(lib_.games().size());
-        if (i == 1) {
+        if (i == kTileAll) right = std::to_string(lib_.games().size());
+        if (i == kTileSystems) {
             int n = 0;
             for (int s = 0; s < int(Library::systems().size()); ++s) n += lib_.count_for(s) > 0;
             right = std::to_string(n);
         }
-        if (i == 2 && lib_.favorite_count() > 0) right = std::to_string(lib_.favorite_count());
-        if (!right.empty())
-            g_->text(right, Font::Semi, 17, x + tw - 18, y + (th - g_->line_height(Font::Semi, 17)) / 2,
+        if (i == kTileFavorites && lib_.favorite_count() > 0) right = std::to_string(lib_.favorite_count());
+        if (!right.empty() && tx + lw + 12 + g_->text_width(right, Font::Semi, 17) <= x + tw - 16)
+            g_->text(right, Font::Semi, 17, x + tw - 16, y + (th - g_->line_height(Font::Semi, 17)) / 2,
                      theme::text_faint, Align::Right);
     }
 
@@ -1402,7 +1478,11 @@ void App::draw_list() {
             g_->round_rect(px + 37, py + 70, 100, 130, 10, Color::hex(s.color));
             g_->text(s.short_name, Font::Pixel, 26, px + pw / 2, py + 120, Color::hex(0x0D0E1A, 200), Align::Center);
         }
-        g_->text(s.name, Font::Semi, 15, px + pw / 2, py + ph - 42, theme::text_dim, Align::Center, pw - 16);
+        long long played = activity_.seconds_for(gm.path);
+        g_->text(s.name, Font::Semi, 15, px + pw / 2, py + ph - (played ? 50 : 42), theme::text_dim, Align::Center, pw - 16);
+        if (played)
+            g_->text(Activity::duration(played) + " played", Font::Body, 14, px + pw / 2, py + ph - 28, theme::text_faint,
+                     Align::Center, pw - 16);
     }
 
     for (int row = 0; row < kListRows && v.top + row < int(v.items.size()); ++row) {
@@ -1685,6 +1765,126 @@ void App::draw_center_status(const std::string& kicker, const std::string& title
     g_->text(kicker, Font::Semi, 17, kScreenW / 2, 196, theme::accent, Align::Center, 560);
     g_->text(title, Font::Heavy, 30, kScreenW / 2, 224, theme::text, Align::Center, 580);
     if (!sub.empty()) g_->text(sub, Font::Body, 18, kScreenW / 2, 276, theme::text_dim, Align::Center, 580);
+}
+
+
+// ---------------------------------------------------------------------------
+// Activity: play time from spark/activity.tsv.
+// ---------------------------------------------------------------------------
+
+void App::draw_activity() {
+    const auto& sessions = activity_.sessions();
+    draw_header("Activity", plural(int(sessions.size()), "session", "sessions"));
+    const auto& systems = Library::systems();
+
+    if (sessions.empty()) {
+        g_->round_rect(28, 80, 584, 200, 14, theme::panel);
+        g_->text("Nothing played yet", Font::Semi, 22, kScreenW / 2, 140, theme::text, Align::Center);
+        g_->text("Play time shows up here after you play a game.", Font::Body, 17, kScreenW / 2, 176,
+                 theme::text_dim, Align::Center);
+        g_->text("More on the upload page, under Activity.", Font::Body, 16, kScreenW / 2, 204,
+                 theme::text_faint, Align::Center);
+        draw_help({{"B", "Back"}});
+        return;
+    }
+
+    // Days, in local time.
+    time_t now = time(nullptr);
+    struct tm today{};
+    localtime_r(&now, &today);
+    today.tm_hour = today.tm_min = today.tm_sec = 0;
+    long long midnight = (long long)mktime(&today);
+    auto day_of = [&](long long t) -> int {  // 0 = today, 1 = yesterday, ...; -1 if unknown/future
+        if (!Activity::known_date(t) || t >= midnight + 86400) return -1;
+        return t >= midnight ? 0 : int((midnight - t + 86399) / 86400);
+    };
+
+    long long week = 0, days[7] = {};
+    std::map<std::string, long long> per_game, per_system;
+    std::map<std::string, std::string> titles, game_system;
+    for (const Session& s : sessions) {
+        int d = day_of(s.start);
+        if (d >= 0 && d < 7) {
+            week += s.seconds;
+            days[d] += s.seconds;
+        }
+        std::string key = s.path.empty() ? "@" + s.title : s.path;
+        per_game[key] += s.seconds;
+        titles[key] = s.title;
+        game_system[key] = s.system;
+        per_system[s.system] += s.seconds;
+    }
+
+    // Three numbers across the top.
+    struct Stat { const char* label; std::string value; };
+    Stat stats[3] = {{"This week", Activity::duration(week)},
+                     {"All time", Activity::duration(activity_.total_seconds())},
+                     {"Games played", std::to_string(per_game.size())}};
+    for (int i = 0; i < 3; ++i) {
+        int x = 28 + i * 198, w = 188;
+        g_->round_rect(x, 66, w, 66, 12, theme::panel);
+        g_->text(stats[i].label, Font::Body, 15, x + 14, 74, theme::text_dim);
+        g_->text(stats[i].value, Font::Heavy, 22, x + 14, 96, i == 0 ? theme::accent : theme::text, Align::Left,
+                 w - 28);
+    }
+
+    auto system_of = [&](const std::string& id) -> const System* {
+        for (const System& s : systems)
+            if (s.id == id) return &s;
+        return nullptr;
+    };
+
+    // Most played (left).
+    g_->text("Most played", Font::Semi, 17, 28, 146, theme::text_dim);
+    std::vector<std::pair<long long, std::string>> top;
+    for (const auto& kv : per_game) top.push_back({kv.second, kv.first});
+    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    long long top_max = top.empty() ? 1 : std::max(1LL, top[0].first);
+    for (int i = 0; i < std::min<int>(6, int(top.size())); ++i) {
+        int y = 172 + i * 43;
+        const System* sys = system_of(game_system[top[i].second]);
+        Color c = sys ? Color::hex(sys->color) : theme::text_faint;
+        g_->round_rect(28, y + 4, 6, 30, 3, c);
+        g_->text(titles[top[i].second], Font::Semi, 17, 44, y, theme::text, Align::Left, 230);
+        g_->text(Activity::duration(top[i].first), Font::Body, 15, 344, y + 2, theme::text_dim, Align::Right);
+        int bw = std::max(4, int(296 * top[i].first / top_max));
+        g_->round_rect(44, y + 26, 300, 6, 3, theme::panel);
+        g_->round_rect(44, y + 26, bw, 6, 3, c);
+    }
+
+    // Last 7 days (right, top).
+    const int rx = 372, rw = 240;
+    g_->text("Last 7 days", Font::Semi, 17, rx, 146, theme::text_dim);
+    g_->round_rect(rx, 172, rw, 118, 12, theme::panel);
+    long long dmax = 1;
+    for (long long d : days) dmax = std::max(dmax, d);
+    static const char* kDay[7] = {"S", "M", "T", "W", "T", "F", "S"};
+    for (int i = 0; i < 7; ++i) {
+        int d = 6 - i;  // oldest on the left
+        int bx = rx + 14 + i * 32, bh = days[d] ? std::max(4, int(70 * days[d] / dmax)) : 2;
+        g_->round_rect(bx, 172 + 82 - bh, 20, bh, 4, d == 0 ? theme::accent : theme::text_faint);
+        int wd = (today.tm_wday - d + 7) % 7;
+        g_->text(kDay[wd], Font::Semi, 14, bx + 10, 172 + 90, d == 0 ? theme::text : theme::text_dim, Align::Center);
+    }
+
+    // By system (right, bottom).
+    g_->text("By system", Font::Semi, 17, rx, 302, theme::text_dim);
+    std::vector<std::pair<long long, std::string>> bys;
+    for (const auto& kv : per_system) bys.push_back({kv.second, kv.first});
+    std::sort(bys.begin(), bys.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    long long total = std::max(1LL, activity_.total_seconds());
+    for (int i = 0; i < std::min<int>(4, int(bys.size())); ++i) {
+        int y = 328 + i * 26;
+        const System* sys = system_of(bys[i].second);
+        std::string name = sys ? sys->name : bys[i].second.rfind("core:", 0) == 0 ? bys[i].second.substr(5) : bys[i].second;
+        g_->round_rect(rx, y + 4, 12, 12, 3, sys ? Color::hex(sys->color) : theme::text_faint);
+        g_->text(name, Font::Body, 16, rx + 20, y, theme::text, Align::Left, 150);
+        g_->text(std::to_string(int(100 * bys[i].first / total + 0.5)) + "%", Font::Semi, 15, rx + rw, y + 1,
+                 theme::text_dim, Align::Right);
+    }
+
+    draw_help({{"B", "Back"}});
+    g_->text("More on the upload page", Font::Body, 15, kScreenW - 24, kHelpY + 11, theme::text_faint, Align::Right);
 }
 
 }  // namespace spark

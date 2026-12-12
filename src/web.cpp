@@ -698,6 +698,15 @@ void WebServer::serve(int fd) {
         handle_saves_zip(fd, query_param(r.query, "kind"), query_param(r.query, "folder"));
         return;
     }
+    if (r.method == "GET" && r.path == "/api/activity") {
+        std::string json;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            json = activity_json_;
+        }
+        reply(fd, 200, "{\"ok\":true,\"activity\":" + json + "}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/games") {
         std::string json;
         {

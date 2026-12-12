@@ -103,6 +103,27 @@
   .kind.state { background: #23304a; color: #8fc8ff; }
   .zips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   .zips a { text-decoration: none; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 560px) { .stats { grid-template-columns: 1fr 1fr; } }
+  .stat { background: var(--panel-hi); border-radius: 12px; padding: 10px 12px; }
+  .stat .k { font-size: 13px; color: var(--dim); }
+  .stat .v { font-size: 22px; font-weight: 800; }
+  .stat .v.hot { color: var(--accent); }
+  h3 { font-size: 15px; color: var(--dim); font-weight: 600; margin: 18px 0 8px; }
+  .heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); gap: 3px; overflow-x: auto; padding-bottom: 4px; }
+  .heat i { width: 13px; height: 13px; border-radius: 3px; background: var(--panel-hi); display: block; }
+  .heat-legend { display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--faint); margin-top: 6px; }
+  .heat-legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  .rows .r { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .rows .r .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rows .r .n small { margin-left: 6px; }
+  .rows .r .h { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 14px; }
+  .rows .r .b { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--panel-hi); overflow: hidden; }
+  .rows .r .b div { height: 100%; border-radius: 3px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 7px; vertical-align: 0; }
+  .range { display: flex; gap: 6px; flex-wrap: wrap; }
+  .range button { padding: 6px 12px; font-size: 14px; }
+  .range button:not(.on) { background: var(--panel-hi); color: var(--text); }
 </style>
 </head>
 <body>
@@ -150,6 +171,35 @@
         <span class="what" id="bulk-what"></span>
         <button class="danger" id="bulk-remove">Remove selected</button>
         <button class="ghost" id="bulk-clear">Clear</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Activity</h2>
+      <p class="sub" id="a-sub">Your play time on this MiSTer.</p>
+      <div id="a-empty" class="note hidden">Nothing played yet. Play time shows up here after you play a game.</div>
+      <div id="a-body">
+        <div class="range" id="a-range">
+          <button data-d="7">7 days</button><button data-d="30" class="on">30 days</button>
+          <button data-d="365">Year</button><button data-d="0">All time</button>
+        </div>
+        <div class="stats" style="margin-top:12px">
+          <div class="stat"><div class="k">Play time</div><div class="v hot" id="a-time">–</div></div>
+          <div class="stat"><div class="k">Sessions</div><div class="v" id="a-sessions">–</div></div>
+          <div class="stat"><div class="k">Games</div><div class="v" id="a-games">–</div></div>
+          <div class="stat"><div class="k">Longest session</div><div class="v" id="a-long">–</div></div>
+        </div>
+        <h3>Every day, last 6 months</h3>
+        <div class="heat" id="a-heat"></div>
+        <div class="heat-legend">Less <i style="background:var(--panel-hi)"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More
+          <span style="margin-left:auto" id="a-heat-total"></span></div>
+        <h3>Most played</h3>
+        <div class="rows" id="a-top"></div>
+        <h3>By system</h3>
+        <div class="rows" id="a-sys"></div>
+        <h3>Recent sessions</h3>
+        <div class="rows" id="a-recent"></div>
+        <div class="zips"><button class="ghost" id="a-csv">Download history (.csv)</button></div>
       </div>
     </section>
 
@@ -269,6 +319,7 @@ function refresh() {
     $("foot").textContent = "Spark " + s.version;
     if (s.spark && s.spark.games !== shownCount) { shownCount = s.spark.games; loadGames(); }
     if (!savesLoaded) { savesLoaded = true; loadSaves(); }
+    loadActivity();
   }).catch((e) => { if (e.message !== "pin") $("meta").textContent = "Can't reach Spark: " + e.message; });
 }
 
@@ -695,6 +746,128 @@ function showSaves() {
   zt.classList.toggle("hidden", !nT);
 }
 $("s-search").addEventListener("input", showSaves);
+
+// ---- activity ----
+let act = null, actDays = 30, actRev = "";
+const heatColors = ["#4a3a1c", "#8a6424", "#c98a2e", "#ffb547"];
+document.querySelectorAll(".heat-legend i[class^=l]").forEach((i) => { i.style.background = heatColors[+i.className[1] - 1]; });
+function hm(s) {
+  if (s < 60) return s ? "<1 min" : "0 min";
+  if (s < 3600) return Math.round(s / 60) + " min";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return s < 36000 ? h + " h" + (m ? " " + m + " min" : "") : Math.round(s / 3600) + " h";
+}
+function loadActivity() {
+  return api("/api/activity").then((j) => {
+    const rev = j.activity.sessions.length + ":" + (j.activity.sessions.at(-1) || [0])[0];
+    if (rev === actRev) return;
+    actRev = rev;
+    act = j.activity;
+    showActivity();
+  }).catch(() => {});
+}
+function sysInfo(id) {
+  if (act.systems[id]) return act.systems[id];
+  return {name: id.startsWith("core:") ? id.slice(5) : id, color: "#6b7192"};
+}
+function rows(el, list, max) {
+  el.innerHTML = "";
+  for (const it of list) {
+    const r = document.createElement("div");
+    r.className = "r";
+    r.innerHTML = '<div class="n"><span class="dot"></span><span class="t"></span><small></small></div><div class="h"></div>' +
+                  (max ? '<div class="b"><div></div></div>' : "");
+    r.querySelector(".dot").style.background = it.color;
+    r.querySelector(".t").textContent = it.name;
+    r.querySelector("small").textContent = it.sub || "";
+    r.querySelector(".h").textContent = it.right;
+    if (max) {
+      const b = r.querySelector(".b div");
+      b.style.width = Math.max(1, 100 * it.value / max) + "%";
+      b.style.background = it.color;
+    }
+    el.appendChild(r);
+  }
+  if (!list.length) el.innerHTML = '<p class="note">Nothing in this time range.</p>';
+}
+function showActivity() {
+  const all = act.sessions;
+  $("a-empty").classList.toggle("hidden", all.length > 0);
+  $("a-body").classList.toggle("hidden", !all.length);
+  if (!all.length) return;
+  const now = Date.now() / 1000, known = (t) => t >= 1577836800;
+  const from = actDays ? now - actDays * 86400 : -Infinity;
+  const ss = all.filter((s) => actDays ? known(s[0]) && s[0] >= from : true);
+  const total = ss.reduce((a, s) => a + s[1], 0);
+  const games = new Map(), systems = new Map();
+  for (const s of ss) {
+    const key = s[3] || "@" + s[4];
+    const g = games.get(key) || {name: s[4], sys: s[2], value: 0, n: 0, last: 0};
+    g.value += s[1]; g.n++; g.last = Math.max(g.last, s[0]);
+    games.set(key, g);
+    systems.set(s[2], (systems.get(s[2]) || 0) + s[1]);
+  }
+  $("a-time").textContent = hm(total);
+  $("a-sessions").textContent = ss.length.toLocaleString();
+  $("a-games").textContent = games.size.toLocaleString();
+  $("a-long").textContent = ss.length ? hm(Math.max(...ss.map((s) => s[1]))) : "–";
+  $("a-sub").textContent = "Your play time on this MiSTer: " + hm(all.reduce((a, s) => a + s[1], 0)) + " in all, since " +
+    new Date(Math.min(...all.filter((s) => known(s[0])).map((s) => s[0]), now) * 1000)
+      .toLocaleDateString([], {month: "long", day: "numeric", year: "numeric"}) + ".";
+
+  const top = [...games.values()].sort((a, b) => b.value - a.value).slice(0, 10);
+  rows($("a-top"), top.map((g) => ({name: g.name, sub: sysInfo(g.sys).name + " · " + g.n + (g.n === 1 ? " session" : " sessions"),
+                                    right: hm(g.value), value: g.value, color: sysInfo(g.sys).color})), top.length ? top[0].value : 1);
+  const bys = [...systems.entries()].sort((a, b) => b[1] - a[1]);
+  rows($("a-sys"), bys.map(([id, v]) => ({name: sysInfo(id).name, sub: Math.round(100 * v / Math.max(1, total)) + "%",
+                                          right: hm(v), value: v, color: sysInfo(id).color})), bys.length ? bys[0][1] : 1);
+  const recent = [...all].sort((a, b) => b[0] - a[0]).slice(0, 15);
+  rows($("a-recent"), recent.map((s) => ({name: s[4], sub: known(s[0]) ? when(s[0]) : "date unknown",
+                                          right: hm(s[1]), color: sysInfo(s[2]).color})), 0);
+
+  // Heat map: 26 weeks, columns are weeks (Sunday at the top), always all sessions.
+  const perDay = new Map();
+  const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+  for (const s of all) if (known(s[0])) { const k = dayKey(new Date(s[0] * 1000)); perDay.set(k, (perDay.get(k) || 0) + s[1]); }
+  const heat = $("a-heat");
+  heat.innerHTML = "";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const start = new Date(today); start.setDate(start.getDate() - start.getDay() - 25 * 7);
+  let sum = 0;
+  for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+    const v = perDay.get(dayKey(d)) || 0;
+    sum += v;
+    const i = document.createElement("i");
+    if (v) i.style.background = heatColors[v < 1800 ? 0 : v < 3600 ? 1 : v < 7200 ? 2 : 3];
+    i.title = d.toLocaleDateString([], {weekday: "short", month: "short", day: "numeric"}) + ": " + hm(v);
+    heat.appendChild(i);
+  }
+  $("a-heat-total").textContent = hm(sum) + " in 6 months";
+  heat.scrollLeft = heat.scrollWidth;
+}
+$("a-range").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  actDays = +b.dataset.d;
+  document.querySelectorAll("#a-range button").forEach((x) => x.classList.toggle("on", x === b));
+  if (act) showActivity();
+});
+$("a-csv").onclick = () => {
+  if (!act) return;
+  const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+  const lines = ["date,start,minutes,system,game,path"];
+  for (const s of [...act.sessions].sort((a, b) => a[0] - b[0])) {
+    const d = new Date(s[0] * 1000);
+    const ok = s[0] >= 1577836800;
+    lines.push([ok ? d.toISOString().slice(0, 10) : "", ok ? d.toTimeString().slice(0, 5) : "", (s[1] / 60).toFixed(1),
+                q(sysInfo(s[2]).name), q(s[4]), q(s[3])].join(","));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], {type: "text/csv"}));
+  a.download = "mister-play-history.csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 $("s-system").addEventListener("change", showSaves);
 
 if (pin) refresh(); else showPin();
