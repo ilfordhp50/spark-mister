@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <deque>
+
 #include "activity.h"
 #include "hotkeys.h"
 #include "boxart.h"
@@ -120,6 +122,17 @@ private:
     void draw_art_status();       // "Box art · Super Metroid" at the right of the help bar
     int help_end_ = 0;            // where the last draw_help's hints ended
     Clock::time_point next_status_frame_{};
+    // Network activity (Settings > Network): bytes a second in and out, the
+    // last minute, read from /proc/net/dev once a second.
+    struct NetRate {
+        double rx = 0, tx = 0;
+    };
+    std::deque<NetRate> net_history_;
+    long long net_rx_ = -1, net_tx_ = -1;  // totals at the last reading
+    std::string net_iface_;
+    Clock::time_point net_at_{};
+    void sample_net();
+    void draw_net_panel(int x, int y, int w, int h);
 
     double since(Clock::time_point t) const;
 
