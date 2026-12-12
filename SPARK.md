@@ -39,6 +39,7 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 
 ### Stage 2 status (Dec 2026)
 - Favorites: X (or Y: Main sends a pad's top button as Tab on some pads) on a game toggles it; a small spark marks it in lists; Favorites tile shows the count and opens the list; `spark/favorites.txt` (system id, path).
+- Settings screen (rows with values, ‹ › to change): When Spark starts (Home / All games / Favorites / Last game played), Start Spark at boot (edits `linux/user-startup.sh` like the script), Rescan, Exit, About. Choices in `spark/settings.ini` (unknown keys kept).
 
 ### Stage 1 status (Dec 2026)
 Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan: `docs/testing-stage1.md`.

@@ -1,0 +1,89 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "settings.h"
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+namespace spark {
+
+namespace {
+const char* kBootLine = "[ -x /media/fat/spark/spark_boot.sh ] && /media/fat/spark/spark_boot.sh # Spark";
+
+std::string trim(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+bool write_atomic(const std::string& path, const std::string& text) {
+    std::string tmp = path + ".new";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        f << text;
+        if (!f) return false;
+    }
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) return false;
+    sync();
+    return true;
+}
+}  // namespace
+
+void Settings::load(const std::string& spark_dir) {
+    std::ifstream f(spark_dir + "/settings.ini");
+    std::string line;
+    extra_.clear();
+    while (std::getline(f, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+        if (k == "start_with") {
+            if (v == "home" || v == "library" || v == "favorites" || v == "resume") start_with = v;
+        } else if (k == "theme") {
+            theme = v;
+        } else if (k == "box_art") {
+            box_art = v != "0" && v != "off";
+        } else {
+            extra_ += line + "\n";
+        }
+    }
+}
+
+void Settings::save(const std::string& spark_dir) const {
+    mkdir(spark_dir.c_str(), 0755);
+    std::ostringstream s;
+    s << "start_with=" << start_with << "\n"
+      << "theme=" << theme << "\n"
+      << "box_art=" << (box_art ? 1 : 0) << "\n"
+      << extra_;
+    write_atomic(spark_dir + "/settings.ini", s.str());
+}
+
+bool boot_start_enabled(const std::string& root) {
+    std::ifstream f(root + "/linux/user-startup.sh");
+    std::string line;
+    while (std::getline(f, line))
+        if (line.find("spark_boot.sh") != std::string::npos && trim(line)[0] != '#') return true;
+    return false;
+}
+
+bool set_boot_start(const std::string& root, bool on) {
+    std::string path = root + "/linux/user-startup.sh";
+    std::ifstream f(path);
+    std::string text, line;
+    bool existed = bool(f);
+    while (std::getline(f, line))
+        if (line.find("spark_boot.sh") == std::string::npos) text += line + "\n";
+    if (!existed) text = "#!/bin/sh\n\n";
+    if (on) text += std::string(kBootLine) + "\n";
+    mkdir((root + "/linux").c_str(), 0755);
+    bool ok = write_atomic(path, text);
+    if (ok) chmod(path.c_str(), 0755);
+    return ok;
+}
+
+}  // namespace spark
