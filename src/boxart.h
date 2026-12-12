@@ -8,6 +8,7 @@
 #pragma once
 
 #include "library.h"
+#include "screenscraper.h"
 
 #include <SDL.h>
 
@@ -16,6 +17,7 @@
 #include <deque>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -53,6 +55,9 @@ public:
     bool downloading() const { return downloading_; }
     bool offline() const { return offline_; }
     int last_error() const { return last_error_; }  // curl's last failure code, 0 if none
+    int from_screenscraper() const { return ss_downloaded_; }
+    // The ScreenScraper account (read again by every start_downloads).
+    const ScreenScraper& screenscraper() const { return *ss_; }
 
     // Exposed for tests: how libretro names a file, and its URL.
     static std::string libretro_name(const std::string& stem);
@@ -62,6 +67,8 @@ private:
     struct Job {
         std::string system_id, dir, stem;
         std::vector<std::string> names;  // libretro names to try, best first
+        Game game;
+        bool skip_libretro = false;  // libretro is known not to have it: ScreenScraper only
     };
     struct Decoded {
         std::string key;
@@ -73,7 +80,9 @@ private:
     std::string key_for(const Game& g) const;
     void download_loop();
     void decode_loop();
-    int fetch(const std::string& url, const std::string& dest, bool insecure);
+    // http: if given, HTTP errors aren't failures and *http gets the status.
+    int fetch(const std::string& url, const std::string& dest, bool insecure, int* http = nullptr);
+    bool try_screenscraper(const Job& job, const std::string& tmp, const std::string& dest);
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;
@@ -86,6 +95,9 @@ private:
     std::condition_variable dl_cv_;
     std::deque<Job> jobs_;
     std::set<std::string> missing_set_;  // "system/stem" known not to exist
+    std::set<std::string> ss_missing_set_;  // ...and not on ScreenScraper either
+    std::unique_ptr<ScreenScraper> ss_;
+    std::atomic<int> ss_downloaded_{0};
     std::atomic<bool> dl_stop_{false}, paused_{false}, downloading_{false}, offline_{false};
     std::atomic<int> downloaded_{0}, missing_{0}, last_error_{0};
     int logged_ = 0;

@@ -51,7 +51,7 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/settings.cpp
-  src/boxart.cpp
+  src/boxart.cpp src/screenscraper.cpp
   src/consoles.cpp
   src/platform_headless.cpp
   ${EMBED_CPP}
@@ -122,6 +122,13 @@ endif()
 target_include_directories(spark PRIVATE src)
 target_include_directories(spark SYSTEM PRIVATE third_party/stb)
 target_compile_definitions(spark PRIVATE SPARK_VERSION="${PROJECT_VERSION}")
+# ScreenScraper developer key for Spark (box art). Leave empty in public
+# source; CI passes it from repository secrets.
+set(SPARK_SS_DEVID "" CACHE STRING "ScreenScraper developer id")
+set(SPARK_SS_DEVPASSWORD "" CACHE STRING "ScreenScraper developer password")
+if(SPARK_SS_DEVID)
+  target_compile_definitions(spark PRIVATE SPARK_SS_DEVID="${SPARK_SS_DEVID}" SPARK_SS_DEVPASSWORD="${SPARK_SS_DEVPASSWORD}")
+endif()
 target_compile_options(spark PRIVATE -Wall -Wextra)
 find_package(Threads REQUIRED)
 target_link_libraries(spark PRIVATE Threads::Threads)

@@ -23,9 +23,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends g++-arm-linux-gnueabihf qemu-user zip
 
       - name: Build
+        env:
+          # ScreenScraper developer key for Spark, if the repository has one.
+          SS_DEVID: ${{ secrets.SS_DEVID }}
+          SS_DEVPASSWORD: ${{ secrets.SS_DEVPASSWORD }}
         run: |
           cmake -S . -B build/mister -DSPARK_PLATFORM=mister \
-                -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
+                -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake \
+                -DSPARK_SS_DEVID="$SS_DEVID" -DSPARK_SS_DEVPASSWORD="$SS_DEVPASSWORD"
           cmake --build build/mister -j"$(nproc)"
           file build/mister/spark
 
@@ -104,6 +109,8 @@ jobs:
         run: |
           cmake -S . -B build/desktop -DSPARK_PLATFORM=desktop
           cmake --build build/desktop -j"$(nproc)"
+      - name: ScreenScraper (pretend server)
+        run: tools/test-screenscraper.sh build/desktop/spark
       - name: Screenshots
         run: |
           tools/make-fake-sd.sh "$RUNNER_TEMP/sd"

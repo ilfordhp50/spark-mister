@@ -6,7 +6,7 @@ wait_log "found .* games" 40
 sleep 3
 press down; press right; press enter   # Settings tile
 sleep 1
-press down; press down; press down; press down; press enter   # Controller setup (5th row)
+press down; press down; press down; press down; press down; press enter   # Controller setup (6th row)
 sleep 1
 shot 01-setup
 press hat 0 -1; press hat 0 1; press hat -1 0; press hat 1 0   # Up Down Left Right
