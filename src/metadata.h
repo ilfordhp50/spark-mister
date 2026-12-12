@@ -58,6 +58,13 @@ public:
     // True once after new details have arrived (call once a frame).
     bool take_changes() { return changed_.exchange(false); }
     bool busy() const { return busy_; }
+    // The system whose tables are downloading right now ("" if none).
+    std::string downloading() const {
+        std::lock_guard<std::mutex> l(mu_);
+        return downloading_;
+    }
+    // Systems whose tables couldn't be downloaded (and none were saved).
+    int failed() const { return failed_; }
 
     // ---- Parsing, public for tests ----
     // An EmulationStation gamelist.xml: file stem (from <path>) -> details.
@@ -86,6 +93,8 @@ private:
     mutable std::mutex mu_;
     std::map<std::string, Table> libretro_;   // system id -> table
     std::map<std::string, Table> gamelists_;  // system id -> table
+    std::string downloading_;                 // under mu_
+    std::atomic<int> failed_{0};
     std::thread thread_;
     std::atomic<unsigned> gen_{0};
     std::atomic<bool> paused_{false}, changed_{false}, busy_{false}, insecure_{false};
