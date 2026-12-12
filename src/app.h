@@ -171,6 +171,13 @@ private:
     // Home focus: area 0 = Continue playing row, 1 = the four tiles.
     int home_area_ = 1;
     int home_card_ = 0;
+    // A focused card whose name doesn't fit scrolls it: since when, and whether it's moving.
+    int marquee_key_ = -1;
+    Clock::time_point marquee_since_{};
+    bool marquee_ = false;
+    char letter_flash_ = 0;                // L2/R2 jumped to this letter...
+    Clock::time_point letter_flash_until_{};  // ...shown big until then
+    Clock::time_point next_marquee_frame_{};
     int home_tile_ = 0;
 
     // Controller setup.
