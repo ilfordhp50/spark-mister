@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
@@ -82,6 +83,13 @@ private:
     void handle_place(int fd, const std::string& body);
     void handle_account(int fd, const std::string& body);
     void handle_remove(int fd, const std::string& body);
+    void handle_saves(int fd);
+    void handle_file(int fd, const std::string& rel);
+    void handle_saves_zip(int fd, const std::string& kind, const std::string& folder);
+    void handle_speed_down(int fd, long long bytes);
+    void handle_speed_up(int fd, const Request& r, std::string& rest);
+    std::string net_json() const;
+    void sample_net();
     bool remove_game(const std::string& rel, std::vector<std::string>* removed, std::string* error);
     std::string status_json() const;
     void load_pin();
@@ -100,6 +108,14 @@ private:
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> pending_;  // token -> original name (file in upload_dir_)
     int next_token_ = 1;
+    // Network activity: the MiSTer's bytes in/out per second, last minute.
+    struct Rate { double rx = 0, tx = 0; };
+    std::deque<Rate> net_history_;
+    long long net_rx_ = -1, net_tx_ = -1, net_at_ms_ = 0;
+    std::string net_iface_;
+    struct Transfer { std::string name; long long done = 0, total = 0, start_ms = 0; };
+    std::map<int, Transfer> transfers_;  // uploads in progress
+    int next_transfer_ = 1;
     int bad_pins_ = 0;
     long long locked_until_ = 0;
 };

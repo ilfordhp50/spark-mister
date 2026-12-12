@@ -89,4 +89,37 @@ test -e "$T/sd/games/SNES/F-Zero (USA).sfc" && fail "bulk remove left a game"
 for _ in $(seq 30); do n=$(count); [ "$n" -le $((after - 4)) ] && break; sleep 0.5; done
 [ "$n" -le $((after - 4)) ] || fail "library not rescanned after removing ($after -> $n)"
 grep -q "secret\|password=pw" "$T/spark.log" && fail "password in the log"
+# Network activity and speed test
+sleep 2.2
+api "$U/api/net" | python3 -c '
+import json,sys
+n=json.load(sys.stdin)
+assert n["ok"] and "rx" in n and "tx" in n and isinstance(n["history"],list) and len(n["history"])>=1, n' || fail "net"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/net")" = 401 ] || fail "net without PIN"
+[ "$(api "$U/api/speed?bytes=3000000" | wc -c)" = 3000000 ] || fail "speed down"
+head -c 2000000 /dev/zero > "$T/blob"
+api --data-binary "@$T/blob" "$U/api/speed" | grep -q '"bytes":2000000' || fail "speed up"
+# Saves and save states
+mkdir -p "$T/sd/saves/SNES" "$T/sd/savestates/SNES" "$T/sd/saves/PSX"
+printf 'save-one' > "$T/sd/saves/SNES/EarthBound (USA).sav"
+printf 'state-two-bytes' > "$T/sd/savestates/SNES/EarthBound (USA)_1.ss"
+printf 'card' > "$T/sd/saves/PSX/Crash.sav"
+api "$U/api/saves" | python3 -c '
+import json,sys
+p=sorted(f["path"] for f in json.load(sys.stdin)["files"])
+assert p==["saves/PSX/Crash.sav","saves/SNES/EarthBound (USA).sav","savestates/SNES/EarthBound (USA)_1.ss"], p' || fail "saves list"
+[ "$(curl -s "$U/api/file?pin=4321&path=saves%2FSNES%2FEarthBound%20(USA).sav")" = save-one ] || fail "save download"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/file?path=saves%2FPSX%2FCrash.sav")" = 401 ] || fail "save without PIN"
+for bad in "games%2FNES%2FMega%20Man%202%20(USA).nes" "saves%2F..%2Fspark%2Fweb.ini" "spark%2Fweb.ini"; do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/file?pin=4321&path=$bad")" = 404 ] || fail "served $bad"
+done
+curl -s -o "$T/all.zip" "$U/api/saves.zip?pin=4321&kind=saves" || fail "zip"
+python3 - "$T/all.zip" <<'P' || fail "saves zip"
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
+assert sorted(z.namelist()) == ["saves/PSX/Crash.sav", "saves/SNES/EarthBound (USA).sav"], z.namelist()
+assert z.read("saves/SNES/EarthBound (USA).sav") == b"save-one"
+P
+curl -s -o "$T/snes.zip" "$U/api/saves.zip?pin=4321&kind=savestates&folder=SNES"
+python3 -c 'import sys,zipfile;assert zipfile.ZipFile(sys.argv[1]).namelist()==["savestates/SNES/EarthBound (USA)_1.ss"]' "$T/snes.zip" || fail "states zip"
 echo "web: passed ($before -> $after games)"

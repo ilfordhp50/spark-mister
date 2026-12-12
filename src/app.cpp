@@ -750,7 +750,11 @@ void App::update_web() {
     };
     std::string user = ss.state() == ScreenScraper::State::NotSetUp ? "" : ss.user();
     web_->set_status("{\"games\":" + std::to_string(lib_.games().size()) + ",\"screenscraper\":{\"text\":" + q(ss_text) +
-                     ",\"user\":" + q(user) + "}}");
+                     ",\"user\":" + q(user) + "}" +
+                     (art_ ? ",\"art\":{\"active\":" + std::string(art_->downloading() && settings_.box_art ? "true" : "false") +
+                                 ",\"found\":" + std::to_string(art_->downloaded()) + "}"
+                           : std::string()) +
+                     "}");
 }
 
 void App::start_art_downloads() {
