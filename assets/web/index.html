@@ -27,7 +27,7 @@
   .drop strong { color: var(--text); display: block; font-size: 17px; margin-bottom: 4px; }
   button, .btn { background: var(--accent); color: #1a1205; border: 0; border-radius: 9px; padding: 9px 16px;
                  font: inherit; font-weight: 700; cursor: pointer; }
-  button.ghost { background: var(--panel-hi); color: var(--text); }
+  button.ghost, a.ghost-a { background: var(--panel-hi); color: var(--text); }
   button:disabled { opacity: .5; cursor: default; }
   input[type=text], input[type=password], select {
     width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
@@ -78,6 +78,31 @@
   .confirm span { font-size: 14px; color: var(--text); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  .speeds { display: flex; gap: 12px; }
+  .speed { flex: 1; background: var(--panel-hi); border-radius: 12px; padding: 12px 14px; }
+  .speed .k { font-size: 13px; color: var(--dim); }
+  .speed .v { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .speed .v small { font-size: 14px; font-weight: 600; color: var(--dim); }
+  .down { color: #6fc3ff; } .up { color: var(--accent); }
+  canvas#net-graph { width: 100%; height: 90px; display: block; margin-top: 12px;
+                     background: var(--bg); border-radius: 10px; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  ul.activity li { display: flex; gap: 10px; padding: 7px 2px; border-top: 1px solid var(--line); font-size: 14px; }
+  ul.activity li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.activity li .s { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .test { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .test .r { font-size: 14px; color: var(--dim); }
+  .test .r b { color: var(--text); }
+  li.save { display: flex; gap: 10px; align-items: center; padding: 8px 4px; border-top: 1px solid var(--line); }
+  li.save .info { flex: 1; min-width: 0; }
+  li.save .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li.save small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li.save a { color: var(--accent); font-weight: 700; text-decoration: none; font-size: 14px; white-space: nowrap; }
+  .kind { font-size: 12px; padding: 1px 7px; border-radius: 6px; background: var(--line); color: var(--dim); margin-right: 6px; }
+  .kind.state { background: #23304a; color: #8fc8ff; }
+  .zips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .zips a { text-decoration: none; }
 </style>
 </head>
 <body>
@@ -129,6 +154,40 @@
     </section>
 
     <section>
+      <h2>Saves and save states</h2>
+      <p class="sub">Back up your progress. Saves are the games' own saves; save states are the
+        snapshots MiSTer makes from its menu.</p>
+      <div class="tools">
+        <input id="s-search" type="text" placeholder="Search" autocomplete="off">
+        <select id="s-system"><option value="">All systems</option></select>
+      </div>
+      <ul id="s-list"></ul>
+      <p class="note" id="s-more"></p>
+      <div class="zips">
+        <a class="btn" id="zip-saves" href="#">Download all saves (.zip)</a>
+        <a class="btn ghost-a" id="zip-states" href="#">Download all save states (.zip)</a>
+      </div>
+    </section>
+
+    <section>
+      <h2>Network</h2>
+      <p class="sub" id="net-sub">The MiSTer's network connection, live.</p>
+      <div class="speeds">
+        <div class="speed"><div class="k">↓ Download</div><div class="v down" id="net-rx">–</div></div>
+        <div class="speed"><div class="k">↑ Upload</div><div class="v up" id="net-tx">–</div></div>
+      </div>
+      <canvas id="net-graph"></canvas>
+      <div class="legend"><span><i style="background:#6fc3ff"></i>Download</span>
+        <span><i style="background:var(--accent)"></i>Upload</span><span style="margin-left:auto">Last minute</span></div>
+      <h2 style="margin-top:16px">Now</h2>
+      <ul class="activity" id="net-now"></ul>
+      <div class="test">
+        <button class="ghost" id="speed-go">Test speed</button>
+        <span class="r" id="speed-r">Between this device and the MiSTer.</span>
+      </div>
+    </section>
+
+    <section>
       <h2>BIOS files</h2>
       <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
       <table id="bios"></table>
@@ -156,6 +215,7 @@ const $ = (id) => document.getElementById(id);
 let pin = localStorage.getItem("spark-pin") || "";
 let status = null;
 let shownCount = -1;
+let savesLoaded = false;
 
 function api(path, opts = {}) {
   opts.headers = Object.assign({"X-Spark-Pin": pin}, opts.headers || {});
@@ -208,6 +268,7 @@ function refresh() {
     if (ss.user && !$("ss-user").value) $("ss-user").value = ss.user;
     $("foot").textContent = "Spark " + s.version;
     if (s.spark && s.spark.games !== shownCount) { shownCount = s.spark.games; loadGames(); }
+    if (!savesLoaded) { savesLoaded = true; loadSaves(); }
   }).catch((e) => { if (e.message !== "pin") $("meta").textContent = "Can't reach Spark: " + e.message; });
 }
 
@@ -252,10 +313,15 @@ function next() {
   xhr.setRequestHeader("X-Spark-Pin", pin);
   xhr.setRequestHeader("X-Spark-Name", encodeURIComponent(item.file.name));
   const bar = item.li.querySelector(".bar div");
+  const started = performance.now();
   xhr.upload.onprogress = (e) => {
     if (!e.lengthComputable) return;
     bar.style.width = (100 * e.loaded / e.total) + "%";
-    setState(item, Math.floor(100 * e.loaded / e.total) + "%");
+    const secs = (performance.now() - started) / 1000;
+    const bps = secs > 0.5 ? e.loaded / secs : 0;
+    let t = Math.floor(100 * e.loaded / e.total) + "%";
+    if (bps > 0 && e.loaded < e.total) t += " · " + rate(bps) + " · " + left((e.total - e.loaded) / bps);
+    setState(item, t);
   };
   xhr.onload = () => {
     let j = {};
@@ -469,8 +535,172 @@ $("ss-save").onclick = () => {
     .catch((e) => { $("ss-msg").textContent = e.message; $("ss-msg").className = "msg missing"; });
 };
 
+// ---- network ----
+function rate(bps) {
+  const b = bps * 8;
+  if (b >= 1e6) return (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " Mb/s";
+  if (b >= 1e3) return Math.round(b / 1e3) + " kb/s";
+  return Math.round(b) + " b/s";
+}
+function rateHtml(bps) {
+  const r = rate(bps).split(" ");
+  return r[0] + " <small>" + r[1] + "</small>";
+}
+function left(s) {
+  if (s < 60) return Math.max(1, Math.round(s)) + " s left";
+  if (s < 3600) return Math.round(s / 60) + " min left";
+  return (s / 3600).toFixed(1) + " h left";
+}
+function size(n) {
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + " GB";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + " MB";
+  if (n >= 1e3) return Math.round(n / 1e3) + " KB";
+  return n + " B";
+}
+function drawGraph(hist) {
+  const c = $("net-graph"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  let max = 1;
+  for (const p of hist) max = Math.max(max, p[0], p[1]);
+  const step = w / 59, pad = 6;
+  const line = (i, color) => {
+    if (hist.length < 2) return;
+    g.beginPath();
+    hist.forEach((p, k) => {
+      const x = w - (hist.length - 1 - k) * step;
+      const y = h - pad - (h - 2 * pad) * p[i] / max;
+      k ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+  };
+  line(0, "#6fc3ff");
+  line(1, getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#ffb547");
+  g.fillStyle = "#6b7192"; g.font = "11px system-ui";
+  g.fillText("peak " + rate(max), 8, 14);
+}
+function netTick() {
+  if ($("app").classList.contains("hidden") || document.hidden) return;
+  api("/api/net").then((n) => {
+    $("net-rx").innerHTML = rateHtml(n.rx);
+    $("net-tx").innerHTML = rateHtml(n.tx);
+    $("net-sub").textContent = "The MiSTer's network connection, live" + (n.iface ? " (" + n.iface + ")." : ".");
+    drawGraph(n.history || []);
+    const ul = $("net-now");
+    ul.innerHTML = "";
+    const add = (name, state) => {
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="n"></span><span class="s"></span>';
+      li.querySelector(".n").textContent = name;
+      li.querySelector(".s").textContent = state;
+      ul.appendChild(li);
+    };
+    for (const u of n.uploads || []) {
+      let s = (u.total > 0 ? Math.floor(100 * u.done / u.total) + "% · " : "") + rate(u.bps);
+      if (u.bps > 0 && u.total > u.done) s += " · " + left((u.total - u.done) / u.bps);
+      add("Receiving " + u.name, s);
+    }
+    const sp = n.spark || {};
+    if (sp.art && sp.art.active) add("Downloading box art", (sp.art.found || 0).toLocaleString() + " found so far");
+    if (n.busy) add("A game is running", "box art and uploads wait until you quit");
+    if (!ul.children.length) add("Nothing right now", "");
+  }).catch(() => {});
+}
+$("speed-go").onclick = async () => {
+  const btn = $("speed-go"), r = $("speed-r");
+  btn.disabled = true;
+  try {
+    r.textContent = "Testing download…";
+    const bytes = 16 * 1024 * 1024;
+    let t0 = performance.now();
+    const resp = await fetch("/api/speed?bytes=" + bytes, {headers: {"X-Spark-Pin": pin}, cache: "no-store"});
+    if (!resp.ok) throw new Error("Error " + resp.status);
+    await resp.arrayBuffer();
+    const down = bytes / ((performance.now() - t0) / 1000);
+    r.innerHTML = "↓ <b>" + rate(down) + "</b> · testing upload…";
+    const body = new Uint8Array(8 * 1024 * 1024);
+    t0 = performance.now();
+    await api("/api/speed", {method: "POST", body});
+    const up = body.length / ((performance.now() - t0) / 1000);
+    r.innerHTML = "↓ <b>" + rate(down) + "</b> to this device · ↑ <b>" + rate(up) + "</b> to the MiSTer";
+  } catch (e) {
+    r.textContent = "The test didn't finish: " + e.message;
+  }
+  btn.disabled = false;
+};
+
+// ---- saves ----
+let saves = [];
+function loadSaves() {
+  return api("/api/saves").then((j) => {
+    saves = j.files.map((f) => {
+      const parts = f.path.split("/");
+      return Object.assign(f, {kind: parts[0], folder: parts.length > 2 ? parts[1] : "", name: parts[parts.length - 1]});
+    });
+    saves.sort((a, b) => b.time - a.time);
+    const sel = $("s-system"), cur = sel.value;
+    const folders = [...new Set(saves.map((s) => s.folder).filter(Boolean))].sort();
+    sel.innerHTML = '<option value="">All systems</option>' + folders.map((f) => "<option></option>").join("");
+    folders.forEach((f, i) => { sel.options[i + 1].value = f; sel.options[i + 1].textContent = f; });
+    sel.value = folders.includes(cur) ? cur : "";
+    showSaves();
+  }).catch(() => {});
+}
+function when(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? "Today"
+    : new Date(now - 864e5).toDateString() === d.toDateString() ? "Yesterday"
+    : d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? {month: "short", day: "numeric"}
+                                                                     : {month: "short", day: "numeric", year: "numeric"});
+  return day + " " + d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+}
+function fileUrl(path) { return "/api/file?pin=" + encodeURIComponent(pin) + "&path=" + encodeURIComponent(path); }
+function showSaves() {
+  const q = $("s-search").value.trim().toLowerCase(), folder = $("s-system").value;
+  const hits = saves.filter((s) => (!folder || s.folder === folder) && (!q || s.name.toLowerCase().includes(q)));
+  const ul = $("s-list");
+  ul.innerHTML = "";
+  for (const s of hits.slice(0, 100)) {
+    const li = document.createElement("li");
+    li.className = "save";
+    li.innerHTML = '<div class="info"><div class="t"></div><small></small></div><a>Download</a>';
+    li.querySelector(".t").textContent = s.name;
+    const k = document.createElement("span");
+    k.className = "kind" + (s.kind === "savestates" ? " state" : "");
+    k.textContent = s.kind === "savestates" ? "State" : "Save";
+    const sm = li.querySelector("small");
+    sm.appendChild(k);
+    sm.appendChild(document.createTextNode((s.folder ? s.folder + " · " : "") +
+      when(s.time) + " · " + size(s.size)));
+    const a = li.querySelector("a");
+    a.href = fileUrl(s.path);
+    a.setAttribute("download", s.name);
+    ul.appendChild(li);
+  }
+  $("s-more").textContent = !saves.length ? "No saves yet. They appear here once you've saved in a game."
+    : hits.length > 100 ? "Showing the newest 100 of " + hits.length + ". Search to find others."
+    : hits.length ? "" : "No saves match.";
+  const zip = (kind) => "/api/saves.zip?pin=" + encodeURIComponent(pin) + "&kind=" + kind +
+                        (folder ? "&folder=" + encodeURIComponent(folder) : "");
+  const nS = saves.filter((s) => s.kind === "saves" && (!folder || s.folder === folder)).length;
+  const nT = saves.filter((s) => s.kind === "savestates" && (!folder || s.folder === folder)).length;
+  const zs = $("zip-saves"), zt = $("zip-states");
+  zs.href = zip("saves"); zt.href = zip("savestates");
+  zs.textContent = "Download " + (folder ? folder + " " : "all ") + "saves (" + nS + ")";
+  zt.textContent = "Download " + (folder ? folder + " " : "all ") + "save states (" + nT + ")";
+  zs.classList.toggle("hidden", !nS);
+  zt.classList.toggle("hidden", !nT);
+}
+$("s-search").addEventListener("input", showSaves);
+$("s-system").addEventListener("change", showSaves);
+
 if (pin) refresh(); else showPin();
 setInterval(() => { if (!uploading && !$("app").classList.contains("hidden")) refresh(); }, 10000);
+setInterval(netTick, 1000);
+setInterval(() => { if (!$("app").classList.contains("hidden")) loadSaves(); }, 30000);
 </script>
 </body>
 </html>

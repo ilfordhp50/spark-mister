@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <random>
 #include <set>
@@ -483,6 +484,7 @@ std::string WebServer::last_added() const {
 
 void WebServer::accept_loop() {
     while (!stop_) {
+        sample_net();
         pollfd p{listen_fd_, POLLIN, 0};
         if (poll(&p, 1, 300) <= 0) continue;
         int fd = accept(listen_fd_, nullptr, nullptr);
@@ -531,6 +533,71 @@ void reply_error(int fd, int code, const std::string& message) {
 long long now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
+}
+
+}  // namespace
+
+namespace {
+
+std::string query_param(const std::string& query, const std::string& key) {
+    size_t p = 0;
+    while (p <= query.size()) {
+        size_t amp = query.find('&', p);
+        std::string kv = query.substr(p, amp == std::string::npos ? std::string::npos : amp - p);
+        size_t eq = kv.find('=');
+        if (kv.substr(0, eq) == key) return eq == std::string::npos ? "" : url_decode(kv.substr(eq + 1));
+        if (amp == std::string::npos) break;
+        p = amp + 1;
+    }
+    return "";
+}
+
+// Saves and save states: <root>/saves and <root>/savestates, a few levels deep.
+struct SaveFile {
+    std::string rel;
+    long long size = 0;
+    long long mtime = 0;
+};
+
+void list_tree(const std::string& root, const std::string& rel, int depth, std::vector<SaveFile>& out) {
+    if (depth > 3 || out.size() > 20000) return;
+    for (const std::string& n : list_dir(root + "/" + rel)) {
+        std::string r = rel + "/" + n;
+        struct stat st{};
+        if (stat((root + "/" + r).c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) list_tree(root, r, depth + 1, out);
+        else if (S_ISREG(st.st_mode)) out.push_back({r, (long long)st.st_size, (long long)st.st_mtime});
+    }
+}
+
+bool is_save_path(const std::string& rel) {
+    return (rel.rfind("saves/", 0) == 0 || rel.rfind("savestates/", 0) == 0) && rel.find("..") == std::string::npos &&
+           rel.find("//") == std::string::npos && rel.find('\\') == std::string::npos;
+}
+
+uint32_t crc32_update(uint32_t crc, const unsigned char* p, size_t n) {
+    static uint32_t table[256];
+    static bool ready = false;
+    if (!ready) {
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        ready = true;
+    }
+    crc = ~crc;
+    while (n--) crc = table[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
+    return ~crc;
+}
+
+void put16(std::string& s, unsigned v) {
+    s += char(v & 0xFF);
+    s += char((v >> 8) & 0xFF);
+}
+void put32(std::string& s, uint32_t v) {
+    put16(s, v & 0xFFFF);
+    put16(s, v >> 16);
 }
 
 }  // namespace
@@ -589,7 +656,7 @@ void WebServer::serve(int fd) {
     std::string pin;
     auto h = r.headers.find("x-spark-pin");
     if (h != r.headers.end()) pin = h->second;
-    else if (r.query.rfind("pin=", 0) == 0) pin = url_decode(r.query.substr(4));
+    else pin = query_param(r.query, "pin");
     {
         std::lock_guard<std::mutex> l(mu_);
         if (now_ms() < locked_until_) {
@@ -607,6 +674,30 @@ void WebServer::serve(int fd) {
         bad_pins_ = 0;
     }
 
+    if (r.method == "GET" && r.path == "/api/net") {
+        reply(fd, 200, net_json());
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/speed") {
+        handle_speed_down(fd, std::atoll(query_param(r.query, "bytes").c_str()));
+        return;
+    }
+    if (r.method == "POST" && r.path == "/api/speed") {
+        handle_speed_up(fd, r, rest);
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/saves") {
+        handle_saves(fd);
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/file") {
+        handle_file(fd, query_param(r.query, "path"));
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/saves.zip") {
+        handle_saves_zip(fd, query_param(r.query, "kind"), query_param(r.query, "folder"));
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/games") {
         std::string json;
         {
@@ -690,6 +781,20 @@ void WebServer::handle_upload(int fd, const Request& r, std::string& rest) {
     }
     long long got = 0;
     bool ok = true;
+    int tid;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        tid = next_transfer_++;
+        transfers_[tid] = Transfer{name, 0, r.length, now_ms()};
+    }
+    struct Done {
+        WebServer* w;
+        int id;
+        ~Done() {
+            std::lock_guard<std::mutex> l(w->mu_);
+            w->transfers_.erase(id);
+        }
+    } done_guard{this, tid};
     auto write_all = [&](const char* p, size_t n) {
         while (n) {
             ssize_t w = write(out, p, n);
@@ -713,6 +818,8 @@ void WebServer::handle_upload(int fd, const Request& r, std::string& rest) {
         }
         ok = write_all(buf.data(), size_t(n));
         got += n;
+        std::lock_guard<std::mutex> l(mu_);
+        transfers_[tid].done = got;
     }
     fsync(out);
     close(out);
@@ -926,6 +1033,223 @@ void WebServer::handle_account(int fd, const std::string& body) {
     std::fprintf(stderr, "spark: upload page: ScreenScraper account set (%s)\n", user.empty() ? "removed" : user.c_str());
     account_changed_ = true;
     reply(fd, 200, "{\"ok\":true}");
+}
+
+// ---- network activity -------------------------------------------------------
+
+void WebServer::sample_net() {
+    long long now = now_ms();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (now - net_at_ms_ < 1000) return;
+    }
+    std::ifstream f("/proc/net/dev");
+    std::string line, iface;
+    long long rx = 0, tx = 0, best = -1;
+    while (std::getline(f, line)) {
+        size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        std::string name = line.substr(0, colon);
+        name.erase(0, name.find_first_not_of(' '));
+        if (name == "lo") continue;
+        std::istringstream in(line.substr(colon + 1));
+        long long v[16] = {};
+        for (long long& x : v) in >> x;
+        rx += v[0];
+        tx += v[8];
+        if (v[0] + v[8] > best) {
+            best = v[0] + v[8];
+            iface = name;
+        }
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    if (net_rx_ >= 0 && now > net_at_ms_) {
+        double s = (now - net_at_ms_) / 1000.0;
+        net_history_.push_back({std::max(0.0, (rx - net_rx_) / s), std::max(0.0, (tx - net_tx_) / s)});
+        while (net_history_.size() > 60) net_history_.pop_front();
+    }
+    net_rx_ = rx;
+    net_tx_ = tx;
+    net_at_ms_ = now;
+    net_iface_ = iface;
+}
+
+std::string WebServer::net_json() const {
+    std::lock_guard<std::mutex> l(mu_);
+    char b[64];
+    std::string hist = "[";
+    for (const Rate& r : net_history_) {
+        std::snprintf(b, sizeof b, "%s[%.0f,%.0f]", hist.size() > 1 ? "," : "", r.rx, r.tx);
+        hist += b;
+    }
+    hist += "]";
+    std::string up = "[";
+    long long now = now_ms();
+    for (const auto& t : transfers_) {
+        double secs = std::max(0.001, (now - t.second.start_ms) / 1000.0);
+        std::snprintf(b, sizeof b, "%.0f", t.second.done / secs);
+        if (up.size() > 1) up += ",";
+        up += "{\"name\":" + json_str(t.second.name) + ",\"done\":" + std::to_string(t.second.done) +
+              ",\"total\":" + std::to_string(t.second.total) + ",\"bps\":" + b + "}";
+    }
+    up += "]";
+    Rate last = net_history_.empty() ? Rate{} : net_history_.back();
+    std::snprintf(b, sizeof b, "\"rx\":%.0f,\"tx\":%.0f", last.rx, last.tx);
+    return std::string("{\"ok\":true,") + b + ",\"iface\":" + json_str(net_iface_) + ",\"history\":" + hist +
+           ",\"uploads\":" + up + ",\"busy\":" + (busy_ ? "true" : "false") + ",\"spark\":" + status_ + "}";
+}
+
+// Speed test, MiSTer -> this device: `bytes` of zeros as fast as they go.
+void WebServer::handle_speed_down(int fd, long long bytes) {
+    bytes = std::max(1LL, std::min(bytes, 64LL * 1024 * 1024));
+    std::string h = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " +
+                    std::to_string(bytes) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    send_all(fd, h);
+    std::vector<char> zero(64 * 1024, 0);
+    while (bytes > 0 && !stop_) {
+        size_t n = size_t(std::min<long long>(bytes, (long long)zero.size()));
+        ssize_t w = send(fd, zero.data(), n, MSG_NOSIGNAL);
+        if (w <= 0) return;
+        bytes -= w;
+    }
+}
+
+// Speed test, this device -> MiSTer: read and throw away.
+void WebServer::handle_speed_up(int fd, const Request& r, std::string& rest) {
+    if (r.length <= 0 || r.length > 64LL * 1024 * 1024) {
+        reply_error(fd, 400, "Bad size");
+        return;
+    }
+    long long start = now_ms(), got = (long long)rest.size();
+    std::vector<char> buf(64 * 1024);
+    while (got < r.length) {
+        ssize_t n = recv(fd, buf.data(), buf.size(), 0);
+        if (n <= 0) return;
+        got += n;
+    }
+    reply(fd, 200, "{\"ok\":true,\"bytes\":" + std::to_string(got) + ",\"ms\":" + std::to_string(now_ms() - start) + "}");
+}
+
+// ---- saves -------------------------------------------------------------------
+
+void WebServer::handle_saves(int fd) {
+    std::vector<SaveFile> files;
+    list_tree(root_, "saves", 0, files);
+    list_tree(root_, "savestates", 0, files);
+    std::string out = "[";
+    for (const SaveFile& f : files) {
+        if (out.size() > 1) out += ",";
+        out += "{\"path\":" + json_str(f.rel) + ",\"size\":" + std::to_string(f.size) +
+               ",\"time\":" + std::to_string(f.mtime) + "}";
+    }
+    reply(fd, 200, "{\"ok\":true,\"files\":" + out + "]}");
+}
+
+void WebServer::handle_file(int fd, const std::string& rel) {
+    std::string path = root_ + "/" + rel;
+    struct stat st{};
+    if (!is_save_path(rel) || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        reply_error(fd, 404, "Not found");
+        return;
+    }
+    int in = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0) {
+        reply_error(fd, 500, "Can't read it");
+        return;
+    }
+    std::string name = rel.substr(rel.find_last_of('/') + 1), ascii;
+    for (char ch : name) ascii += (ch == '"' || (unsigned char)ch < 0x20 || (unsigned char)ch > 0x7E) ? '_' : ch;
+    std::string h = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " +
+                    std::to_string(st.st_size) + "\r\nContent-Disposition: attachment; filename=\"" + ascii +
+                    "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    send_all(fd, h);
+    std::vector<char> buf(64 * 1024);
+    ssize_t n;
+    while ((n = read(in, buf.data(), buf.size())) > 0) send_all(fd, std::string(buf.data(), size_t(n)));
+    close(in);
+}
+
+// A zip (stored, not compressed: saves are small, and the MiSTer's CPU is slow).
+void WebServer::handle_saves_zip(int fd, const std::string& kind, const std::string& folder) {
+    std::vector<SaveFile> files;
+    if (kind != "savestates") list_tree(root_, "saves", 0, files);
+    if (kind != "saves") list_tree(root_, "savestates", 0, files);
+    if (!folder.empty()) {
+        std::vector<SaveFile> keep;
+        for (const SaveFile& f : files) {
+            size_t a = f.rel.find('/'), b = f.rel.find('/', a + 1);
+            if (b != std::string::npos && f.rel.substr(a + 1, b - a - 1) == folder) keep.push_back(f);
+        }
+        files.swap(keep);
+    }
+    if (files.empty()) {
+        reply_error(fd, 404, "No saves there yet");
+        return;
+    }
+    std::string zipname = "mister-" + (kind.empty() ? std::string("saves") : kind) + (folder.empty() ? "" : "-" + folder) + ".zip";
+    for (char& ch : zipname)
+        if (ch == '"' || (unsigned char)ch < 0x20 || (unsigned char)ch > 0x7E || ch == '/') ch = '_';
+    send_all(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"" +
+                     zipname + "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+    std::string central;
+    uint32_t offset = 0;
+    int count = 0;
+    for (const SaveFile& f : files) {
+        std::ifstream in(root_ + "/" + f.rel, std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!in.eof() && !in) continue;
+        uint32_t crc = crc32_update(0, reinterpret_cast<const unsigned char*>(data.data()), data.size());
+        time_t t = time_t(f.mtime);
+        struct tm tmv{};
+        localtime_r(&t, &tmv);
+        unsigned dtime = unsigned(tmv.tm_hour << 11 | tmv.tm_min << 5 | tmv.tm_sec / 2);
+        unsigned ddate = unsigned(std::max(0, tmv.tm_year - 80) << 9 | (tmv.tm_mon + 1) << 5 | tmv.tm_mday);
+        std::string local;
+        put32(local, 0x04034b50);
+        put16(local, 10);
+        put16(local, 0x0800);  // UTF-8 names
+        put16(local, 0);       // stored
+        put16(local, dtime);
+        put16(local, ddate);
+        put32(local, crc);
+        put32(local, uint32_t(data.size()));
+        put32(local, uint32_t(data.size()));
+        put16(local, unsigned(f.rel.size()));
+        put16(local, 0);
+        local += f.rel;
+        put32(central, 0x02014b50);
+        put16(central, 20);
+        put16(central, 10);
+        put16(central, 0x0800);
+        put16(central, 0);
+        put16(central, dtime);
+        put16(central, ddate);
+        put32(central, crc);
+        put32(central, uint32_t(data.size()));
+        put32(central, uint32_t(data.size()));
+        put16(central, unsigned(f.rel.size()));
+        put16(central, 0);
+        put16(central, 0);
+        put16(central, 0);
+        put16(central, 0);
+        put32(central, 0);
+        put32(central, offset);
+        central += f.rel;
+        send_all(fd, local);
+        send_all(fd, data);
+        offset += uint32_t(local.size() + data.size());
+        ++count;
+    }
+    std::string end;
+    put32(end, 0x06054b50);
+    put16(end, 0);
+    put16(end, 0);
+    put16(end, unsigned(count));
+    put16(end, unsigned(count));
+    put32(end, uint32_t(central.size()));
+    put32(end, offset);
+    put16(end, 0);
+    send_all(fd, central + end);
 }
 
 }  // namespace spark
