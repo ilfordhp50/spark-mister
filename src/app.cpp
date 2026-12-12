@@ -165,6 +165,14 @@ int App::run() {
                 std::string(kSetGroups[top().system].name) == "Network")
                 dirty_ = true;
         }
+        if (letter_flash_ && Clock::now() >= letter_flash_until_) {  // the big letter goes away
+            letter_flash_ = 0;
+            dirty_ = true;
+        }
+        if (s == Screen::Home && marquee_ && home_area_ == 0 && Clock::now() >= next_marquee_frame_) {
+            next_marquee_frame_ = Clock::now() + std::chrono::milliseconds(33);  // ~30 fps is smooth enough
+            dirty_ = true;
+        }
         if (art_status_shown() && Clock::now() >= next_status_frame_) {
             next_status_frame_ = Clock::now() + std::chrono::milliseconds(120);
             dirty_ = true;
@@ -543,6 +551,15 @@ void App::handle_home(Button b) {
     }
 }
 
+// A game's letter for jumping: A-Z, or '#' for numbers and the rest.
+static char letter_of(const std::string& title) {
+    for (unsigned char c : title) {
+        if (std::isalpha(c)) return char(std::toupper(c));
+        if (std::isdigit(c)) return '#';
+    }
+    return '#';
+}
+
 void App::handle_list(Button b) {
     View& v = top();
     int n = int(v.items.size());
@@ -572,6 +589,31 @@ void App::handle_list(Button b) {
         case Button::L: v.sel = std::max(0, v.sel - kListRows); break;
         case Button::Right:
         case Button::R: v.sel = std::min(n - 1, v.sel + kListRows); break;
+        case Button::L2:
+        case Button::R2: {
+            // The first game of the next (or this / the previous) letter.
+            if (v.screen != Screen::Games || n == 0) return;
+            auto L = [&](int i) { return letter_of(lib_.games()[v.items[i]].title); };
+            int i = v.sel;
+            if (b == Button::R2) {
+                char c = L(i);
+                while (i < n && L(i) == c) ++i;
+                if (i >= n) i = n - 1;
+            } else {
+                char c = L(i);
+                while (i > 0 && L(i - 1) == c) --i;  // the start of this letter
+                if (i == v.sel && i > 0) {           // already there: the previous letter's start
+                    c = L(i - 1);
+                    --i;
+                    while (i > 0 && L(i - 1) == c) --i;
+                }
+            }
+            v.sel = i;
+            v.top = std::max(0, std::min(v.sel, n - kListRows));
+            letter_flash_ = L(v.sel);
+            letter_flash_until_ = Clock::now() + std::chrono::milliseconds(800);
+            break;
+        }
         case Button::B: pop(); return;
         case Button::X:
             if (v.screen == Screen::Games) toggle_favorite();
@@ -1022,49 +1064,6 @@ void App::draw_info() {
     GameInfo info = meta_->get(s.id, gm.path);
     draw_header(gm.title, s.name);
 
-    // The picture.
-    g_->round_rect(20, 72, 292, 222, 14, theme::panel);
-    const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
-    if (art) {
-        draw_art(gm, 30, 81, 272, 204);
-    } else {
-        g_->round_rect(66, 92, 200, 182, 12, Color::hex(s.color));
-        g_->text(s.short_name, Font::Pixel, 34, 166, 158, Color::hex(0x0D0E1A, 200), Align::Center);
-    }
-
-    // The facts that are known.
-    std::vector<std::pair<std::string, std::string>> facts;
-    if (!info.year.empty()) facts.push_back({"Released", info.year});
-    if (!info.genre.empty()) facts.push_back({"Genre", info.genre});
-    if (!info.developer.empty()) facts.push_back({"Developer", info.developer});
-    if (!info.publisher.empty()) facts.push_back({"Publisher", info.publisher});
-    if (!info.players.empty()) facts.push_back({"Players", info.players});
-    long long played = activity_.seconds_for(gm.path);
-    if (played) facts.push_back({"Played", Activity::duration(played)});
-    int fy = 80;
-    for (auto& f : facts) {
-        g_->text(f.first, Font::Body, 14, 330, fy + 3, theme::text_faint);
-        g_->text(f.second, Font::Semi, 16, 412, fy, theme::text, Align::Left, 200);
-        fy += 30;
-    }
-    if (info.empty()) {
-        g_->text(meta_->busy() ? "Looking up this game\xE2\x80\xA6" : "No details for this game yet.", Font::Semi, 16,
-                 330, fy, theme::text_dim, Align::Left, 282);
-        fy += 26;
-        if (!meta_->busy()) {
-            g_->text("Skraper\xE2\x80\x99s gamelist.xml adds them:", Font::Body, 14, 330, fy, theme::text_faint,
-                     Align::Left, 282);
-            g_->text("see the upload page.", Font::Body, 14, 330, fy + 19, theme::text_faint, Align::Left, 282);
-            fy += 38;
-        }
-    }
-    if (lib_.is_favorite(gm)) {
-        int pw = 26 + g_->text_width("Favorite", Font::Semi, 15) + 18;
-        g_->round_rect(330, fy + 8, pw, 28, 14, theme::panel_hi);
-        g_->spark_icon(346, fy + 22, 14, theme::accent);
-        g_->text("Favorite", Font::Semi, 15, 358, fy + 13, theme::accent);
-    }
-
     // The description, wrapped once per game.
     if (info_lines_game_ != v.system) {
         info_lines_game_ = v.system;
@@ -1108,6 +1107,68 @@ void App::draw_info() {
         }
         v.top = 0;
     }
+    // With a description: picture and facts on top, the text below. Without
+    // one, a taller picture down the left and the facts stacked beside it.
+    const bool tall = info_lines_.empty();
+    const int pic_x = 20, pic_y = 72, pic_w = tall ? 330 : 292, pic_h = tall ? 356 : 222;
+    g_->round_rect(pic_x, pic_y, pic_w, pic_h, tall ? 16 : 14, theme::panel);
+    const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
+    if (art) {
+        if (tall) draw_art(gm, pic_x + 16, pic_y + 20, pic_w - 32, pic_h - 40);
+        else draw_art(gm, 30, 81, 272, 204);
+    } else {
+        int bw = 200, bh = 182;
+        int bx = pic_x + (pic_w - bw) / 2, by = pic_y + (pic_h - bh) / 2;
+        g_->round_rect(bx, by, bw, bh, 12, Color::hex(s.color));
+        g_->text(s.short_name, Font::Pixel, 34, bx + bw / 2, by + 66, Color::hex(0x0D0E1A, 200), Align::Center);
+    }
+
+    // The facts that are known.
+    std::vector<std::pair<std::string, std::string>> facts;
+    if (!info.year.empty()) facts.push_back({"Released", info.year});
+    if (!info.genre.empty()) facts.push_back({"Genre", info.genre});
+    if (!info.developer.empty()) facts.push_back({"Developer", info.developer});
+    if (!info.publisher.empty()) facts.push_back({"Publisher", info.publisher});
+    if (!info.players.empty()) facts.push_back({"Players", info.players});
+    long long played = activity_.seconds_for(gm.path);
+    if (played) facts.push_back({"Played", Activity::duration(played)});
+    const int fx = tall ? 372 : 330, fw = tall ? 240 : 282;
+    int fy;
+    if (tall) {
+        // Stacked: the label, then the value under it; the block centred beside the picture.
+        int block = int(facts.size()) * 48 + (info.empty() ? 64 : 0) + (lib_.is_favorite(gm) ? 40 : 0);
+        fy = std::max(pic_y + 12, pic_y + (pic_h - block) / 2);
+        for (auto& f : facts) {
+            g_->text(f.first, Font::Body, 15, fx, fy, theme::text_faint);
+            g_->text(f.second, Font::Semi, 19, fx, fy + 18, theme::text, Align::Left, fw);
+            fy += 48;
+        }
+    } else {
+        fy = 80;
+        for (auto& f : facts) {
+            g_->text(f.first, Font::Body, 14, 330, fy + 3, theme::text_faint);
+            g_->text(f.second, Font::Semi, 16, 412, fy, theme::text, Align::Left, 200);
+            fy += 30;
+        }
+    }
+    if (info.empty()) {
+        g_->text(meta_->busy() ? "Looking up this game\xE2\x80\xA6" : "No details for this game yet.", Font::Semi, 16,
+                 fx, fy, theme::text_dim, Align::Left, fw);
+        fy += 26;
+        if (!meta_->busy()) {
+            g_->text("Skraper\xE2\x80\x99s gamelist.xml adds them:", Font::Body, 14, fx, fy, theme::text_faint,
+                     Align::Left, fw);
+            g_->text("see the upload page.", Font::Body, 14, fx, fy + 19, theme::text_faint, Align::Left, fw);
+            fy += 38;
+        }
+    }
+    if (lib_.is_favorite(gm)) {
+        int pw = 26 + g_->text_width("Favorite", Font::Semi, 15) + 18;
+        g_->round_rect(fx, fy + 8, pw, 28, 14, theme::panel_hi);
+        g_->spark_icon(fx + 16, fy + 22, 14, theme::accent);
+        g_->text("Favorite", Font::Semi, 15, fx + 28, fy + 13, theme::accent);
+    }
+
     int n = int(info_lines_.size());
     if (n) {
         g_->round_rect(20, 306, 600, 124, 14, theme::panel);
@@ -1930,6 +1991,7 @@ void App::draw_home() {
              theme::text_dim, Align::Right);
 
     // Continue playing.
+    marquee_ = false;
     g_->text("Continue playing", Font::Semi, 18, 28, 66, theme::text_dim);
     auto recent = lib_.recent();
     const int cw = 186, ch = 172, gap = 13, cy = 96;
@@ -1946,8 +2008,9 @@ void App::draw_home() {
         bool focus = home_area_ == 0 && home_card_ == i;
         if (focus) g_->round_frame(x - 5, cy - 5, cw + 10, ch + 10, 18, 3, theme::accent);
         g_->round_rect(x, cy, cw, ch, 14, focus ? theme::panel_hi : theme::panel);
-        // The picture fills the top of the card; the name sits under it.
-        const int pic_h = 136;
+        // The picture fills the top of the card; the name sits under it, then
+        // how long and when it was last played.
+        const int pic_h = 128;
         const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
         if (art) {
             // Centred, standing on the same line in every card.
@@ -1959,7 +2022,30 @@ void App::draw_home() {
             g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 38, Color::hex(0x0D0E1A, 200), Align::Center);
             g_->text(sys.name, Font::Semi, 15, x + cw / 2, cy + 88, Color::hex(0x0D0E1A, 200), Align::Center, cw - 20);
         }
-        g_->text(gm.title, Font::Semi, 17, x + cw / 2, cy + pic_h + 8, theme::text, Align::Center, cw - 24);
+        const int name_w = cw - 24, tw = g_->text_width(gm.title, Font::Semi, 17);
+        if (focus && tw > name_w) {
+            // Too long: wait, scroll to the end, wait, start over.
+            int key = recent[i];
+            if (key != marquee_key_) marquee_key_ = key, marquee_since_ = Clock::now();
+            marquee_ = true;
+            double t = std::chrono::duration<double>(Clock::now() - marquee_since_).count();
+            const double wait = 1.5, speed = 32;
+            double run = (tw - name_w) / speed, cycle = wait + run + wait;
+            double p = std::fmod(t, cycle);
+            int off = p < wait ? 0 : p < wait + run ? int((p - wait) * speed) : tw - name_w;
+            SDL_Rect clip{x + 12, cy + pic_h + 2, name_w, 26};
+            SDL_RenderSetClipRect(p_.renderer(), &clip);
+            g_->text(gm.title, Font::Semi, 17, x + 12 - off, cy + pic_h + 6, theme::text);
+            SDL_RenderSetClipRect(p_.renderer(), nullptr);
+        } else {
+            g_->text(gm.title, Font::Semi, 17, x + cw / 2, cy + pic_h + 6, theme::text, Align::Center, name_w);
+        }
+        long long played = activity_.seconds_for(gm.path);
+        std::string when = Activity::when(activity_.last_for(gm.path), (long long)std::time(nullptr));
+        std::string sub = !played ? sys.name
+                          : when.empty() ? Activity::duration(played) + " played"
+                                         : Activity::duration(played) + " \xC2\xB7 " + when;
+        g_->text(sub, Font::Body, 13, x + cw / 2, cy + pic_h + 27, theme::text_faint, Align::Center, cw - 20);
     }
 
     // The tiles: three on top, two wider ones below.
@@ -2160,9 +2246,23 @@ void App::draw_list() {
         }
     }
 
-    // Scroll bar.
+    // Scroll bar: in a long game list, the letters A-Z, the current one lit.
     int n = int(v.items.size());
-    if (n > kListRows) {
+    if (!sys_list && n > kListRows * 2) {
+        bool has[27] = {};
+        for (int i : v.items) {
+            char c = letter_of(lib_.games()[i].title);
+            has[c == '#' ? 0 : c - 'A' + 1] = true;
+        }
+        char cur = letter_of(lib_.games()[v.items[v.sel]].title);
+        const int track = kListRows * kRowH - 4;
+        for (int k = 0; k < 27; ++k) {
+            char c = k == 0 ? '#' : char('A' + k - 1);
+            int y = kListTop + k * track / 27;
+            Color col = c == cur ? theme::accent : has[k] ? theme::text_faint : theme::line;
+            g_->text(std::string(1, c), c == cur ? Font::Heavy : Font::Semi, 10, bar_x + 2, y, col, Align::Center);
+        }
+    } else if (n > kListRows) {
         int track = kListRows * kRowH - 4;
         int h = std::max(24, track * kListRows / n);
         int y = kListTop + (track - h) * v.top / std::max(1, n - kListRows);
@@ -2170,11 +2270,25 @@ void App::draw_list() {
         g_->round_rect(bar_x, y, 4, h, 2, theme::text_faint);
     }
 
+    // L2/R2 just jumped: the letter, big, for a moment.
+    if (!sys_list && Clock::now() < letter_flash_until_) {
+        const int bx = (20 + row_w) / 2 - 50, by = kListTop + 100;
+        g_->round_rect(bx, by, 100, 100, 22, theme::panel_hi);
+        g_->round_frame(bx, by, 100, 100, 22, 2, theme::accent);
+        g_->text(std::string(1, letter_flash_), Font::Heavy, 56,
+                 bx + 50, by + (100 - g_->line_height(Font::Heavy, 56)) / 2, theme::accent, Align::Center);
+    }
+
     if (sys_list) draw_help({{"A", "Open"}, {"B", "Back"}});
     else {
         bool fav = !v.items.empty() && lib_.is_favorite(lib_.games()[v.items[v.sel]]);
         if (settings_.box_art)
-            draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"Select", "Box art"}});
+        {
+            if (n > kListRows * 2 && v.screen == Screen::Games)
+                draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"L2/R2", "Letter"}});
+            else
+                draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"Select", "Box art"}});
+        }
         else
             draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"L1/R1", "Page"}});
     }
