@@ -224,10 +224,19 @@ private:
     std::chrono::seconds saver_after_{0};  // tests: SPARK_SAVER_AFTER seconds instead of the setting
     Clock::time_point last_input_ = Clock::now();
     Clock::time_point saver_next_{};
+    Clock::time_point saver_since_{};        // when it came on
+    Clock::time_point saver_slide_since_{};  // when this slide came on
+    Clock::time_point saver_frame_{};        // next redraw while something moves
     std::vector<int> saver_games_;  // games with box art, to show in turn
     int saver_slide_ = 0;
+    int saver_shown_ = -1;  // the game on screen now (A plays it), -1 if none
+    bool saver_dark_ = false;  // after 30 minutes: a black screen
+    std::string saver_style_now() const;
     void saver_start();
     void draw_saver();
+    void draw_saver_slideshow();
+    void draw_saver_wall();
+    void draw_saver_clock();
     void open_search();
     void handle_search(Button b);
     void draw_search();

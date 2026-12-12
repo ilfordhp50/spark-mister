@@ -48,6 +48,10 @@ public:
     // The game's art, or nullptr while it's being loaded or if there is
     // none. Call from the UI thread only.
     const ArtImage* get(SDL_Renderer* ren, const Game& g);
+    // The plain box, whatever the style (the screensaver's cover wall).
+    const ArtImage* get_plain(const Game& g);
+    // A dark, blurred 160x120 picture made from the box, for behind it.
+    const ArtImage* backdrop(const Game& g);
     // True once if something new is ready to show (call once a frame).
     bool take_changes(SDL_Renderer* ren);
     void clear_cache();
@@ -140,6 +144,7 @@ private:
         std::string key, file;
         std::string support, region;  // composed art only
         bool composed = false;
+        bool backdrop = false;
     };
     struct Decoded {
         std::string key;
