@@ -243,7 +243,6 @@ void App::tick() {
                 push(View{Screen::InGame});
                 game_phase_ = 0;  // waiting for a game to start; no time limit
                 state_since_ = Clock::now();
-                std::fprintf(stderr, "spark: hidden; waiting for a game to start\n");
                 break;
             }
             // A core was started some other way while Spark was up.
