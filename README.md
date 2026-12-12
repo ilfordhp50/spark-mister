@@ -13,29 +13,45 @@ games. The MiSTer's own menu (F12) is still there in every game.
 > Stage 2 (tested on a MiSTer): favorites, settings and startup options,
 > controller setup, themes and box art.
 > Stage 3 (in testing): the upload page (add and remove games, BIOS files,
-> saves download, network activity), updates, and play-time activity.
+> saves download, network activity), updates, play-time activity, box art
+> with cartridges, game details, search, letter jumps and the screensaver.
 > See [SPARK.md](SPARK.md) for the plan.
 
 ## Screenshots
 
-These are Spark's real 640×480 screens, drawn by the program itself (from a
-pretend SD card). On the MiSTer they're scaled up and shown in 4:3.
+These are Spark's real 640×480 screens, drawn by the program itself from a
+pretend SD card. On the MiSTer they're scaled up and shown in 4:3.
 
-No box art had been downloaded yet in these, so games show a coloured tile
-for their system; once art is downloaded it shows in the same places. While
-art downloads, the bottom bar shows which game it's fetching (All games, below).
+The covers in them are stand-ins made for the screenshots (a title on the
+system's colour), so no real box art is copied here. On a MiSTer, Spark
+downloads the real covers and draws them the same way: the box, a flag for
+the game's region, and the system's cartridge or disc. Play history and
+game details are made up too.
 
 | Home | All games |
 | --- | --- |
-| ![Home screen with Continue playing and five tiles: All games, Systems, Activity, Favorites, Settings](docs/screenshots/home.png) | ![All games, with a system badge on each game, the selected game's picture and play time, and the box art download status at the bottom](docs/screenshots/all-games.png) |
+| ![Home screen: Continue playing with box art, play time and when, then five tiles: All games, Systems, Activity, Favorites, Settings](docs/screenshots/home.png) | ![All games, with a system badge on each game, the selected game's box art with its cartridge, and an A–Z strip](docs/screenshots/all-games.png) |
 | **Systems** | **One system** |
 | ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
+| **Game details** (Y on a game) | **Game details without a description** |
+| ![Super Metroid's details: box art, genre, developer, play time and a description that scrolls](docs/screenshots/details.png) | ![Advance Wars: a large picture with the year, genre, developer, publisher, players and play time beside it](docs/screenshots/details-tall.png) |
+| **Search** (Start) | **Jump by letter** (L2/R2) |
+| ![Search: an on-screen keyboard with results as you type](docs/screenshots/search.png) | ![A game list jumping to the letter C, shown big for a moment](docs/screenshots/letters.png) |
 | **Activity** | **Favorites** |
 | ![Activity: play time this week and all time, most played games, the last 7 days and time per system](docs/screenshots/activity.png) | ![The Favorites list](docs/screenshots/favorites.png) |
-| **Settings** (in groups) | **Systems as a list** (Settings → Appearance) |
-| ![Settings in six groups: Appearance, Start-up, Controllers, Network, Library, System](docs/screenshots/settings.png) | ![Systems shown as a plain list with game counts](docs/screenshots/systems-list.png) |
+| **Settings** (in groups) | **Settings → Appearance** |
+| ![Settings in six groups: Appearance, Start-up, Controllers, Network, Library, System](docs/screenshots/settings.png) | ![Appearance: theme, Systems view, box art, box art style, Find missing box art and the screensaver](docs/screenshots/appearance.png) |
+| **Settings → Network** | **Systems as a list** |
+| ![Network: the upload page's PIN and live network activity, with in and out speeds and a one-minute graph](docs/screenshots/network.png) | ![Systems shown as a plain list with game counts](docs/screenshots/systems-list.png) |
 | **Controller setup** (pad with sticks) | **Try it out** (SNES-style pad) |
 | ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad (no sticks), with the pressed button lit](docs/screenshots/controller-try.png) |
+
+**Screensaver** (Settings → Appearance): slideshow, cover wall or clock, or a
+mix of the three. A plays the game shown.
+
+| Slideshow | Cover wall | Clock |
+| --- | --- | --- |
+| ![Screensaver slideshow: one game large over a soft glow of its colours](docs/screenshots/saver-slideshow.png) | ![Screensaver cover wall: dimmed covers in scrolling columns, one lit with its name](docs/screenshots/saver-wall.png) | ![Screensaver clock: the time and date with the last game played](docs/screenshots/saver-clock.png) |
 
 **Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
 
@@ -50,8 +66,8 @@ saves and play history.
 | Your games | One system |
 | --- | --- |
 | ![Your games: a card for each system, with its console picture and game count](docs/screenshots/web-systems.png) | ![A system's games as covers with an A–Z bar; tick several and remove them together](docs/screenshots/web-games.png) |
-| **Network** | |
-| ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) | |
+| **Game details** | **Network** |
+| ![Game details: add a Skraper gamelist.xml for a system, and see how many games have details](docs/screenshots/web-details.png) | ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) |
 | **Saves and save states** | **Activity** |
 | ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
 
