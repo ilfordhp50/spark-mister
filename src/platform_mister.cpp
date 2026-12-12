@@ -39,12 +39,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdarg>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <thread>
 
@@ -56,6 +58,7 @@ constexpr const char* kCmdFifo = "/dev/MiSTer_cmd";
 constexpr const char* kCoreName = "/tmp/CORENAME";
 constexpr const char* kActiveVt = "/sys/class/tty/tty0/active";
 constexpr const char* kUinputName = "Spark virtual keys";
+constexpr const char* kMainKeysName = "MiSTer virtual input";  // Main's keyboard
 constexpr int kConsoleVt = 1;  // the VT Main shows on F9
 constexpr int kParkVt = 3;     // switched to first, so the move to tty1 proves F9 worked
 
@@ -238,8 +241,14 @@ public:
                 it = inputs_.erase(it);
                 continue;
             }
+            const bool from_main = names_[it->first] == kMainKeysName;
             for (ssize_t i = 0; n > 0 && i < n / ssize_t(sizeof(input_event)); ++i) {
                 if (ev[i].type != EV_KEY) continue;
+                double t = double(ev[i].input_event_sec) + ev[i].input_event_usec / 1e6;
+                if (ev[i].value == 1) {
+                    if (from_main) last_main_press_ = std::max(last_main_press_, t);
+                    else if (ev[i].code >= BTN_MISC) raw_presses_.push_back({ev[i].code, t});
+                }
                 Button b = map_key(ev[i].code);
                 // Log every press, so a button that does nothing can be traced
                 // to the key code Main actually sent.
@@ -250,6 +259,30 @@ public:
                 if (b != Button::None) out.push_back({b, ev[i].value != 0, ev[i].value == 2});
             }
             ++it;
+        }
+
+        // Main turns the controller into keys while Spark is on screen, but on
+        // some setups it sends nothing for B (seen with an 8BitDo receiver:
+        // the raw button arrives, no Esc follows). So: a face-button press on
+        // a controller that Main doesn't answer with a key within 150 ms is
+        // taken as B. Presses Main does answer (A -> Enter, ...) are dropped
+        // here, so nothing counts twice.
+        timespec ts{};
+        clock_gettime(CLOCK_REALTIME, &ts);
+        double now_t = double(ts.tv_sec) + ts.tv_nsec / 1e9;
+        for (auto p = raw_presses_.begin(); p != raw_presses_.end();) {
+            if (last_main_press_ >= p->second - 0.03) {
+                p = raw_presses_.erase(p);  // Main handled it
+            } else if (now_t - p->second > 0.15) {
+                if (p->first == BTN_SOUTH || p->first == BTN_EAST) {
+                    std::fprintf(stderr, "spark: key %d had no key from Main -> B\n", p->first);
+                    flush_log();
+                    out.push_back({Button::B, true, false});
+                }
+                p = raw_presses_.erase(p);
+            } else {
+                ++p;
+            }
         }
         return out;
     }
@@ -466,6 +499,8 @@ private:
     fb_fix_screeninfo fix_{};
     std::map<std::string, int> inputs_;
     std::map<std::string, std::string> names_;
+    std::vector<std::pair<int, double>> raw_presses_;  // controller button, event time
+    double last_main_press_ = 0;
     std::map<std::string, bool> ignored_;
     std::chrono::steady_clock::time_point next_scan_{};
 };
