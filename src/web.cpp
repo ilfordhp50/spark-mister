@@ -809,6 +809,50 @@ void WebServer::handle_place(int fd, const std::string& body) {
                        ",\"replaced\":" + (replaced ? "true" : "false") + "}");
 }
 
+// Removes one listed game (and what goes with it). Returns false with
+// *error set if it couldn't; *removed gets the files deleted.
+bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* removed, std::string* error) {
+    std::vector<std::string> files = files_of_game(root_, rel);
+    std::vector<std::string> art;
+    {
+        // Only what Spark lists as a game can be removed.
+        std::lock_guard<std::mutex> l(mu_);
+        if (!games_.count(rel)) {
+            *error = "Not in Spark's list (any more)";
+            return false;
+        }
+        // A zip goes with every game in it: their pictures too.
+        for (const auto& g : games_)
+            for (const std::string& f : files)
+                if (g.first == f || g.first.rfind(f + "/", 0) == 0) art.push_back(g.second);
+    }
+    for (const std::string& f : files) {
+        if (std::remove((root_ + "/" + f).c_str()) != 0 && exists(root_ + "/" + f)) {
+            *error = "Couldn't remove " + f;
+            return false;
+        }
+        std::fprintf(stderr, "spark: upload page: removed %s\n", f.c_str());
+        removed->push_back(f);
+    }
+    for (const std::string& a : art)
+        if (!a.empty()) std::remove((root_ + "/" + a).c_str());
+    // A game in its own folder (games/PSX/Game/...): drop the folder if it's empty now.
+    size_t slash = rel.find_last_of('/');
+    if (slash != std::string::npos && std::count(rel.begin(), rel.end(), '/') >= 3 &&
+        lower(rel).find(".zip/") == std::string::npos)
+        rmdir((root_ + "/" + rel.substr(0, slash)).c_str());
+    std::lock_guard<std::mutex> l(mu_);
+    for (auto it = games_.begin(); it != games_.end();) {
+        bool gone = false;
+        for (const std::string& f : files)
+            if (it->first == f || it->first.rfind(f + "/", 0) == 0) gone = true;
+        it = gone ? games_.erase(it) : std::next(it);
+    }
+    return true;
+}
+
+// {"path": "..."} or {"paths": [...]}: every game that can be removed is;
+// the answer lists the files removed and the games that failed.
 void WebServer::handle_remove(int fd, const std::string& body) {
     Json j;
     if (!Json::parse(body, j)) {
@@ -819,51 +863,35 @@ void WebServer::handle_remove(int fd, const std::string& body) {
         reply_error(fd, 503, "A game is running. Quit it, then try again.");
         return;
     }
-    std::string rel = j["path"].text();
-    std::vector<std::string> art;
-    {
-        // Only what Spark lists as a game can be removed.
-        std::lock_guard<std::mutex> l(mu_);
-        auto it = games_.find(rel);
-        if (it == games_.end()) {
-            reply_error(fd, 404, "That game isn't in Spark's list (any more).");
-            return;
+    std::vector<std::string> paths;
+    if (!j["path"].text().empty()) paths.push_back(j["path"].text());
+    for (const Json& p : j["paths"].items) paths.push_back(p.text());
+    std::vector<std::string> removed;
+    std::string failed;
+    int ok = 0;
+    for (const std::string& rel : paths) {
+        // Already gone with its zip?
+        bool done = false;
+        for (const std::string& f : removed)
+            if (rel.rfind(f + "/", 0) == 0) done = true;
+        if (done) continue;
+        std::string error;
+        if (remove_game(rel, &removed, &error)) {
+            ++ok;
+        } else {
+            if (!failed.empty()) failed += ",";
+            failed += "{\"path\":" + json_str(rel) + ",\"error\":" + json_str(error) + "}";
         }
-        // A zip goes with every game in it: their pictures too.
-        std::vector<std::string> files = files_of_game(root_, rel);
-        for (const auto& g : games_)
-            for (const std::string& f : files)
-                if (g.first == f || g.first.rfind(f + "/", 0) == 0) art.push_back(g.second);
     }
-    std::vector<std::string> files = files_of_game(root_, rel);
-    std::string removed;
-    for (const std::string& f : files) {
-        if (std::remove((root_ + "/" + f).c_str()) != 0 && exists(root_ + "/" + f)) {
-            reply_error(fd, 500, "Couldn't remove " + f);
-            return;
-        }
-        std::fprintf(stderr, "spark: upload page: removed %s\n", f.c_str());
-        removed += (removed.empty() ? "" : ",") + json_str(f);
-    }
-    for (const std::string& a : art)
-        if (!a.empty()) std::remove((root_ + "/" + a).c_str());
-    // A game in its own folder (games/PSX/Game/...): drop the folder if it's empty now.
-    size_t slash = rel.find_last_of('/');
-    if (slash != std::string::npos && std::count(rel.begin(), rel.end(), '/') >= 3 &&
-        lower(rel).find(".zip/") == std::string::npos)
-        rmdir((root_ + "/" + rel.substr(0, slash)).c_str());
     sync();
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        for (auto it = games_.begin(); it != games_.end();) {
-            bool gone = false;
-            for (const std::string& f : files)
-                if (it->first == f || it->first.rfind(f + "/", 0) == 0) gone = true;
-            it = gone ? games_.erase(it) : std::next(it);
-        }
+    if (ok) library_changed_ = true;
+    std::string list;
+    for (const std::string& f : removed) list += (list.empty() ? "" : ",") + json_str(f);
+    if (!ok && paths.size() == 1) {
+        reply(fd, 404, "{\"ok\":false,\"error\":\"That game isn't in Spark's list (any more).\",\"failed\":[" + failed + "]}");
+        return;
     }
-    library_changed_ = true;
-    reply(fd, 200, "{\"ok\":true,\"removed\":[" + removed + "]}");
+    reply(fd, 200, "{\"ok\":true,\"removed\":[" + list + "],\"failed\":[" + failed + "]}");
 }
 
 void WebServer::handle_account(int fd, const std::string& body) {

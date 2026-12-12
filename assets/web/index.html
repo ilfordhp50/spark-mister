@@ -56,7 +56,7 @@
   .pin input { font-size: 28px; letter-spacing: .4em; text-align: center; max-width: 220px; margin: 12px auto; display: block; }
   .msg { margin-top: 10px; font-size: 14px; }
   .warn { background: #3a2a10; color: var(--accent); padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
   .tools { display: flex; gap: 8px; flex-wrap: wrap; }
   .tools input { flex: 2; min-width: 160px; }
   .tools select { flex: 1; min-width: 140px; }
@@ -66,6 +66,13 @@
   li.game .t span { color: var(--faint); }
   li.game small { display: block; }
   li.game button { padding: 6px 12px; font-size: 14px; }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; margin: 0; }
+  .selall { display: flex; gap: 10px; align-items: center; padding: 12px 4px 4px; font-size: 14px; color: var(--dim); }
+  .bulk { position: sticky; bottom: 12px; margin-top: 12px; background: var(--panel-hi); border: 1px solid var(--accent);
+          border-radius: 12px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+          box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  .bulk { justify-content: flex-end; }
+  .bulk .what { flex: 1 1 100%; font-size: 15px; }
   button.danger { background: var(--bad); color: #1a0505; }
   .confirm { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
   .confirm span { font-size: 14px; color: var(--text); }
@@ -111,8 +118,14 @@
         <input id="g-search" type="text" placeholder="Search" autocomplete="off">
         <select id="g-system"><option value="">All systems</option></select>
       </div>
+      <label class="selall"><input type="checkbox" id="g-all"><span id="g-all-text">Select all</span></label>
       <ul id="g-list"></ul>
       <p class="note" id="g-more"></p>
+      <div class="bulk hidden" id="bulk">
+        <span class="what" id="bulk-what"></span>
+        <button class="danger" id="bulk-remove">Remove selected</button>
+        <button class="ghost" id="bulk-clear">Clear</button>
+      </div>
     </section>
 
     <section>
@@ -301,6 +314,67 @@ drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove
 // ---- your games ----
 let games = [];
 const SHOW = 100;
+const selected = new Set();
+let bulkConfirm = false;
+
+function matching() {
+  const q = $("g-search").value.trim().toLowerCase(), sys = $("g-system").value;
+  return games.filter((g) => (!sys || g.s === sys) && (!q || (g.t + " " + g.g).toLowerCase().includes(q)));
+}
+
+function updateBulk() {
+  for (const p of [...selected]) if (!games.some((g) => g.p === p)) selected.delete(p);
+  const n = selected.size;
+  $("bulk").classList.toggle("hidden", n === 0);
+  const hits = matching();
+  const all = $("g-all");
+  const sel = hits.filter((g) => selected.has(g.p)).length;
+  all.checked = hits.length > 0 && sel === hits.length;
+  all.indeterminate = sel > 0 && sel < hits.length;
+  $("g-all-text").textContent = "Select all " + hits.length.toLocaleString() + ($("g-search").value || $("g-system").value ? " matching" : "");
+  if (!n) { bulkConfirm = false; return; }
+  // Zips take every game inside them with them.
+  const zips = new Set([...selected].map(zipOf).filter(Boolean));
+  const extra = games.filter((g) => zips.has(zipOf(g.p)) && !selected.has(g.p)).length;
+  const games_ = n === 1 ? "1 game" : n.toLocaleString() + " games";
+  if (bulkConfirm) {
+    $("bulk-what").textContent = "Remove " + games_ + (extra ? " (and " + extra + " more in the same zips)" : "") + "? This can't be undone.";
+    $("bulk-remove").textContent = "Yes, remove";
+    $("bulk-clear").textContent = "Keep";
+  } else {
+    $("bulk-what").textContent = games_ + " selected";
+    $("bulk-remove").textContent = "Remove selected";
+    $("bulk-clear").textContent = "Clear";
+  }
+}
+
+$("g-all").onchange = (e) => {
+  for (const g of matching()) e.target.checked ? selected.add(g.p) : selected.delete(g.p);
+  bulkConfirm = false;
+  showGames();
+};
+$("bulk-clear").onclick = () => {
+  if (bulkConfirm) bulkConfirm = false;
+  else selected.clear();
+  showGames();
+};
+$("bulk-remove").onclick = () => {
+  if (!bulkConfirm) { bulkConfirm = true; updateBulk(); return; }
+  const paths = [...selected];
+  $("bulk-remove").disabled = $("bulk-clear").disabled = true;
+  $("bulk-what").textContent = "Removing " + paths.length.toLocaleString() + "…";
+  api("/api/remove", {method: "POST", body: JSON.stringify({paths})}).then((r) => {
+    const gone = new Set(r.removed);
+    games = games.filter((x) => !gone.has(x.p) && !gone.has(zipOf(x.p)));
+    selected.clear();
+    bulkConfirm = false;
+    showGames();
+    const msg = r.failed.length ? r.failed.length + " couldn't be removed: " + r.failed[0].error : "";
+    $("g-more").textContent = "Removed " + (paths.length - r.failed.length).toLocaleString() + "." + (msg ? " " + msg : "");
+    refresh();
+  }).catch((e) => { $("bulk-what").textContent = e.message; })
+    .finally(() => { $("bulk-remove").disabled = $("bulk-clear").disabled = false; });
+};
 
 function loadGames() {
   return api("/api/games").then((j) => {
@@ -324,14 +398,16 @@ function zipOf(p) {
 }
 
 function showGames() {
-  const q = $("g-search").value.trim().toLowerCase(), sys = $("g-system").value;
-  const hits = games.filter((g) => (!sys || g.s === sys) && (!q || (g.t + " " + g.g).toLowerCase().includes(q)));
+  const hits = matching();
   const ul = $("g-list");
   ul.innerHTML = "";
   for (const g of hits.slice(0, SHOW)) {
     const li = document.createElement("li");
     li.className = "game";
-    li.innerHTML = '<div class="info"><div class="t"></div><small></small></div><button class="ghost">Remove</button>';
+    li.innerHTML = '<input type="checkbox"><div class="info"><div class="t"></div><small></small></div><button class="ghost">Remove</button>';
+    const cb = li.querySelector("input");
+    cb.checked = selected.has(g.p);
+    cb.onchange = () => { cb.checked ? selected.add(g.p) : selected.delete(g.p); bulkConfirm = false; updateBulk(); };
     li.querySelector(".t").textContent = g.t + " ";
     const tags = document.createElement("span");
     tags.textContent = g.g;
@@ -342,6 +418,7 @@ function showGames() {
   }
   $("g-more").textContent = hits.length > SHOW ? "Showing " + SHOW + " of " + hits.length.toLocaleString() + ". Search to find more."
                           : hits.length ? "" : (games.length ? "No games match." : "No games yet.");
+  updateBulk();
 }
 
 function confirmRemove(li, g) {

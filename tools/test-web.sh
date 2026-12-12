@@ -80,7 +80,13 @@ z=$(api "$U/api/games" | python3 -c 'import json,sys;print([g["p"] for g in json
 rm_ "$z" | grep -q '"removed":\["games/NES/Homebrew.zip"\]' || fail "game in a zip"
 test -e "$T/sd/games/NES/Homebrew.zip" && fail "zip still there"
 test -e "$T/sd/games/NES/Mega Man 2 (USA).nes" || fail "another game was removed"
-for _ in $(seq 30); do n=$(count); [ "$n" -lt "$after" ] && break; sleep 0.5; done
-[ "$n" -lt "$after" ] || fail "library not rescanned after removing ($after -> $n)"
+r=$(api --data '{"paths":["games/SNES/F-Zero (USA).sfc","games/SNES/Mega Man X (USA).sfc","games/SNES/nope.sfc"]}' "$U/api/remove")
+echo "$r" | python3 -c '
+import json,sys
+r=json.load(sys.stdin)
+assert r["ok"] and len(r["removed"])==2 and len(r["failed"])==1, r' || fail "bulk remove: $r"
+test -e "$T/sd/games/SNES/F-Zero (USA).sfc" && fail "bulk remove left a game"
+for _ in $(seq 30); do n=$(count); [ "$n" -le $((after - 4)) ] && break; sleep 0.5; done
+[ "$n" -le $((after - 4)) ] || fail "library not rescanned after removing ($after -> $n)"
 grep -q "secret\|password=pw" "$T/spark.log" && fail "password in the log"
 echo "web: passed ($before -> $after games)"
