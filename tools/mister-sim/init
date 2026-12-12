@@ -1,0 +1,14 @@
+#!/bin/busybox sh
+# Test rig VM init: mount the host share and run /host/scenario.sh.
+/bin/busybox --install -s /bin
+printf "#!/bin/sh\nexec /bin/sh \"\$@\"\n" > /bin/bash; chmod +x /bin/bash  # MiSTer scripts start with #!/bin/bash
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm; mount -t devpts devpts /dev/pts; mount -t tmpfs tmp /tmp; mount -t tmpfs shm /dev/shm
+for m in virtio_dma_buf virtio-gpu netfs 9pnet 9pnet_virtio 9p; do insmod /mods/$m.ko 2>/dev/null; done
+mount -t 9p -o trans=virtio,version=9p2000.L,msize=262144 host /host
+mkdir -p /media/fat && mount --bind /host/sd /media/fat
+echo "rig: start"
+sh -c '. /host/rig.sh; . /host/scenario.sh'
+echo "rig: end"
+sync
+poweroff -f

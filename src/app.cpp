@@ -4,9 +4,17 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cmath>
 #include <cstdio>
 
 namespace spark {
+
+volatile std::sig_atomic_t g_stop_requested = 0;
 
 namespace {
 
@@ -14,12 +22,36 @@ constexpr int kRowH = 42;
 constexpr int kListTop = 72;
 constexpr int kListRows = 8;
 constexpr int kHelpY = 440;
+constexpr int kSysCols = 4, kSysRows = 3;  // Systems: a grid of console cards
 constexpr double kSplashMin = 1.5;      // seconds the splash stays up (safe-mode window)
 constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a core
 constexpr double kReturnPause = 0.8;
 
-const char* kTiles[4] = {"All games", "Systems", "Favorites", "Settings"};
-const char* kSettings[3] = {"Rescan games", "Exit to MiSTer menu", "About Spark"};
+// Home tiles: three on top, two wider ones below.
+const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
+constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
+// Settings rows, in order.
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
+const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
+                           SetRow::ResetPads, SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
+                           SetRow::Exit,      SetRow::About};
+enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
+bool row_cycles(SetRow r) {
+    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt ||
+           r == SetRow::Upload || r == SetRow::UpdateAll;
+}
+
+// Controller setup asks for these, in this order.
+const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B,
+                            Button::X,  Button::Y,    Button::L,    Button::R,     Button::L2,
+                            Button::R2, Button::Start};
+constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
+constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
+const Color kSetGreen = Color::hex(0x7BD88F);
+constexpr int kSetRowCount = int(sizeof kSetRows / sizeof kSetRows[0]);
+
+const char* kStartOptions[][2] = {
+    {"home", "Home screen"}, {"library", "All games"}, {"favorites", "Favorites"}, {"resume", "Last game played"}};
 
 std::string plural(int n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);
@@ -31,6 +63,8 @@ App::App(Platform& platform, bool fast_start) : p_(platform), lib_(platform.root
 
 App::~App() {
     if (scan_thread_.joinable()) scan_thread_.join();
+    if (pad_body_) SDL_DestroyTexture(pad_body_);
+    if (pad_back_) SDL_DestroyTexture(pad_back_);
 }
 
 double App::since(Clock::time_point t) const {
@@ -52,19 +86,49 @@ int App::run() {
     }
 
     lib_.load_recent(p_.spark_dir());
+    lib_.load_favorites(p_.spark_dir());
+    activity_.load(p_.spark_dir(), p_.root);
+    settings_.load(p_.spark_dir());
+    theme::apply(settings_.theme);
+    pad_maps_ = load_pad_maps(p_.spark_dir());
+    if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
+    art_ = std::make_unique<BoxArt>(p_.spark_dir());
+    web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
+    updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
+    if (settings_.web) start_web();
+    have_cache_ = lib_.load_cache(p_.spark_dir());
+    if (have_cache_)
+        std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
     started_ = state_since_ = Clock::now();
     stack_.push_back(View{Screen::Splash});
     start_scan();
 
     while (running_) {
+        if (g_stop_requested) {
+            std::fprintf(stderr, "spark: asked to stop\n");
+            break;
+        }
         for (const ButtonEvent& e : p_.poll()) {
             if (e.button == Button::Quit) running_ = false;
             else if (e.down) handle(e.button);
         }
         tick();
+        {
+            Screen now = top().screen;
+            bool busy = now == Screen::InGame || now == Screen::Launching;
+            art_->set_paused(busy);  // the core may be reading the SD card
+            web_->set_busy(busy);
+            if (!busy) update_web();
+            if (!busy && art_->take_changes(p_.renderer())) dirty_ = true;
+        }
 
         Screen s = top().screen;
-        bool animating = s == Screen::Splash || s == Screen::Launching || s == Screen::Returning;
+        if (art_status_shown() && Clock::now() >= next_status_frame_) {
+            next_status_frame_ = Clock::now() + std::chrono::milliseconds(120);
+            dirty_ = true;
+        }
+        bool animating = s == Screen::Splash || s == Screen::Launching || s == Screen::Returning ||
+                         (s == Screen::PadSetup && pad_held_ >= 0);
         if (s != Screen::InGame && (dirty_ || animating)) {
             draw();
             p_.present();
@@ -114,6 +178,36 @@ void App::open_games(int system) {
     push(v);
 }
 
+void App::open_favorites() {
+    View v{Screen::Games};
+    v.system = kFavoritesList;
+    v.items = lib_.favorites();
+    if (v.items.empty()) {
+        show_message("No favorites yet", "Press X on any game in a list to add it here.\nPress X again to remove it.");
+        return;
+    }
+    push(v);
+}
+
+void App::toggle_favorite() {
+    View& v = top();
+    if (v.screen != Screen::Games || v.items.empty()) return;
+    const Game& g = lib_.games()[v.items[v.sel]];
+    bool now = lib_.toggle_favorite(g, p_.spark_dir());
+    std::fprintf(stderr, "spark: %s %s\n", now ? "favorite:" : "no longer a favorite:", g.title.c_str());
+    if (!now && v.system == kFavoritesList) {
+        // Gone from the Favorites list straight away.
+        v.items.erase(v.items.begin() + v.sel);
+        if (v.items.empty()) {
+            pop();
+            return;
+        }
+        v.sel = std::min(v.sel, int(v.items.size()) - 1);
+        v.top = std::max(0, std::min(v.top, int(v.items.size()) - kListRows));
+    }
+    dirty_ = true;
+}
+
 void App::open_systems() {
     View v{Screen::Systems};
     for (int i = 0; i < int(Library::systems().size()); ++i)
@@ -155,6 +249,29 @@ void App::launch(int game) {
     state_since_ = next_host_check_ = Clock::now();
 }
 
+// A core is running a game: Spark's own launch, or one from MiSTer's menu
+// (then only the core is known).
+void App::begin_session() {
+    if (launching_game_ >= 0) {
+        const Game& g = lib_.games()[launching_game_];
+        activity_.begin(Library::systems()[g.system].id, g.path, g.title);
+        return;
+    }
+    std::string core = p_.core_name();
+    std::string lower;
+    for (char c : core) lower += char(std::tolower((unsigned char)c));
+    for (const System& s : Library::systems()) {
+        std::string base = s.rbf.substr(s.rbf.find_last_of('/') + 1), b;
+        for (char c : base) b += char(std::tolower((unsigned char)c));
+        if (!b.empty() && b == lower) {
+            activity_.begin(s.id, "", s.name + " (from MiSTer's menu)");
+            return;
+        }
+    }
+    activity_.begin(core.empty() ? "core:?" : "core:" + core, "",
+                    core.empty() ? "A game from MiSTer's menu" : core + " (from MiSTer's menu)");
+}
+
 void App::leave_to_mister() {
     p_.exit_to_mister_menu();
     running_ = false;
@@ -166,25 +283,52 @@ void App::leave_to_mister() {
 
 void App::tick() {
     View& v = top();
+    // Take a finished scan, but only where no list of games is on screen
+    // (lists hold indexes into games()).
+    Screen s = v.screen;
+    if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings || s == Screen::Activity ||
+                             s == Screen::Message)) {
+        bool first = !scan_logged_;
+        bool changed = lib_.apply_scan();
+        if (first) {
+            scan_logged_ = true;
+            std::fprintf(stderr, "spark: found %d games in %.1fs%s\n", int(lib_.games().size()), since(started_),
+                         have_cache_ ? (changed ? " (the list changed)" : " (no change)") : "");
+        }
+        if (changed || first) {
+            lib_.save_cache(p_.spark_dir());
+            start_art_downloads();
+        }
+        if (changed) {
+            int n = int(lib_.recent().size());
+            if (home_card_ >= n) home_card_ = std::max(0, n - 1);
+            if (n == 0) home_area_ = 1;
+            dirty_ = true;
+        }
+    }
+    if (s == Screen::PadSetup) pad_setup_tick();
     switch (v.screen) {
         case Screen::Splash:
-            if (!lib_.scanning() && (fast_start_ || since(started_) >= kSplashMin)) {
+            if ((have_cache_ || !lib_.scanning()) && (fast_start_ || since(started_) >= kSplashMin)) {
                 v.screen = Screen::Home;
                 auto recent = lib_.recent();
                 home_area_ = recent.empty() ? 1 : 0;
                 home_card_ = home_tile_ = 0;
                 dirty_ = true;
+                start_screen();  // may push a list or launch a game; v is stale after this
             }
             break;
 
         case Screen::InGame: {
+            activity_.tick();
             if (Clock::now() < next_host_check_) break;
             next_host_check_ = Clock::now() + std::chrono::milliseconds(500);
             HostState h = p_.host_state();
             if (game_phase_ == 0) {
                 if (h == HostState::Game) {
                     game_phase_ = 1;
-                } else if (since(state_since_) > kCoreStartTimeout) {
+                    begin_session();
+                } else if (launching_game_ >= 0 && since(state_since_) > kCoreStartTimeout) {
                     // Main never left the menu: the load failed.
                     std::string err;
                     p_.reclaim_screen(err);
@@ -192,7 +336,8 @@ void App::tick() {
                     show_message("The game didn't start",
                                  "MiSTer didn't load the core. Check that the core and any BIOS files are installed.");
                 }
-            } else if (h == HostState::Menu) {
+            } else if (h == HostState::Menu && game_phase_ == 1) {
+                activity_.end();
                 std::string err;
                 if (!p_.reclaim_screen(err)) {
                     std::fprintf(stderr, "spark: couldn't take the screen back: %s\n", err.c_str());
@@ -218,15 +363,30 @@ void App::tick() {
             break;
 
         default: {
-            // The player can start a core from MiSTer's own menu (F12) while
-            // Spark is hidden. Notice, and come back when they quit it.
             if (Clock::now() < next_host_check_) break;
-            next_host_check_ = Clock::now() + std::chrono::seconds(1);
+            next_host_check_ = Clock::now() + std::chrono::milliseconds(500);
+            // The player opened MiSTer's own menu (the controller's menu
+            // button, F12) or Main started a script: Main has the screen.
+            // Hand it over cleanly and wait. If they play a game from there,
+            // Spark comes back when they quit it.
+            if (p_.on_screen()) {
+                offscreen_checks_ = 0;
+            } else if (++offscreen_checks_ >= 2) {
+                offscreen_checks_ = 0;
+                p_.hidden();
+                launching_game_ = -1;
+                push(View{Screen::InGame});
+                game_phase_ = 0;  // waiting for a game to start; no time limit
+                state_since_ = Clock::now();
+                break;
+            }
+            // A core was started some other way while Spark was up.
             if (p_.host_state() == HostState::Game) {
                 launching_game_ = -1;
                 push(View{Screen::InGame});
                 game_phase_ = 1;
                 state_since_ = Clock::now();
+                begin_session();
             }
             break;
         }
@@ -248,10 +408,24 @@ void App::handle(Button b) {
         case Screen::Systems:
         case Screen::Games: handle_list(b); break;
         case Screen::Settings: handle_settings(b); break;
-        case Screen::Favorites:
-        case Screen::Message:
-            if (b == Button::A || b == Button::B) pop();
+        case Screen::Activity:
+            if (b == Button::B) pop();
             break;
+        case Screen::PadSetup:
+            // Only keyboards get here while a controller is being set up.
+            if (b == Button::B) {
+                std::fprintf(stderr, "spark: controller setup cancelled\n");
+                pad_setup_close();
+            } else if (b == Button::A && pad_step_ >= kPadStepCount) {
+                pad_setup_save();
+            }
+            break;
+        case Screen::Message: {
+            int what = top().confirm;
+            if (b == Button::A || b == Button::B) pop();
+            if (b == Button::A && what) confirm(what);
+            break;
+        }
         default:
             break;  // Launching / InGame / Returning ignore input
     }
@@ -266,26 +440,27 @@ void App::handle_home(Button b) {
         switch (b) {
             case Button::Left: home_card_ = std::max(0, home_card_ - 1); break;
             case Button::Right: home_card_ = std::min(cards - 1, home_card_ + 1); break;
-            case Button::Down: home_area_ = 1; home_tile_ = std::min(1, home_card_ * 2 / 3); break;
+            case Button::Down: home_area_ = 1; home_tile_ = std::min(2, home_card_); break;
             case Button::A: launch(recent[home_card_]); break;
             default: break;
         }
         return;
     }
     switch (b) {
-        case Button::Left: if (home_tile_ % 2 == 1) --home_tile_; break;
-        case Button::Right: if (home_tile_ % 2 == 0) ++home_tile_; break;
+        case Button::Left: if (home_tile_ != 0 && home_tile_ != 3) --home_tile_; break;
+        case Button::Right: if (home_tile_ != 2 && home_tile_ != 4) ++home_tile_; break;
         case Button::Up:
-            if (home_tile_ >= 2) home_tile_ -= 2;
-            else if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_ == 0 ? 0 : cards - 1); }
+            if (home_tile_ >= 3) home_tile_ = home_tile_ == 3 ? 0 : 1;
+            else if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_); }
             break;
-        case Button::Down: if (home_tile_ < 2) home_tile_ += 2; break;
+        case Button::Down: if (home_tile_ < 3) home_tile_ = home_tile_ == 0 ? 3 : 4; break;
         case Button::A:
             switch (home_tile_) {
-                case 0: open_games(-1); break;
-                case 1: open_systems(); break;
-                case 2: push(View{Screen::Favorites}); break;
-                case 3: push(View{Screen::Settings}); break;
+                case kTileAll: open_games(-1); break;
+                case kTileSystems: open_systems(); break;
+                case kTileActivity: push(View{Screen::Activity}); break;
+                case kTileFavorites: open_favorites(); break;
+                case kTileSettings: push(View{Screen::Settings}); break;
             }
             break;
         default: break;
@@ -295,6 +470,25 @@ void App::handle_home(Button b) {
 void App::handle_list(Button b) {
     View& v = top();
     int n = int(v.items.size());
+    if (v.screen == Screen::Systems) {
+        // A grid of cards, kSysCols across.
+        switch (b) {
+            case Button::Left: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
+            case Button::Right: v.sel = v.sel < n - 1 ? v.sel + 1 : 0; break;
+            case Button::Up: if (v.sel >= kSysCols) v.sel -= kSysCols; break;
+            case Button::Down:
+                if (v.sel + kSysCols < n) v.sel += kSysCols;
+                else if (v.sel / kSysCols < (n - 1) / kSysCols) v.sel = n - 1;  // to the shorter last row
+                break;
+            case Button::B: pop(); return;
+            case Button::A: open_games(v.items[v.sel]); return;
+            default: return;
+        }
+        int row = v.sel / kSysCols;
+        if (row < v.top) v.top = row;
+        if (row >= v.top + kSysRows) v.top = row - kSysRows + 1;
+        return;
+    }
     switch (b) {
         case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
         case Button::Down: v.sel = v.sel < n - 1 ? v.sel + 1 : 0; break;
@@ -303,6 +497,10 @@ void App::handle_list(Button b) {
         case Button::Right:
         case Button::R: v.sel = std::min(n - 1, v.sel + kListRows); break;
         case Button::B: pop(); return;
+        case Button::X:
+        case Button::Y:  // pads differ in which top button Main sends as Space or Tab
+            if (v.screen == Screen::Games) toggle_favorite();
+            return;
         case Button::A:
             if (v.screen == Screen::Systems) open_games(v.items[v.sel]);
             else launch(v.items[v.sel]);
@@ -313,27 +511,765 @@ void App::handle_list(Button b) {
     if (v.sel >= v.top + kListRows) v.top = v.sel - kListRows + 1;
 }
 
+void App::start_screen() {
+    const std::string& s = settings_.start_with;
+    if (s == "library") {
+        open_games(-1);
+    } else if (s == "favorites") {
+        if (!lib_.favorites().empty()) open_favorites();
+    } else if (s == "resume") {
+        auto recent = lib_.recent();
+        if (!recent.empty()) {
+            std::fprintf(stderr, "spark: resuming %s\n", lib_.games()[recent[0]].title.c_str());
+            launch(recent[0]);
+        }
+    }
+}
+
 void App::handle_settings(Button b) {
     View& v = top();
+    SetRow row = kSetRows[v.sel];
     switch (b) {
-        case Button::Up: v.sel = std::max(0, v.sel - 1); break;
-        case Button::Down: v.sel = std::min(2, v.sel + 1); break;
-        case Button::B: pop(); break;
+        case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kSetRowCount - 1; return;
+        case Button::Down: v.sel = v.sel < kSetRowCount - 1 ? v.sel + 1 : 0; return;
+        case Button::B: pop(); return;
         case Button::A:
-            if (v.sel == 0) {
-                start_scan();
-                scan_thread_.join();
-                show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
-            } else if (v.sel == 1) {
-                leave_to_mister();
-            } else {
+        case Button::Left:
+        case Button::Right:
+            break;
+        default: return;
+    }
+    int step = b == Button::Left ? -1 : 1;
+    switch (row) {
+        case SetRow::StartWith: {
+            int n = 4, cur = 0;
+            for (int i = 0; i < n; ++i)
+                if (settings_.start_with == kStartOptions[i][0]) cur = i;
+            settings_.start_with = kStartOptions[(cur + step + n) % n][0];
+            settings_.save(p_.spark_dir());
+            break;
+        }
+        case SetRow::Theme: {
+            const auto& themes = theme::all();
+            int n = int(themes.size()), cur = 0;
+            for (int i = 0; i < n; ++i)
+                if (settings_.theme == themes[i].id) cur = i;
+            settings_.theme = themes[(cur + step + n) % n].id;
+            theme::apply(settings_.theme);
+            settings_.save(p_.spark_dir());
+            break;
+        }
+        case SetRow::BootStart: {
+            bool on = !boot_start_enabled(p_.root);
+            if (!set_boot_start(p_.root, on))
+                show_message("Couldn't change that", "Spark couldn't write linux/user-startup.sh on the SD card.");
+            std::fprintf(stderr, "spark: start at boot %s\n", on ? "on" : "off");
+            break;
+        }
+        case SetRow::BoxArt:
+            settings_.box_art = !settings_.box_art;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: box art %s\n", settings_.box_art ? "on" : "off");
+            if (settings_.box_art) start_art_downloads();
+            else art_->stop_downloads();
+            break;
+        case SetRow::ScreenScraper:
+            if (b != Button::A) return;
+            if (!settings_.box_art) {
+                show_message("Box art is off", "Turn Box art on first: ScreenScraper only adds pictures.");
+                break;
+            }
+            start_art_downloads();  // reads screenscraper.ini again and signs in
+            if (art_->screenscraper().state() == ScreenScraper::State::NotSetUp)
+                show_message("Add your account",
+                             "Put your ScreenScraper username and password in spark/screenscraper.ini "
+                             "on the SD card, then press A here again.");
+            break;
+        case SetRow::Updates: {
+            if (b != Button::A) return;
+            Updater::State s = updater_->state();
+            if (s == Updater::State::Available) {
+                View v{Screen::Message};
+                v.title = "Spark " + updater_->latest();
+                std::string notes = updater_->notes();
+                v.body = (notes.empty() ? std::string("A new version of Spark.") : notes) + "\n\nInstall it now?";
+                v.confirm = kConfirmInstall;
+                v.yes = "Install";
+                push(v);
+            } else if (s == Updater::State::Installed) {
+                confirm(kConfirmRestart);
+            } else if (s != Updater::State::Checking && s != Updater::State::Installing) {
+                updater_->check();
+            }
+            break;
+        }
+        case SetRow::UpdateAll: {
+            bool on = !Updater::update_all_enabled(p_.root);
+            if (!Updater::set_update_all(p_.root, on))
+                show_message("Couldn't change that", "Spark couldn't write downloader.ini on the SD card.");
+            std::fprintf(stderr, "spark: updates through update_all %s\n", on ? "on" : "off");
+            break;
+        }
+        case SetRow::Uninstall: {
+            if (b != Button::A) return;
+            View v{Screen::Message};
+            v.title = "Uninstall Spark?";
+            v.body = "This removes Spark, its settings and its box art from the SD card, and stops it starting at "
+                     "boot. Your games and saves stay.";
+            v.confirm = kConfirmUninstall;
+            v.yes = "Uninstall";
+            push(v);
+            break;
+        }
+        case SetRow::Upload:
+            settings_.web = !settings_.web;
+            settings_.save(p_.spark_dir());
+            if (settings_.web) start_web();
+            else web_->stop();
+            web_status_at_ = -1;
+            std::fprintf(stderr, "spark: upload page %s\n", settings_.web ? "on" : "off");
+            break;
+        case SetRow::Controller:
+            if (b != Button::A) return;
+            open_pad_setup();
+            break;
+        case SetRow::ResetPads:
+            if (b != Button::A) return;
+            if (pad_maps_.empty()) {
+                show_message("Nothing to reset", "No controller has been set up, so the usual layout is in use.");
+                break;
+            }
+            pad_maps_.clear();
+            std::remove((p_.spark_dir() + "/controllers.ini").c_str());
+            p_.set_pad_maps(pad_maps_);
+            std::fprintf(stderr, "spark: controller layouts reset\n");
+            show_message("Controllers reset", "Every controller is back to the usual layout.");
+            break;
+        case SetRow::Rescan:
+            if (b != Button::A) return;
+            start_scan();
+            scan_thread_.join();
+            if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
+            show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
+            break;
+        case SetRow::Exit:
+            if (b == Button::A) leave_to_mister();
+            break;
+        case SetRow::About:
+            if (b == Button::A)
                 show_message("Spark " SPARK_VERSION,
                              "A games-first front end for MiSTer.\nFree software under the GPL-3.0.\n"
                              "github.com/ilfordhp50/spark-mister");
-            }
             break;
-        default: break;
     }
+    dirty_ = true;
+}
+
+void App::confirm(int what) {
+    switch (what) {
+        case kConfirmInstall:
+            updater_->install();
+            break;
+        case kConfirmRestart:
+            restart_spark();
+            break;
+        case kConfirmUninstall:
+            std::fprintf(stderr, "spark: uninstalling\n");
+            web_->stop();
+            art_->stop_downloads();
+            Updater::uninstall(p_.root, p_.spark_dir());
+            leave_to_mister();
+            break;
+        default:
+            break;
+    }
+    dirty_ = true;
+}
+
+// Starts the newly installed Spark the way the boot script does, then hands
+// the screen to MiSTer's menu; the new Spark takes it over a moment later.
+void App::restart_spark() {
+    std::string boot = p_.spark_dir() + "/spark_boot.sh";
+    struct stat st{};
+    if (stat(boot.c_str(), &st) == 0 && p_.root == "/media/fat") {
+        pid_t pid = fork();
+        if (pid == 0) {
+            setsid();
+            for (int fd = 3; fd < 256; ++fd) close(fd);
+            execl("/bin/sh", "sh", "-c", ("sleep 3; exec " + boot).c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        std::fprintf(stderr, "spark: restarting for the update\n");
+    }
+    leave_to_mister();
+}
+
+void App::start_web() {
+    const char* env = std::getenv("SPARK_WEB_PORT");  // tests
+    bool ok = env && *env ? web_->start(std::atoi(env)) : (web_->start(80) || web_->start(8080));
+    if (!ok) std::fprintf(stderr, "spark: upload page: can't open a port\n");
+}
+
+void App::update_web() {
+    Updater::State us = updater_->state();
+    if (us != shown_update_) {
+        shown_update_ = us;
+        dirty_ = true;
+        if (us == Updater::State::Installed) {
+            View v{Screen::Message};
+            v.title = "Spark " + updater_->latest() + " is installed";
+            v.body = "Spark restarts to finish. It takes a few seconds.";
+            v.confirm = kConfirmRestart;
+            v.yes = "Restart now";
+            push(v);
+        }
+    }
+    if (web_->take_account_changed()) start_art_downloads();  // signs in again
+    if (web_->take_library_changed()) rescan_wanted_ = true;
+    if (rescan_wanted_ && !lib_.scanning()) {
+        rescan_wanted_ = false;
+        start_scan();  // applied by tick() when no game list is on screen
+    }
+    if (since(started_) - web_status_at_ < 1.0) return;
+    web_status_at_ = since(started_);
+    // The page's "Your games" list, made again when the library changes.
+    if (web_->running() && !lib_.scanning() &&
+        (lib_.games().data() != web_games_data_ || lib_.games().size() != web_games_n_)) {
+        web_games_data_ = lib_.games().data();
+        web_games_n_ = lib_.games().size();
+        std::string prefix = p_.root + "/";
+        auto rel = [&](const std::string& path) {
+            return path.compare(0, prefix.size(), prefix) == 0 ? path.substr(prefix.size()) : path;
+        };
+        auto js = [](const std::string& s) {
+            std::string o = "\"";
+            for (unsigned char c : s) {
+                if (c == '"' || c == '\\') o += '\\';
+                if (c >= 0x20) o += char(c);
+            }
+            return o + "\"";
+        };
+        std::string json = "[";
+        std::map<std::string, std::string> art;
+        for (int i : lib_.all_sorted()) {
+            const Game& g = lib_.games()[i];
+            const System& s = Library::systems()[g.system];
+            std::string r = rel(g.path);
+            art[r] = rel(art_->file_for(g));
+            if (json.size() > 1) json += ",";
+            json += "{\"p\":" + js(r) + ",\"t\":" + js(g.title) + ",\"g\":" + js(g.tags) + ",\"s\":" + js(s.name) +
+                    ",\"i\":" + js(s.id) + ",\"h\":" + js(s.short_name) + ",\"k\":\"" + [&] {
+                        char c[8];
+                        std::snprintf(c, sizeof c, "#%06X", s.color);
+                        return std::string(c);
+                    }() + "\"}";
+        }
+        json += "]";
+        web_->set_games(std::move(json), std::move(art));
+    }
+    if (activity_.revision() != web_activity_rev_) {
+        web_activity_rev_ = activity_.revision();
+        auto js = [](const std::string& s) {
+            std::string o = "\"";
+            for (unsigned char c : s) {
+                if (c == '"' || c == '\\') o += '\\';
+                if (c >= 0x20) o += char(c);
+            }
+            return o + "\"";
+        };
+        std::string json = "{\"sessions\":[";
+        bool first = true;
+        for (const Session& s : activity_.sessions()) {
+            if (!first) json += ",";
+            first = false;
+            json += "[" + std::to_string(s.start) + "," + std::to_string(s.seconds) + "," + js(s.system) + "," +
+                    js(s.path) + "," + js(s.title) + "]";
+        }
+        json += "],\"systems\":{";
+        first = true;
+        for (const System& s : Library::systems()) {
+            char col[8];
+            std::snprintf(col, sizeof col, "#%06X", s.color);
+            if (!first) json += ",";
+            first = false;
+            json += js(s.id) + ":{\"name\":" + js(s.name) + ",\"color\":\"" + col + "\"}";
+        }
+        json += "}}";
+        web_->set_activity(std::move(json));
+    }
+    if (web_->running()) {
+        std::string ip = local_address();
+        web_address_ = ip.empty() ? "" : "http://" + ip + (web_->port() == 80 ? "" : ":" + std::to_string(web_->port()));
+    }
+    // What the page shows about Spark.
+    const ScreenScraper& ss = art_->screenscraper();
+    std::string ss_text;
+    switch (ss.state()) {
+        case ScreenScraper::State::NotSetUp: ss_text = "Not set up."; break;
+        case ScreenScraper::State::NoDevKey: ss_text = "Not available yet: this Spark has no ScreenScraper developer key."; break;
+        case ScreenScraper::State::Checking: ss_text = "Signing in\xE2\x80\xA6"; break;
+        case ScreenScraper::State::SignedIn: ss_text = "Signed in as " + ss.user() + (ss.detail().empty() ? "." : " \xC2\xB7 " + ss.detail() + "."); break;
+        case ScreenScraper::State::BadLogin: ss_text = "Login failed: check the username and password."; break;
+        case ScreenScraper::State::Closed: ss_text = "ScreenScraper is closed or busy right now."; break;
+        case ScreenScraper::State::Quota: ss_text = "No more lookups today."; break;
+        case ScreenScraper::State::NetError: ss_text = "Can\xE2\x80\x99t reach ScreenScraper."; break;
+    }
+    auto q = [](const std::string& s) {
+        std::string o = "\"";
+        for (unsigned char c : s) {
+            if (c == '"' || c == '\\') o += '\\';
+            if (c >= 0x20) o += char(c);
+        }
+        return o + "\"";
+    };
+    std::string user = ss.state() == ScreenScraper::State::NotSetUp ? "" : ss.user();
+    web_->set_status("{\"games\":" + std::to_string(lib_.games().size()) + ",\"screenscraper\":{\"text\":" + q(ss_text) +
+                     ",\"user\":" + q(user) + "}" +
+                     (art_ ? ",\"art\":{\"active\":" + std::string(art_->downloading() && settings_.box_art ? "true" : "false") +
+                                 ",\"found\":" + std::to_string(art_->downloaded()) + "}"
+                           : std::string()) +
+                     "}");
+}
+
+void App::start_art_downloads() {
+    if (!settings_.box_art) return;
+    // What the player sees first: recent games, favorites, then the rest.
+    std::vector<const Game*> order;
+    for (int i : lib_.recent()) order.push_back(&lib_.games()[i]);
+    for (int i : lib_.favorites()) order.push_back(&lib_.games()[i]);
+    for (const Game& g : lib_.games()) order.push_back(&g);
+    art_->start_downloads(order);
+}
+
+void App::draw_art(const Game& g, int x, int y, int w, int h) {
+    const ArtImage* art = art_->get(p_.renderer(), g);
+    if (!art) return;
+    double s = std::min(double(w) / art->w, double(h) / art->h);
+    SDL_Rect dst{0, 0, std::max(1, int(art->w * s)), std::max(1, int(art->h * s))};
+    dst.x = x + (w - dst.w) / 2;
+    dst.y = y + (h - dst.h) / 2;
+    SDL_RenderCopy(p_.renderer(), art->tex, nullptr, &dst);
+}
+
+// ---------------------------------------------------------------------------
+// Controller setup
+// ---------------------------------------------------------------------------
+
+void App::open_pad_setup() {
+    pad_id_.clear();
+    pad_name_.clear();
+    pad_map_.clear();
+    pad_step_ = 0;
+    pad_held_ = -1;
+    pad_lit_.clear();
+    pad_note_.clear();
+    p_.set_pad_capture(true);
+    push(View{Screen::PadSetup});
+    std::fprintf(stderr, "spark: controller setup opened\n");
+}
+
+void App::pad_setup_close() {
+    p_.set_pad_capture(false);
+    pop();
+}
+
+void App::pad_setup_save() {
+    for (Button need : {Button::Up, Button::Down, Button::A, Button::B}) {
+        bool have = false;
+        for (auto& kv : pad_map_) have = have || kv.second == need;
+        if (!have) {
+            pad_note_ = std::string("Spark needs ") + button_name(need) + ": hold B to start over.";
+            return;
+        }
+    }
+    pad_maps_[pad_id_] = pad_map_;
+    if (!save_pad_maps(p_.spark_dir(), pad_maps_)) {
+        pad_note_ = "Couldn't write controllers.ini on the SD card.";
+        return;
+    }
+    p_.set_pad_maps(pad_maps_);
+    std::fprintf(stderr, "spark: controller %s (%s) saved with %d buttons\n", pad_id_.c_str(), pad_name_.c_str(),
+                 int(pad_map_.size()));
+    pad_setup_close();
+    show_message("Controller saved", pad_name_ + " is set up. Settings > Reset controllers undoes it.");
+}
+
+void App::pad_setup_tick() {
+    for (const PadInput& in : p_.take_pad_inputs()) pad_setup_input(in);
+    // Held long enough: skip this step, or start over.
+    if (pad_held_ >= 0 && !pad_held_used_ && since(pad_held_since_) >= kPadSkipHold) {
+        pad_held_used_ = true;
+        dirty_ = true;
+        if (pad_step_ < kPadStepCount) {
+            std::fprintf(stderr, "spark: setup: skipped %s\n", button_name(kPadSteps[pad_step_]));
+            pad_note_.clear();
+            ++pad_step_;
+        } else {
+            auto f = pad_map_.find(pad_held_);
+            if (f != pad_map_.end() && f->second == Button::B) {
+                std::fprintf(stderr, "spark: setup: starting over\n");
+                pad_map_.clear();
+                pad_step_ = 0;
+                pad_lit_.clear();
+                pad_note_.clear();
+            }
+        }
+    }
+}
+
+void App::pad_setup_input(const PadInput& in) {
+    if (pad_id_.empty() && in.down) {  // the first press picks the controller
+        pad_id_ = in.pad;
+        pad_name_ = in.name;
+        std::fprintf(stderr, "spark: setting up %s (%s)\n", pad_id_.c_str(), pad_name_.c_str());
+    }
+    if (in.pad != pad_id_) return;
+    dirty_ = true;
+    if (in.down) {
+        if (pad_held_ < 0) {
+            pad_held_ = in.code;
+            pad_held_used_ = false;
+            pad_held_since_ = Clock::now();
+        }
+        if (pad_step_ >= kPadStepCount) {
+            pad_lit_.push_back(in.code);
+            auto f = pad_map_.find(in.code);
+            if (f != pad_map_.end() && f->second == Button::Start) pad_setup_save();
+        }
+        return;
+    }
+    // Released.
+    pad_lit_.erase(std::remove(pad_lit_.begin(), pad_lit_.end(), in.code), pad_lit_.end());
+    if (in.code != pad_held_) return;
+    bool used = pad_held_used_;
+    pad_held_ = -1;
+    if (used || pad_step_ >= kPadStepCount) return;
+    Button want = kPadSteps[pad_step_];
+    auto f = pad_map_.find(in.code);
+    if (f != pad_map_.end()) {
+        pad_note_ = std::string("That one is already ") + button_name(f->second) + ".";
+        return;
+    }
+    pad_map_[in.code] = want;
+    pad_note_.clear();
+    std::fprintf(stderr, "spark: setup: %s = input %d\n", button_name(want), in.code);
+    ++pad_step_;
+}
+
+namespace {
+
+Color mix(Color a, Color b, double t) {
+    return {uint8_t(a.r + (b.r - a.r) * t), uint8_t(a.g + (b.g - a.g) * t), uint8_t(a.b + (b.b - a.b) * t), 255};
+}
+
+// The controller drawing, in its own units (about 1140 x 700, like a
+// line drawing of a modern pad seen from the front).
+std::vector<SDL_FPoint> circle_pts(float cx, float cy, float r, int n = 72) {
+    std::vector<SDL_FPoint> out;
+    for (int i = 0; i < n; ++i) {
+        float a = float(i) * 6.2831853f / n;
+        out.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
+    }
+    return out;
+}
+
+// Rounds a closed outline's corners (Chaikin's method).
+std::vector<SDL_FPoint> smooth(std::vector<SDL_FPoint> pts, int rounds = 4) {
+    for (int k = 0; k < rounds; ++k) {
+        std::vector<SDL_FPoint> out;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            SDL_FPoint a = pts[i], b = pts[(i + 1) % pts.size()];
+            out.push_back({0.75f * a.x + 0.25f * b.x, 0.75f * a.y + 0.25f * b.y});
+            out.push_back({0.25f * a.x + 0.75f * b.x, 0.25f * a.y + 0.75f * b.y});
+        }
+        pts = std::move(out);
+    }
+    return pts;
+}
+
+std::vector<SDL_FPoint> mirror(std::vector<SDL_FPoint> pts) {
+    for (auto& p : pts) p.x = 1310 - p.x;
+    return pts;
+}
+
+// The body: two round wings, the middle, two grips and the stick wells.
+std::vector<std::vector<SDL_FPoint>> pad_body() {
+    std::vector<std::vector<SDL_FPoint>> polys;
+    polys.push_back(circle_pts(330, 300, 185));
+    polys.push_back(circle_pts(980, 300, 185));
+    polys.push_back(smooth({{330, 128}, {980, 128}, {990, 470}, {320, 470}}, 2));
+    std::vector<SDL_FPoint> grip = smooth({{165, 330}, {112, 440}, {86, 570}, {96, 660}, {150, 708}, {220, 714},
+                                           {285, 685}, {340, 620}, {395, 545}, {440, 470}, {400, 380}});
+    polys.push_back(grip);
+    polys.push_back(mirror(grip));
+    polys.push_back(circle_pts(490, 455, 118));
+    polys.push_back(circle_pts(820, 455, 118));
+    return polys;
+}
+
+// A plus-shaped plate (D-pad and face buttons sit on one).
+std::vector<std::vector<SDL_FPoint>> plus_plate(float cx, float cy, float arm, float half) {
+    auto rect = [](float x0, float y0, float x1, float y1) {
+        return std::vector<SDL_FPoint>{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    };
+    return {rect(cx - half, cy - arm, cx + half, cy + arm), rect(cx - arm, cy - half, cx + arm, cy + half)};
+}
+
+const char* pad_step_name(Button b) {
+    switch (b) {
+        case Button::Up: return "D-pad Up";
+        case Button::Down: return "D-pad Down";
+        case Button::Left: return "D-pad Left";
+        case Button::Right: return "D-pad Right";
+        case Button::L: return "L1 (shoulder)";
+        case Button::R: return "R1 (shoulder)";
+        case Button::L2: return "L2 (trigger)";
+        case Button::R2: return "R2 (trigger)";
+        default: return button_name(b);
+    }
+}
+
+}  // namespace
+
+void App::draw_pad_setup() {
+    const bool testing = pad_step_ >= kPadStepCount;
+    const Color green = kSetGreen, dark = Color::hex(0x0D0E1A), white = Color::hex(0xFFFFFF);
+    draw_header("Controller setup", testing ? pad_name_
+                                            : "Step " + std::to_string(pad_step_ + 1) + " of " +
+                                                  std::to_string(kPadStepCount));
+    // Progress bar.
+    g_->round_rect(28, 64, 584, 6, 3, theme::panel_hi);
+    int done_w = 584 * std::min(pad_step_, kPadStepCount) / kPadStepCount;
+    if (done_w > 0) g_->round_rect(28, 64, std::max(6, done_w), 6, 3, testing ? green : theme::accent);
+
+    // Drawing units -> screen. The drawing (front view above, back view
+    // below) fills the left; what to do is on the right.
+    const double sc = 0.334;
+    auto X = [&](double x) { return int(16 + (x - 80) * sc + 0.5); };
+    auto Y = [&](double y) {  // front view 10..715, back view 900..1190
+        return y < 800 ? int(78 + (y - 10) * sc + 0.5) : int(320 + (y - 900) * sc + 0.5);
+    };
+    auto S = [&](double v) { return std::max(1, int(v * sc + 0.5)); };
+
+    auto mapped = [&](Button b) {
+        for (auto& kv : pad_map_)
+            if (kv.second == b) return true;
+        return false;
+    };
+    auto lit = [&](Button b) {
+        for (int c : pad_lit_) {
+            auto f = pad_map_.find(c);
+            if (f != pad_map_.end() && f->second == b) return true;
+        }
+        return false;
+    };
+    // Line drawing: the body is a flat panel with a light outline; buttons
+    // are outlined, and filled once set (green) or while asked for (accent).
+    const Color body = theme::panel, ink = mix(theme::text_dim, theme::panel, 0.25);
+    const Color faint_ink = mix(theme::text_faint, theme::panel, 0.2);
+    struct Look { Color fill, ring, label; int ring_w; };
+    auto look = [&](Button b) -> Look {
+        if (b == Button::None) return {body, ink, theme::text_faint, 1};  // not used by Spark
+        if (testing) {
+            if (lit(b)) return {theme::accent, white, theme::on_accent, 2};
+            if (mapped(b)) return {green, green, dark, 1};
+            return {body, ink, theme::text_dim, 1};
+        }
+        if (b == kPadSteps[pad_step_]) return {theme::accent, white, theme::on_accent, 2};
+        if (mapped(b)) return {green, green, dark, 1};
+        return {body, ink, theme::text_dim, 1};
+    };
+    auto label_at = [&](const char* text, double cx, double cy, int size, Color c) {
+        int lh = g_->line_height(Font::Heavy, size);
+        g_->text(text, Font::Heavy, size, X(cx), Y(cy) - lh / 2, c, Align::Center);
+    };
+    auto button = [&](Button b, double x, double y, double w, double h, double r, const char* label, int size) {
+        Look l = look(b);
+        g_->round_rect(X(x), Y(y), S(w), S(h), S(r), l.ring);
+        g_->round_rect(X(x) + l.ring_w, Y(y) + l.ring_w, S(w) - 2 * l.ring_w, S(h) - 2 * l.ring_w,
+                       std::max(1, S(r) - l.ring_w), l.fill);
+        if (label && *label) label_at(label, x + w / 2, y + h / 2, size, l.label);
+    };
+    auto circle = [&](Button b, double cx, double cy, double r, const char* label, int size) {
+        button(b, cx - r, cy - r, 2 * r, 2 * r, r, label, size);
+    };
+    auto ring = [&](double cx, double cy, double r, Color c) {
+        g_->round_frame(X(cx - r), Y(cy - r), S(2 * r), S(2 * r), S(r), 1, c);
+    };
+    auto frame = [&](double x, double y, double w, double h, double r, Color c) {
+        g_->round_frame(X(x), Y(y), S(w), S(h), S(r), 1, c);
+    };
+    // Any outline (drawing units), smoothed, filled, with a border.
+    auto poly = [&](const std::vector<SDL_FPoint>& pts, Color fill, Color border, float bw) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (auto& p : pts) {
+            x0 = std::min(x0, p.x); y0 = std::min(y0, p.y);
+            x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+        }
+        int sx = X(x0) - 2, sy = Y(y0) - 2;
+        std::vector<SDL_FPoint> q;
+        for (auto& p : pts) q.push_back({float(X(p.x) - sx), float(Y(p.y) - sy)});
+        int w = X(x1) - sx + 3, h = Y(y1) - sy + 3;
+        if (SDL_Texture* t = g_->shape(q, w, h, fill, border, bw)) {
+            SDL_Rect dst{sx, sy, w, h};
+            SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
+            SDL_DestroyTexture(t);
+        }
+    };
+    // ---- Front view ----
+    // Shoulder humps (seen from the front; the back view shows which is which).
+    button(Button::None, 245, 18, 188, 150, 62, nullptr, 0);
+    button(Button::None, 877, 18, 188, 150, 62, nullptr, 0);
+
+    // The bodies (front and back), drawn once per theme, smoothed.
+    unsigned key = (unsigned(body.r) << 16 | unsigned(body.g) << 8 | body.b) ^ (unsigned(ink.r) << 24) ^
+                   (unsigned(ink.g) << 4) ^ ink.b;
+    const int bw = S(1150), bh = S(720);
+    const int bbw = S(1160), bbh = S(300);
+    if (!pad_body_ || !pad_back_ || pad_body_key_ != key) {
+        if (pad_body_) SDL_DestroyTexture(pad_body_);
+        if (pad_back_) SDL_DestroyTexture(pad_back_);
+        auto polys = pad_body();
+        for (auto& poly_pts : polys)
+            for (auto& p : poly_pts) p = {float((p.x - 80) * sc), float((p.y - 0) * sc)};
+        pad_body_ = g_->shapes(polys, bw, bh, body, ink, 4.0f);
+        std::vector<SDL_FPoint> back = smooth({{150, 935},  {400, 918},  {910, 918},  {1160, 935}, {1205, 1010},
+                                               {1228, 1105}, {1222, 1160}, {1150, 1188}, {1010, 1190}, {905, 1150},
+                                               {880, 1138}, {430, 1138}, {405, 1150}, {300, 1190},  {160, 1188},
+                                               {88, 1160},  {82, 1105},  {105, 1010}},
+                                              3);
+        for (auto& p : back) p = {float((p.x - 75) * sc), float((p.y - 900) * sc)};
+        pad_back_ = g_->shapes({back}, bbw, bbh, body, ink, 4.0f);
+        pad_body_key_ = key;
+    }
+    if (pad_body_) {
+        SDL_Rect dst{X(80), Y(0), bw, bh};
+        SDL_RenderCopy(p_.renderer(), pad_body_, nullptr, &dst);
+    }
+    label_at("L", 339, 72, 13, theme::text_dim);
+    label_at("R", 971, 72, 13, theme::text_dim);
+
+    // Round areas around the D-pad and face buttons.
+    ring(330, 300, 172, faint_ink);
+    ring(980, 300, 172, faint_ink);
+
+    // D-pad: a plus-shaped plate with arrows, and four pointed buttons.
+    for (const auto& r : plus_plate(330, 290, 124, 48))
+        frame(r[0].x, r[0].y, r[1].x - r[0].x, r[2].y - r[0].y, 4, faint_ink);
+
+    {
+        // Up, pointing at the middle; the others are it turned.
+        const std::vector<SDL_FPoint> up = {{-34, -112}, {34, -112}, {34, -40}, {0, -10}, {-34, -40}};
+        const Button dirs[4] = {Button::Up, Button::Right, Button::Down, Button::Left};
+        for (int k = 0; k < 4; ++k) {
+            std::vector<SDL_FPoint> pts;
+            for (auto p : up) {
+                float x = p.x, y = p.y;
+                for (int t = 0; t < k; ++t) std::swap(x, y), x = -x;  // turn 90 degrees
+                pts.push_back({330 + x, 290 + y});
+            }
+            Look l = look(dirs[k]);
+            poly(pts, l.fill, l.ring, float(l.ring_w * 2));
+        }
+    }
+
+    // Face buttons on their plate: X top, Y left, A right, B bottom.
+    for (const auto& r : plus_plate(980, 292, 132, 48))
+        frame(r[0].x, r[0].y, r[1].x - r[0].x, r[2].y - r[0].y, 4, faint_ink);
+    circle(Button::X, 980, 207, 40, "X", 13);
+    circle(Button::B, 980, 377, 40, "B", 13);
+    circle(Button::Y, 893, 292, 40, "Y", 13);
+    circle(Button::A, 1067, 292, 40, "A", 13);
+
+    // Name plate, Select, Start, and the middle button with the Spark mark.
+    g_->text("SPARK", Font::Pixel, 13, X(655), Y(192), theme::text_dim, Align::Center);
+    g_->text("SELECT", Font::Semi, 9, X(560), Y(244), theme::text_faint, Align::Center);
+    g_->text("START", Font::Semi, 9, X(752), Y(244), theme::text_dim, Align::Center);
+    button(Button::None, 536, 280, 50, 24, 4, nullptr, 0);
+    {
+        Look l = look(Button::Start);
+        poly({{724, 278}, {760, 284}, {784, 292}, {760, 300}, {724, 306}}, l.fill, l.ring, float(l.ring_w * 2));
+    }
+    circle(Button::None, 655, 352, 34, nullptr, 0);
+    g_->spark_icon(X(655), Y(352), S(38), theme::text_dim);
+
+    // Sticks.
+    ring(490, 452, 82, ink);
+    ring(822, 452, 82, ink);
+
+    // ---- Back view: shoulder buttons (1) and triggers (2) ----
+    if (pad_back_) {
+        SDL_Rect dst{X(75), Y(900), bbw, bbh};
+        SDL_RenderCopy(p_.renderer(), pad_back_, nullptr, &dst);
+    }
+    frame(430, 945, 450, 192, 10, ink);                 // middle block
+    frame(617, 1020, 76, 38, 6, ink);                   // port
+    g_->text("SPARK", Font::Pixel, 11, X(520), Y(985), theme::text_faint, Align::Center);
+    for (int side = 0; side < 2; ++side) {
+        double x = side == 0 ? 235 : 880;
+        frame(x, 942, 195, 118, 12, ink);                // housing
+        button(side == 0 ? Button::L : Button::R, x + 26, 972, 143, 70, 14, side == 0 ? "L1" : "R1", 12);
+        button(side == 0 ? Button::L2 : Button::R2, x + 26, 1080, 143, 100, 26, side == 0 ? "L2" : "R2", 12);
+    }
+
+    // ---- What to do (right) ----
+    const int px = 412, pw = 212;
+    g_->round_rect(px, 96, pw, 316, 16, theme::panel);
+    auto wrap = [&](const std::string& text, Font f, int size, int y, Color c) {
+        std::string line;
+        size_t p = 0;
+        int lh = g_->line_height(f, size);
+        while (p <= text.size()) {
+            size_t sp = text.find(' ', p);
+            std::string word = text.substr(p, sp == std::string::npos ? std::string::npos : sp - p);
+            std::string trial = line.empty() ? word : line + " " + word;
+            if (!line.empty() && g_->text_width(trial, f, size) > pw - 32) {
+                g_->text(line, f, size, px + 16, y, c);
+                y += lh;
+                line = word;
+            } else {
+                line = trial;
+            }
+            if (sp == std::string::npos) break;
+            p = sp + 1;
+        }
+        if (!line.empty()) {
+            g_->text(line, f, size, px + 16, y, c);
+            y += lh;
+        }
+        return y;
+    };
+    int y = 116;
+    if (!testing) {
+        y = wrap("Press the button you want for", Font::Body, 15, y, theme::text_dim) + 4;
+        y = wrap(pad_step_name(kPadSteps[pad_step_]), Font::Heavy, 26, y, theme::accent) + 10;
+        y = wrap(pad_id_.empty() ? "Use the controller you want to set up."
+                                 : "Hold any button for 2 seconds to skip one your controller doesn't have.",
+                 Font::Body, 14, y, theme::text_faint);
+    } else {
+        y = wrap("All buttons set", Font::Heavy, 26, y, green) + 8;
+        y = wrap(mapped(Button::Start) ? "Press anything and it lights up. Start saves; hold B to start over."
+                                       : "Press anything and it lights up. Keyboard Enter saves.",
+                 Font::Body, 14, y, theme::text_dim);
+    }
+    if (!pad_note_.empty()) wrap(pad_note_, Font::Semi, 14, y + 8, theme::danger);
+
+    auto held_b = pad_map_.find(pad_held_);
+    bool show_hold = !testing || (held_b != pad_map_.end() && held_b->second == Button::B);
+    if (pad_held_ >= 0 && !pad_held_used_ && show_hold) {  // hold-to-skip / start-over progress
+        double t = std::min(1.0, since(pad_held_since_) / kPadSkipHold);
+        g_->round_rect(px + 16, 340, pw - 32, 5, 2, theme::line);
+        g_->round_rect(px + 16, 340, std::max(5, int((pw - 32) * t)), 5, 2, theme::accent);
+    }
+    // Legend.
+    int lx = px + 16;
+    for (auto [c, name] : {std::pair<Color, const char*>{green, "Set"}, {theme::accent, "Now"}, {theme::line, "To do"}}) {
+        g_->round_rect(lx, 382, 12, 12, 6, c);
+        lx += 18 + g_->text(name, Font::Body, 14, lx + 18, 379, theme::text_dim) + 14;
+    }
+
+    if (testing) draw_help({{"Start", "Save"}, {"Hold B", "Start over"}, {"Esc", "Cancel"}});
+    else draw_help({{"Hold", "Skip this button"}, {"Esc", "Cancel without saving"}});
 }
 
 // ---------------------------------------------------------------------------
@@ -348,11 +1284,9 @@ void App::draw() {
         case Screen::Systems:
         case Screen::Games: draw_list(); break;
         case Screen::Settings: draw_settings(); break;
+        case Screen::Activity: draw_activity(); break;
+        case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Message: draw_message(); break;
-        case Screen::Favorites:
-            draw_center_status("FAVORITES", "Coming soon", "Press X on a game to favorite it (next update).");
-            draw_help({{"B", "Back"}});
-            break;
         case Screen::Launching:
         case Screen::InGame: {
             if (launching_game_ < 0) break;
@@ -366,6 +1300,7 @@ void App::draw() {
             g_->spinner(kScreenW / 2, 330, 16, since(state_since_), theme::accent);
             break;
     }
+    draw_art_status();
 }
 
 void App::draw_splash() {
@@ -373,7 +1308,7 @@ void App::draw_splash() {
     g_->spark_icon(kScreenW / 2, 170, 84, theme::accent);
     g_->text("SPARK", Font::Pixel, 44, kScreenW / 2, 228, theme::text, Align::Center);
     g_->spinner(kScreenW / 2, 330, 14, t, theme::accent);
-    std::string status = lib_.scanning() ? "Finding your games\xE2\x80\xA6 " + std::to_string(lib_.progress())
+    std::string status = lib_.scanning() && !have_cache_ ? "Finding your games\xE2\x80\xA6 " + std::to_string(lib_.progress())
                                          : "Ready";
     g_->text(status, Font::Body, 17, kScreenW / 2, 362, theme::text_dim, Align::Center);
     g_->text("Press B for the MiSTer menu", Font::Semi, 16, kScreenW / 2, 430, theme::text_faint, Align::Center);
@@ -389,6 +1324,37 @@ void App::draw_help(const std::vector<std::pair<const char*, std::string>>& hint
     g_->rect(0, kHelpY, kScreenW, 1, theme::line);
     int x = 24;
     for (const auto& h : hints) x += g_->button_hint(x, kHelpY + 8, h.first, h.second) + 22;
+    help_end_ = x - 22;
+}
+
+bool App::art_status_shown() {
+    Screen s = top().screen;
+    return settings_.box_art && art_->downloading() &&
+           (s == Screen::Home || s == Screen::Systems || s == Screen::Games || s == Screen::Settings);
+}
+
+void App::draw_art_status() {
+    if (!art_status_shown()) return;
+    int waiting = 0;
+    std::string name = art_->current(&waiting);
+    if (name.empty()) return;
+    const int right = kScreenW - 24, y = kHelpY + 11;
+    int avail = right - (help_end_ + 24);
+    const std::string label = "Box art";
+    int lw = g_->text_width(label, Font::Semi, 15);
+    if (avail < 22 + lw) return;
+    int sep = g_->text_width(" \xC2\xB7 ", Font::Body, 15);
+    int name_max = avail - 22 - lw - sep;
+    int nw = name_max >= 40 ? std::min(g_->text_width(name, Font::Body, 15), name_max) : 0;
+    int x = right - (22 + lw + (nw ? sep + nw : 0));
+    g_->spinner(x + 7, kHelpY + 20, 6, since(started_), theme::accent);
+    x += 22;
+    g_->text(label, Font::Semi, 15, x, y, theme::text_dim);
+    x += lw;
+    if (nw) {
+        g_->text(" \xC2\xB7 ", Font::Body, 15, x, y, theme::text_faint);
+        g_->text(name, Font::Body, 15, x + sep, y, theme::text_faint, Align::Left, name_max);
+    }
 }
 
 void App::draw_home() {
@@ -418,66 +1384,166 @@ void App::draw_home() {
         Color band = Color::hex(sys.color);
         g_->round_rect(x, cy, cw, 96, 14, band);
         g_->rect(x, cy + 82, cw, 14, band);
-        g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 28, Color::hex(0x0D0E1A, 200), Align::Center);
+        const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
+        if (art) draw_art(gm, x + 8, cy + 6, cw - 16, 84);
+        else g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 28, Color::hex(0x0D0E1A, 200), Align::Center);
         g_->text(gm.title, Font::Semi, 18, x + 14, cy + 108, theme::text, Align::Left, cw - 28);
         g_->text(sys.name, Font::Body, 16, x + 14, cy + 136, theme::text_dim, Align::Left, cw - 28);
     }
 
-    // The four tiles.
-    const int tw = 282, th = 60, ty = 294;
-    for (int i = 0; i < 4; ++i) {
-        int x = 28 + (i % 2) * (tw + 20), y = ty + (i / 2) * (th + 14);
+    // The tiles: three on top, two wider ones below.
+    const int th = 60, ty = 294, tgap = 14;
+    for (int i = 0; i < 5; ++i) {
+        bool top_row = i < 3;
+        int tw = top_row ? (584 - 2 * tgap) / 3 : (584 - tgap) / 2;
+        int x = 28 + (top_row ? i : i - 3) * (tw + tgap), y = top_row ? ty : ty + th + tgap;
         bool focus = home_area_ == 1 && home_tile_ == i;
         if (focus) g_->round_frame(x - 5, y - 5, tw + 10, th + 10, 16, 3, theme::accent);
         g_->round_rect(x, y, tw, th, 12, focus ? theme::panel_hi : theme::panel);
 
         // Little icons, drawn rather than loaded.
-        int ix = x + 18, iy = y + 16;
+        int ix = x + 16, iy = y + 16;
         Color ic = focus ? theme::accent : theme::text_dim;
         switch (i) {
-            case 0:
+            case kTileAll:
                 for (int k = 0; k < 3; ++k) g_->round_rect(ix, iy + 3 + k * 9, 28, 5, 2, ic);
                 break;
-            case 1:
+            case kTileSystems:
                 for (int k = 0; k < 4; ++k) g_->round_rect(ix + (k % 2) * 15, iy + (k / 2) * 15, 12, 12, 3, ic);
                 break;
-            case 2: g_->spark_icon(ix + 14, iy + 14, 30, ic); break;
-            case 3:
+            case kTileActivity:
+                for (int k = 0; k < 4; ++k) {
+                    int h = 8 + ((k * 7 + 3) % 4) * 6;
+                    g_->round_rect(ix + k * 7 + 1, iy + 28 - h, 5, h, 2, ic);
+                }
+                break;
+            case kTileFavorites: g_->spark_icon(ix + 14, iy + 14, 30, ic); break;
+            case kTileSettings:
                 g_->round_frame(ix + 3, iy + 3, 22, 22, 11, 5, ic);
                 g_->round_rect(ix + 11, iy + 11, 6, 6, 3, ic);
                 break;
         }
-        g_->text(kTiles[i], Font::Semi, 21, x + 62, y + (th - g_->line_height(Font::Semi, 21)) / 2, theme::text);
+        int tx = x + 58;
+        int lw = g_->text(kTiles[i], Font::Semi, 21, tx, y + (th - g_->line_height(Font::Semi, 21)) / 2, theme::text);
         std::string right;
-        if (i == 0) right = std::to_string(lib_.games().size());
-        if (i == 1) {
+        if (i == kTileAll) right = std::to_string(lib_.games().size());
+        if (i == kTileSystems) {
             int n = 0;
             for (int s = 0; s < int(Library::systems().size()); ++s) n += lib_.count_for(s) > 0;
             right = std::to_string(n);
         }
-        if (!right.empty())
-            g_->text(right, Font::Semi, 17, x + tw - 18, y + (th - g_->line_height(Font::Semi, 17)) / 2,
+        if (i == kTileFavorites && lib_.favorite_count() > 0) right = std::to_string(lib_.favorite_count());
+        if (!right.empty() && tx + lw + 12 + g_->text_width(right, Font::Semi, 17) <= x + tw - 16)
+            g_->text(right, Font::Semi, 17, x + tw - 16, y + (th - g_->line_height(Font::Semi, 17)) / 2,
                      theme::text_faint, Align::Right);
     }
 
     draw_help({{"A", "Select"}});
-    g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
+    if (!art_status_shown())
+        g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
+}
+
+void App::draw_systems() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    draw_header("Pick a console", v.items.empty() ? "" : plural(lib_.count_for(v.items[v.sel]), "game", "games"));
+    const int gap = 10, cw = (584 - gap * (kSysCols - 1)) / kSysCols, ch = 106, top = 76;
+    for (int r = 0; r < kSysRows; ++r)
+        for (int c = 0; c < kSysCols; ++c) {
+            int i = (v.top + r) * kSysCols + c;
+            if (i >= int(v.items.size())) break;
+            const System& s = systems[v.items[i]];
+            int x = 28 + c * (cw + gap), y = top + r * (ch + gap);
+            bool sel = i == v.sel;
+            g_->round_rect(x, y, cw, ch, 12, sel ? theme::panel_hi : theme::panel);
+            g_->round_frame(x, y, cw, ch, 12, sel ? 3 : 1, sel ? theme::accent : theme::line);
+            // The console's picture, or a plain icon.
+            int pw = 0, ph = 0;
+            const int ix = x + 10, iy = y + 8, iw = cw - 20, ih = 54;
+            if (SDL_Texture* t = consoles_.get(p_.renderer(), s.id, &pw, &ph)) {
+                double k = std::min(double(iw) / pw, double(ih) / ph);
+                SDL_Rect dst{0, 0, int(pw * k), int(ph * k)};
+                dst.x = ix + (iw - dst.w) / 2;
+                dst.y = iy + (ih - dst.h) / 2;
+                SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
+            } else {
+                for (int k = 0; k < 4; ++k)
+                    g_->round_frame(x + cw / 2 - 19 + (k % 2) * 21, iy + 8 + (k / 2) * 21, 17, 17, 4, 2,
+                                    theme::text_faint);
+            }
+            g_->text(s.name, Font::Semi, 15, x + 10, y + 66, sel ? theme::text : theme::text_dim, Align::Left, cw - 20);
+            const ConsoleInfo* info = console_info(s.id);
+            std::string meta = info ? info->maker_year : "";
+            g_->text(meta, Font::Body, 12, x + 10, y + 86, theme::text_faint, Align::Left, cw - 20);
+        }
+    // Scroll hint when there are more rows than fit.
+    int rows = (int(v.items.size()) + kSysCols - 1) / kSysCols;
+    if (rows > kSysRows) {
+        int track = kSysRows * (ch + gap) - gap;
+        int h = std::max(24, track * kSysRows / rows);
+        int y = top + (track - h) * v.top / std::max(1, rows - kSysRows);
+        g_->round_rect(620, top, 4, track, 2, theme::line);
+        g_->round_rect(620, y, 4, h, 2, theme::text_faint);
+    }
+    draw_help({{"A", "Open"}, {"B", "Back"}});
 }
 
 void App::draw_list() {
     View& v = top();
+    if (v.screen == Screen::Systems) return draw_systems();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
-    std::string title = sys_list ? "Systems" : (v.system < 0 ? "All games" : systems[v.system].name);
+    std::string title = sys_list                       ? "Systems"
+                        : v.system == kFavoritesList ? "Favorites"
+                        : v.system < 0               ? "All games"
+                                                     : systems[v.system].name;
     draw_header(title, sys_list ? plural(int(v.items.size()), "system", "systems")
                                 : plural(int(v.items.size()), "game", "games"));
+
+    // With box art on, game lists get a picture of the selected game on the right.
+    const bool preview = !sys_list && settings_.box_art && !v.items.empty();
+    const int row_w = preview ? 404 : 590;
+    const int bar_x = preview ? 432 : 626;
+    if (preview) {
+        const Game& gm = lib_.games()[v.items[v.sel]];
+        const System& s = systems[gm.system];
+        const int px = 446, pw = 174, py = kListTop, max_h = kListRows * kRowH - 4;
+        // Neighbours load too, so scrolling shows them at once (newest
+        // request is decoded first, so ask for the selected game last).
+        for (int d : {2, -1, 1})
+            if (v.sel + d >= 0 && v.sel + d < int(v.items.size())) art_->get(p_.renderer(), lib_.games()[v.items[v.sel + d]]);
+        long long played = activity_.seconds_for(gm.path);
+        const int text_h = played ? 52 : 34;
+        // The panel hugs the picture: no empty band above or below it.
+        const ArtImage* art = art_->get(p_.renderer(), gm);
+        int aw = 100, ah = 130;
+        if (art) {
+            double sc = std::min(double(pw - 20) / art->w, double(max_h - 20 - text_h) / art->h);
+            aw = std::max(1, int(art->w * sc));
+            ah = std::max(1, int(art->h * sc));
+        }
+        const int ph = 10 + ah + 10 + text_h;
+        g_->round_rect(px, py, pw, ph, 14, theme::panel);
+        if (art) {
+            draw_art(gm, px + (pw - aw) / 2, py + 10, aw, ah);
+        } else {
+            g_->round_rect(px + (pw - aw) / 2, py + 10, aw, ah, 10, Color::hex(s.color));
+            g_->text(s.short_name, Font::Pixel, 26, px + pw / 2, py + 10 + ah / 2 - 14, Color::hex(0x0D0E1A, 200),
+                     Align::Center);
+        }
+        int ty = py + 10 + ah + 10;
+        g_->text(s.name, Font::Semi, 15, px + pw / 2, ty, theme::text_dim, Align::Center, pw - 16);
+        if (played)
+            g_->text(Activity::duration(played) + " played", Font::Body, 14, px + pw / 2, ty + 20, theme::text_faint,
+                     Align::Center, pw - 16);
+    }
 
     for (int row = 0; row < kListRows && v.top + row < int(v.items.size()); ++row) {
         int i = v.top + row;
         int y = kListTop + row * kRowH;
         bool sel = i == v.sel;
         if (sel) {
-            g_->round_rect(20, y, 590, kRowH - 4, 10, theme::panel_hi);
+            g_->round_rect(20, y, row_w, kRowH - 4, 10, theme::panel_hi);
             g_->round_rect(20, y + 8, 4, kRowH - 20, 2, theme::accent);
         }
         int ty = y + (kRowH - 4 - g_->line_height(Font::Semi, 19)) / 2;
@@ -489,7 +1555,7 @@ void App::draw_list() {
                      y + (kRowH - 4 - g_->line_height(Font::Semi, 17)) / 2, theme::text_faint, Align::Right);
         } else {
             const Game& gm = lib_.games()[v.items[i]];
-            int right_edge = 596;
+            int right_edge = 20 + row_w - 14;
             if (v.system < 0) {
                 // All games: a system badge on the right.
                 const System& s = systems[gm.system];
@@ -499,11 +1565,20 @@ void App::draw_list() {
                          y + 9 + (20 - g_->line_height(Font::Heavy, 14)) / 2, theme::bg, Align::Center);
                 right_edge -= bw + 12;
             }
+            // Favorites get a small spark after the title (not in the Favorites list itself).
+            bool star = v.system != kFavoritesList && lib_.is_favorite(gm);
+            int title_max = right_edge - 38 - (star ? 26 : 0);
             int w = g_->text(gm.title, Font::Semi, 19, 38, ty, sel ? theme::text : theme::text_dim, Align::Left,
-                             right_edge - 38);
-            if (!gm.tags.empty() && 38 + w + 10 < right_edge - 40)
-                g_->text(gm.tags, Font::Body, 16, 38 + w + 10, ty + 2, theme::text_faint, Align::Left,
-                         right_edge - (38 + w + 10));
+                             title_max);
+            int x = 38 + w;
+            if (star) {
+                g_->spark_icon(x + 13, y + (kRowH - 4) / 2, 16, theme::accent);
+                x += 26;
+            } else {
+                x += 10;
+            }
+            if (!gm.tags.empty() && x < right_edge - 40)
+                g_->text(gm.tags, Font::Body, 16, x, ty + 2, theme::text_faint, Align::Left, right_edge - x);
         }
     }
 
@@ -513,28 +1588,192 @@ void App::draw_list() {
         int track = kListRows * kRowH - 4;
         int h = std::max(24, track * kListRows / n);
         int y = kListTop + (track - h) * v.top / std::max(1, n - kListRows);
-        g_->round_rect(626, kListTop, 4, track, 2, theme::line);
-        g_->round_rect(626, y, 4, h, 2, theme::text_faint);
+        g_->round_rect(bar_x, kListTop, 4, track, 2, theme::line);
+        g_->round_rect(bar_x, y, 4, h, 2, theme::text_faint);
     }
 
     if (sys_list) draw_help({{"A", "Open"}, {"B", "Back"}});
-    else draw_help({{"A", "Play"}, {"B", "Back"}, {"R", "Page"}});
+    else {
+        bool fav = !v.items.empty() && lib_.is_favorite(lib_.games()[v.items[v.sel]]);
+        draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"L1/R1", "Page"}});
+    }
 }
 
 void App::draw_settings() {
     View& v = top();
     draw_header("Settings", "");
-    for (int i = 0; i < 3; ++i) {
-        int y = kListTop + 8 + i * 56;
+    constexpr int kRowStep = 52, kRows = 6;
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + kRows) v.top = v.sel - kRows + 1;
+    bool boot_on = boot_start_enabled(p_.root);
+    std::string hint;
+    for (int r = 0; r < kRows && v.top + r < kSetRowCount; ++r) {
+        int i = v.top + r;
+        int y = kListTop + 4 + r * kRowStep;
         bool sel = v.sel == i;
-        g_->round_rect(20, y, 600, 48, 12, sel ? theme::panel_hi : theme::panel);
-        if (sel) g_->round_frame(20, y, 600, 48, 12, 2, theme::accent);
-        g_->text(kSettings[i], Font::Semi, 20, 40, y + (48 - g_->line_height(Font::Semi, 20)) / 2,
-                 sel ? theme::text : theme::text_dim);
+        std::string label, value, about;
+        switch (kSetRows[i]) {
+            case SetRow::StartWith:
+                label = "When Spark starts";
+                for (auto& o : kStartOptions)
+                    if (settings_.start_with == o[0]) value = o[1];
+                about = "Open Spark on the home screen, in a list, or straight into your last game.";
+                break;
+            case SetRow::Theme:
+                label = "Theme";
+                value = theme::all()[0].name;
+                for (auto& t : theme::all())
+                    if (settings_.theme == t.id) value = t.name;
+                about = "Colours for every screen. Left and Right to try them.";
+                break;
+            case SetRow::BootStart:
+                label = "Start Spark at boot";
+                value = boot_on ? "On" : "Off";
+                about = boot_on ? "To skip Spark once, press B while its logo shows."
+                                : "Off: the MiSTer starts in its own menu; Scripts > spark opens Spark.";
+                break;
+            case SetRow::BoxArt:
+                label = "Box art";
+                value = settings_.box_art ? "On" : "Off";
+                if (!settings_.box_art) about = "Off: lists show names only.";
+                else if (art_->offline())
+                    about = "Can\xE2\x80\x99t reach the internet (error " + std::to_string(art_->last_error()) + "): box art downloads when it can.";
+                else if (art_->downloading())
+                    about = "Downloading box art\xE2\x80\xA6 " + std::to_string(art_->downloaded()) + " found, " +
+                            std::to_string(art_->missing()) + " not in the collection" +
+                            (art_->last_error() ? " (network error " + std::to_string(art_->last_error()) + ")" : "") + ".";
+                else about = "Pictures from the libretro thumbnail collection, saved in spark/boxart.";
+                break;
+            case SetRow::ScreenScraper: {
+                label = "ScreenScraper";
+                const ScreenScraper& ss = art_->screenscraper();
+                std::string d = ss.detail();
+                switch (ss.state()) {
+                    case ScreenScraper::State::NotSetUp:
+                        value = "Not set up";
+                        about = "More box art: put your account in spark/screenscraper.ini, then press A.";
+                        break;
+                    case ScreenScraper::State::NoDevKey:
+                        value = "Not available";
+                        about = "This Spark has no ScreenScraper developer key yet.";
+                        break;
+                    case ScreenScraper::State::Checking:
+                        value = "Signing in\xE2\x80\xA6";
+                        about = "Checking your account with ScreenScraper.";
+                        break;
+                    case ScreenScraper::State::SignedIn:
+                        value = ss.user();
+                        about = "Signed in. " + std::to_string(art_->from_screenscraper()) + " pictures from ScreenScraper" +
+                                (d.empty() ? "." : ", " + d + ".");
+                        break;
+                    case ScreenScraper::State::BadLogin:
+                        value = "Login failed";
+                        about = "Check the username and password in spark/screenscraper.ini, then press A.";
+                        break;
+                    case ScreenScraper::State::Closed:
+                        value = "Busy";
+                        about = "ScreenScraper is closed or too busy right now. Press A to try again later.";
+                        break;
+                    case ScreenScraper::State::Quota:
+                        value = "Limit reached";
+                        about = "No more ScreenScraper lookups today" + (d.empty() ? "." : " (" + d + ").");
+                        break;
+                    case ScreenScraper::State::NetError:
+                        value = "Can\xE2\x80\x99t connect";
+                        about = "Couldn\xE2\x80\x99t reach ScreenScraper (" + d + "). Press A to try again.";
+                        break;
+                }
+                break;
+            }
+            case SetRow::Upload:
+                label = "Upload page";
+                value = !settings_.web ? "Off" : web_->running() && !web_address_.empty() ? "PIN " + web_->pin() : "On";
+                if (!settings_.web) about = "Off: turn on to add games from a phone or PC.";
+                else if (!web_->running()) about = "Couldn\xE2\x80\x99t start the upload page.";
+                else if (web_address_.empty()) about = "No network: connect the MiSTer to Wi-Fi or a cable.";
+                else about = "On a phone or PC, open " + web_address_.substr(7) + " \xC2\xB7 PIN " + web_->pin();
+                break;
+            case SetRow::Controller:
+                label = "Controller setup";
+                value = pad_maps_.empty() ? "Not set up" : plural(int(pad_maps_.size()), "controller", "controllers");
+                about = "Press each button on your controller so Spark knows which is which.";
+                break;
+            case SetRow::ResetPads:
+                label = "Reset controllers";
+                about = "Forget the layouts made in Controller setup.";
+                break;
+            case SetRow::Rescan:
+                label = "Rescan games";
+                about = "Look for new or removed games now.";
+                break;
+            case SetRow::Updates: {
+                label = "Updates";
+                std::string err = updater_->error();
+                switch (updater_->state()) {
+                    case Updater::State::Idle:
+                        value = "Spark " SPARK_VERSION;
+                        about = "Press A to check for a new version.";
+                        break;
+                    case Updater::State::Checking:
+                        value = "Checking\xE2\x80\xA6";
+                        about = "Asking GitHub for the newest version.";
+                        break;
+                    case Updater::State::UpToDate:
+                        value = "Up to date";
+                        about = "Spark " SPARK_VERSION " is the newest version.";
+                        break;
+                    case Updater::State::Available:
+                        value = updater_->latest() + " available";
+                        about = "Press A to see what\xE2\x80\x99s new and install it.";
+                        break;
+                    case Updater::State::Installing:
+                        value = "Installing " + std::to_string(updater_->done()) + "/" + std::to_string(updater_->total());
+                        about = "Downloading and checking each file. Spark keeps the old version if anything fails.";
+                        break;
+                    case Updater::State::Installed:
+                        value = "Restart to finish";
+                        about = "Press A to restart Spark with version " + updater_->latest() + ".";
+                        break;
+                    case Updater::State::Failed:
+                        value = "Couldn\xE2\x80\x99t update";
+                        about = err + ". Press A to try again.";
+                        break;
+                }
+                break;
+            }
+            case SetRow::UpdateAll:
+                label = "Update with update_all";
+                value = Updater::update_all_enabled(p_.root) ? "On" : "Off";
+                about = "On: running update_all also installs new versions of Spark.";
+                break;
+            case SetRow::Uninstall:
+                label = "Uninstall Spark";
+                about = "Remove Spark from the SD card. Your games stay.";
+                break;
+            case SetRow::Exit:
+                label = "Exit to MiSTer menu";
+                about = "Close Spark until the next boot, or Scripts > spark.";
+                break;
+            case SetRow::About:
+                label = "About Spark";
+                about = "Version and license.";
+                break;
+        }
+        g_->round_rect(20, y, 600, 44, 12, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(20, y, 600, 44, 12, 2, theme::accent);
+        int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
+        g_->text(label, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
+        if (!value.empty()) {
+            bool cycles = row_cycles(kSetRows[i]);
+            std::string shown = sel && cycles ? "\xE2\x80\xB9  " + value + "  \xE2\x80\xBA" : value;  // ‹ value ›
+            g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
+        }
+        if (sel) hint = about;
     }
-    g_->text("More settings arrive in Stage 2: themes, box art, controller setup.", Font::Body, 16, 28, 270,
-             theme::text_faint);
-    draw_help({{"A", "Select"}, {"B", "Back"}});
+    g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+    bool has_value = row_cycles(kSetRows[v.sel]);
+    if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
+    else draw_help({{"A", "Select"}, {"B", "Back"}});
 }
 
 void App::draw_message() {
@@ -570,7 +1809,8 @@ void App::draw_message() {
         if (nl == std::string::npos) break;
         start = nl + 1;
     }
-    draw_help({{"A", "OK"}});
+    if (v.confirm) draw_help({{"A", v.yes}, {"B", "Cancel"}});
+    else draw_help({{"A", "OK"}});
 }
 
 void App::draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub) {
@@ -578,6 +1818,126 @@ void App::draw_center_status(const std::string& kicker, const std::string& title
     g_->text(kicker, Font::Semi, 17, kScreenW / 2, 196, theme::accent, Align::Center, 560);
     g_->text(title, Font::Heavy, 30, kScreenW / 2, 224, theme::text, Align::Center, 580);
     if (!sub.empty()) g_->text(sub, Font::Body, 18, kScreenW / 2, 276, theme::text_dim, Align::Center, 580);
+}
+
+
+// ---------------------------------------------------------------------------
+// Activity: play time from spark/activity.tsv.
+// ---------------------------------------------------------------------------
+
+void App::draw_activity() {
+    const auto& sessions = activity_.sessions();
+    draw_header("Activity", plural(int(sessions.size()), "session", "sessions"));
+    const auto& systems = Library::systems();
+
+    if (sessions.empty()) {
+        g_->round_rect(28, 80, 584, 200, 14, theme::panel);
+        g_->text("Nothing played yet", Font::Semi, 22, kScreenW / 2, 140, theme::text, Align::Center);
+        g_->text("Play time shows up here after you play a game.", Font::Body, 17, kScreenW / 2, 176,
+                 theme::text_dim, Align::Center);
+        g_->text("More on the upload page, under Activity.", Font::Body, 16, kScreenW / 2, 204,
+                 theme::text_faint, Align::Center);
+        draw_help({{"B", "Back"}});
+        return;
+    }
+
+    // Days, in local time.
+    time_t now = time(nullptr);
+    struct tm today{};
+    localtime_r(&now, &today);
+    today.tm_hour = today.tm_min = today.tm_sec = 0;
+    long long midnight = (long long)mktime(&today);
+    auto day_of = [&](long long t) -> int {  // 0 = today, 1 = yesterday, ...; -1 if unknown/future
+        if (!Activity::known_date(t) || t >= midnight + 86400) return -1;
+        return t >= midnight ? 0 : int((midnight - t + 86399) / 86400);
+    };
+
+    long long week = 0, days[7] = {};
+    std::map<std::string, long long> per_game, per_system;
+    std::map<std::string, std::string> titles, game_system;
+    for (const Session& s : sessions) {
+        int d = day_of(s.start);
+        if (d >= 0 && d < 7) {
+            week += s.seconds;
+            days[d] += s.seconds;
+        }
+        std::string key = s.path.empty() ? "@" + s.title : s.path;
+        per_game[key] += s.seconds;
+        titles[key] = s.title;
+        game_system[key] = s.system;
+        per_system[s.system] += s.seconds;
+    }
+
+    // Three numbers across the top.
+    struct Stat { const char* label; std::string value; };
+    Stat stats[3] = {{"This week", Activity::duration(week)},
+                     {"All time", Activity::duration(activity_.total_seconds())},
+                     {"Games played", std::to_string(per_game.size())}};
+    for (int i = 0; i < 3; ++i) {
+        int x = 28 + i * 198, w = 188;
+        g_->round_rect(x, 66, w, 66, 12, theme::panel);
+        g_->text(stats[i].label, Font::Body, 15, x + 14, 74, theme::text_dim);
+        g_->text(stats[i].value, Font::Heavy, 22, x + 14, 96, i == 0 ? theme::accent : theme::text, Align::Left,
+                 w - 28);
+    }
+
+    auto system_of = [&](const std::string& id) -> const System* {
+        for (const System& s : systems)
+            if (s.id == id) return &s;
+        return nullptr;
+    };
+
+    // Most played (left).
+    g_->text("Most played", Font::Semi, 17, 28, 146, theme::text_dim);
+    std::vector<std::pair<long long, std::string>> top;
+    for (const auto& kv : per_game) top.push_back({kv.second, kv.first});
+    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    long long top_max = top.empty() ? 1 : std::max(1LL, top[0].first);
+    for (int i = 0; i < std::min<int>(6, int(top.size())); ++i) {
+        int y = 172 + i * 43;
+        const System* sys = system_of(game_system[top[i].second]);
+        Color c = sys ? Color::hex(sys->color) : theme::text_faint;
+        g_->round_rect(28, y + 4, 6, 30, 3, c);
+        g_->text(titles[top[i].second], Font::Semi, 17, 44, y, theme::text, Align::Left, 230);
+        g_->text(Activity::duration(top[i].first), Font::Body, 15, 344, y + 2, theme::text_dim, Align::Right);
+        int bw = std::max(4, int(296 * top[i].first / top_max));
+        g_->round_rect(44, y + 26, 300, 6, 3, theme::panel);
+        g_->round_rect(44, y + 26, bw, 6, 3, c);
+    }
+
+    // Last 7 days (right, top).
+    const int rx = 372, rw = 240;
+    g_->text("Last 7 days", Font::Semi, 17, rx, 146, theme::text_dim);
+    g_->round_rect(rx, 172, rw, 118, 12, theme::panel);
+    long long dmax = 1;
+    for (long long d : days) dmax = std::max(dmax, d);
+    static const char* kDay[7] = {"S", "M", "T", "W", "T", "F", "S"};
+    for (int i = 0; i < 7; ++i) {
+        int d = 6 - i;  // oldest on the left
+        int bx = rx + 14 + i * 32, bh = days[d] ? std::max(4, int(70 * days[d] / dmax)) : 2;
+        g_->round_rect(bx, 172 + 82 - bh, 20, bh, 4, d == 0 ? theme::accent : theme::text_faint);
+        int wd = (today.tm_wday - d + 7) % 7;
+        g_->text(kDay[wd], Font::Semi, 14, bx + 10, 172 + 90, d == 0 ? theme::text : theme::text_dim, Align::Center);
+    }
+
+    // By system (right, bottom).
+    g_->text("By system", Font::Semi, 17, rx, 302, theme::text_dim);
+    std::vector<std::pair<long long, std::string>> bys;
+    for (const auto& kv : per_system) bys.push_back({kv.second, kv.first});
+    std::sort(bys.begin(), bys.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    long long total = std::max(1LL, activity_.total_seconds());
+    for (int i = 0; i < std::min<int>(4, int(bys.size())); ++i) {
+        int y = 328 + i * 26;
+        const System* sys = system_of(bys[i].second);
+        std::string name = sys ? sys->name : bys[i].second.rfind("core:", 0) == 0 ? bys[i].second.substr(5) : bys[i].second;
+        g_->round_rect(rx, y + 4, 12, 12, 3, sys ? Color::hex(sys->color) : theme::text_faint);
+        g_->text(name, Font::Body, 16, rx + 20, y, theme::text, Align::Left, 150);
+        g_->text(std::to_string(int(100 * bys[i].first / total + 0.5)) + "%", Font::Semi, 15, rx + rw, y + 1,
+                 theme::text_dim, Align::Right);
+    }
+
+    draw_help({{"B", "Back"}});
+    g_->text("More on the upload page", Font::Body, 15, kScreenW - 24, kHelpY + 11, theme::text_faint, Align::Right);
 }
 
 }  // namespace spark

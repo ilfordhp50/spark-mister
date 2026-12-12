@@ -39,11 +39,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <cstdarg>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <thread>
 
@@ -55,10 +58,33 @@ constexpr const char* kCmdFifo = "/dev/MiSTer_cmd";
 constexpr const char* kCoreName = "/tmp/CORENAME";
 constexpr const char* kActiveVt = "/sys/class/tty/tty0/active";
 constexpr const char* kUinputName = "Spark virtual keys";
+constexpr const char* kMainKeysName = "MiSTer virtual input";  // Main's keyboard
 constexpr int kConsoleVt = 1;  // the VT Main shows on F9
 constexpr int kParkVt = 3;     // switched to first, so the move to tty1 proves F9 worked
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// The log is on the SD card, and people switch the MiSTer off to read it on a
+// PC: push each line all the way to the card.
+void flush_log() {
+    std::fflush(stderr);
+    fsync(fileno(stderr));
+}
+
+// Start-up steps go to stderr (spark/spark.log on the SD card) with seconds since start, so a
+// hang shows where it stopped.
+void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void log(const char* fmt, ...) {
+    static const auto t0 = std::chrono::steady_clock::now();
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "spark: [%6.2fs] ", t);
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', stderr);
+    flush_log();
+}
 
 std::string read_line(const char* path) {
     FILE* f = std::fopen(path, "r");
@@ -82,6 +108,7 @@ bool send_main_command(const std::string& cmd) {
     bool ok = write(fd, line.data(), line.size()) == ssize_t(line.size());
     close(fd);
     std::fprintf(stderr, "spark: -> Main: %s%s\n", cmd.c_str(), ok ? "" : " (write failed)");
+    flush_log();
     return ok;
 }
 
@@ -112,7 +139,7 @@ Button map_key(int code) {
         case KEY_LEFT: return Button::Left;
         case KEY_RIGHT: return Button::Right;
         case KEY_ENTER: case KEY_KPENTER: return Button::A;
-        case KEY_ESC: case KEY_BACKSPACE: return Button::B;
+        case KEY_ESC: case KEY_BACKSPACE: case KEY_BACK: return Button::B;
         case KEY_SPACE: return Button::X;
         case KEY_TAB: return Button::Y;
         case KEY_PAGEUP: return Button::L;
@@ -124,7 +151,8 @@ Button map_key(int code) {
 class MisterPlatform : public Platform {
 public:
     ~MisterPlatform() override {
-        unmap_fb();
+        release_screen();
+        if (self_fd_ >= 0) close(self_fd_);
         for (auto& kv : inputs_) close(kv.second);
         if (uinput_ >= 0) {
             ioctl(uinput_, UI_DEV_DESTROY);
@@ -141,15 +169,32 @@ public:
             error = std::string("renderer: ") + SDL_GetError();
             return false;
         }
-        if (!create_uinput(error)) return false;
-        if (!wait_for_menu(60000)) {
-            error = "MiSTer Main isn't running the menu (no MENU in /tmp/CORENAME)";
-            return false;
-        }
         // Launched from the Scripts menu: Main has already shown the console.
         bool already_shown = std::getenv("SPARK_FB_READY") != nullptr;
         script_session_ = already_shown;
-        return claim(already_shown, error);
+        log("starting (%s)", already_shown ? "from the Scripts menu" : "at boot");
+
+        if (!create_uinput(error)) return false;
+        log("virtual keyboard ready");
+        if (already_shown) {
+            // While a script holds the console, Main ignores the menu button
+            // (and F9/F12). Reload the menu core, as a tap on Reboot does:
+            // Main restarts, forgets the script, and Spark takes the screen
+            // the same way it does at boot. Spark itself keeps running.
+            send_main_command("load_core menu.rbf");
+            log("asked Main to reload the menu so the menu button works");
+            sleep_ms(2000);
+            already_shown = false;
+            script_session_ = false;
+        }
+        // Wait for Main to (re)start the menu.
+        if (!wait_for_menu(60000)) {
+            error = "MiSTer Main isn't running the menu (/tmp/CORENAME says \"" + read_line(kCoreName) + "\")";
+            return false;
+        }
+        bool ok = claim(already_shown, error);
+        log(ok ? "on screen" : "couldn't get on screen");
+        return ok;
     }
 
     SDL_Renderer* renderer() override { return ren_; }
@@ -204,17 +249,93 @@ public:
             ssize_t n = read(it->second, ev, sizeof(ev));
             if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
                 close(it->second);  // unplugged
+                devices_.erase(it->first);
                 it = inputs_.erase(it);
                 continue;
             }
+            const bool from_main = names_[it->first] == kMainKeysName;
+            Device& dev = devices_[it->first];
+            const bool direct = dev.pad && (capture_ || raw_mode());
             for (ssize_t i = 0; n > 0 && i < n / ssize_t(sizeof(input_event)); ++i) {
+                // Controller setup, or a controller with a saved layout: read
+                // the pad itself, and ignore Main's keys for it.
+                if (direct) {
+                    pad_event(dev, ev[i], out);
+                    continue;
+                }
+                if (from_main && (capture_ || raw_mode())) continue;
                 if (ev[i].type != EV_KEY) continue;
+                double t = double(ev[i].input_event_sec) + ev[i].input_event_usec / 1e6;
+                if (ev[i].value == 1) {
+                    if (from_main) last_main_press_ = std::max(last_main_press_, t);
+                    else if (ev[i].code >= BTN_MISC) raw_presses_.push_back({ev[i].code, t});
+                }
                 Button b = map_key(ev[i].code);
+                // Log every press, so a button that does nothing can be traced
+                // to the key code Main actually sent.
+                if (ev[i].value == 1)
+                    std::fprintf(stderr, "spark: key %d from \"%s\" -> %s\n", ev[i].code,
+                                 names_[it->first].c_str(), b == Button::None ? "ignored" : "used");
+                if (ev[i].value == 1) flush_log();
                 if (b != Button::None) out.push_back({b, ev[i].value != 0, ev[i].value == 2});
             }
             ++it;
         }
+
+        // Main turns the controller into keys while Spark is on screen, but on
+        // some setups it sends nothing for B (seen with an 8BitDo receiver:
+        // the raw button arrives, no Esc follows). So: a face-button press on
+        // a controller that Main doesn't answer with a key within 150 ms is
+        // taken as B. Presses Main does answer (A -> Enter, ...) are dropped
+        // here, so nothing counts twice.
+        repeat_held(out);
+        timespec ts{};
+        clock_gettime(CLOCK_REALTIME, &ts);
+        double now_t = double(ts.tv_sec) + ts.tv_nsec / 1e9;
+        if (capture_ || raw_mode()) raw_presses_.clear();
+        for (auto p = raw_presses_.begin(); p != raw_presses_.end();) {
+            if (last_main_press_ >= p->second - 0.03) {
+                p = raw_presses_.erase(p);  // Main handled it
+            } else if (now_t - p->second > 0.15) {
+                // Pads whose buttons Main doesn't turn into keys (an 8BitDo's B,
+                // for one): A/B -> Back (Main always sends A as Enter when
+                // it sends anything), X/Y -> X and Y.
+                Button fb = Button::None;
+                if (p->first == BTN_SOUTH || p->first == BTN_EAST) fb = Button::B;
+                else if (p->first == BTN_NORTH) fb = Button::X;
+                else if (p->first == BTN_WEST) fb = Button::Y;
+                if (fb != Button::None) {
+                    std::fprintf(stderr, "spark: key %d had no key from Main -> %s\n", p->first,
+                                 fb == Button::B ? "B" : fb == Button::X ? "X" : "Y");
+                    flush_log();
+                    out.push_back({fb, true, false});
+                }
+                p = raw_presses_.erase(p);
+            } else {
+                ++p;
+            }
+        }
         return out;
+    }
+
+    void set_pad_capture(bool on) override {
+        capture_ = on;
+        pad_queue_.clear();
+        held_.clear();
+        for (auto& kv : devices_) kv.second.axis_dir.clear();
+        log("controller setup %s", on ? "started" : "ended");
+    }
+
+    std::vector<PadInput> take_pad_inputs() override {
+        std::vector<PadInput> out;
+        out.swap(pad_queue_);
+        return out;
+    }
+
+    void set_pad_maps(const PadMaps& maps) override {
+        maps_ = maps;
+        held_.clear();
+        log("controller layouts: %d saved", int(maps_.size()));
     }
 
     bool launch(const std::string& path, std::string& error) override {
@@ -231,8 +352,14 @@ public:
         return true;
     }
 
+    std::string core_name() override { return read_line(kCoreName); }
+
     HostState host_state() override {
         std::string core = read_line(kCoreName);
+        if (core != last_core_) {
+            log("running core: \"%s\"", core.c_str());
+            last_core_ = core;
+        }
         if (core.empty()) return HostState::Unknown;
         return core == "MENU" ? HostState::Menu : HostState::Game;
     }
@@ -245,6 +372,7 @@ public:
     }
 
     void exit_to_mister_menu() override {
+        log("leaving for the MiSTer menu; Spark closes");
         release_screen();
         // Started from the Scripts menu: just end, and Main shows its usual
         // "Press any key to continue". Otherwise F12 hands the screen back to
@@ -296,6 +424,7 @@ private:
     }
 
     bool wait_for_menu(int timeout_ms) {
+        log("waiting for the MiSTer menu (/tmp/CORENAME = \"%s\")", read_line(kCoreName).c_str());
         for (int t = 0; t < timeout_ms; t += 250) {
             struct stat st {};
             if (stat(kCmdFifo, &st) == 0 && read_line(kCoreName) == "MENU") return true;
@@ -321,12 +450,14 @@ private:
                     break;
                 }
             }
+            log("pressed F9 until tty%d was active: %s", kConsoleVt, shown ? "yes" : "gave up");
             if (!shown) {
                 error = "MiSTer Main didn't switch to the Linux framebuffer. Is fb_terminal=0 in MiSTer.ini?";
                 return false;
             }
         }
         vt_ = active_vt() > 0 ? active_vt() : kConsoleVt;
+        claimed_at_ = std::chrono::steady_clock::now();
         set_vt_mode(vt_, KD_GRAPHICS);
 
         // 640x480, 32-bit; Main scales it to the output and centres it.
@@ -346,9 +477,42 @@ private:
         return true;
     }
 
+    bool on_screen() override {
+        if (!fb_) return false;
+        // Main needs a moment to let go of the inputs after F9.
+        if (std::chrono::steady_clock::now() - claimed_at_ < std::chrono::seconds(3)) return true;
+        // Main switched the console to another VT (a script runs on tty2).
+        int vt = active_vt();
+        if (vt > 0 && vt != vt_) {
+            log("tty%d is active, not tty%d: Main has the screen", vt, vt_);
+            return false;
+        }
+        // Main grabs every input device whenever it shows its own menu or
+        // anything but the Linux framebuffer. Try to grab our own virtual
+        // keyboard (nobody else reads it): if Main holds it, Spark is hidden.
+        if (self_fd_ >= 0) {
+            if (ioctl(self_fd_, EVIOCGRAB, 1) != 0) {
+                if (errno == EBUSY) {
+                    log("Main grabbed the input devices: its menu is open");
+                    return false;
+                }
+            } else {
+                ioctl(self_fd_, EVIOCGRAB, 0);
+            }
+        }
+        return true;
+    }
+
+    void hidden() override {
+        log("hidden; waiting in the background for a game to start");
+        release_screen();
+        raw_presses_.clear();
+    }
+
     void release_screen() {
         unmap_fb();
         if (vt_ > 0) set_vt_mode(vt_, KD_TEXT);
+        vt_ = -1;
     }
 
     bool map_fb() {
@@ -391,6 +555,112 @@ private:
         mem_off_ = 0;
     }
 
+    struct Device {
+        std::string id, name;
+        bool pad = false;
+        std::map<int, input_absinfo> abs;  // axis -> range
+        std::map<int, int> axis_dir;       // axis -> -1/0/1, last reported
+    };
+
+    // True when Spark reads controllers itself: some connected controller has
+    // a saved layout. Then Main's keys (which can't be told apart by
+    // controller) are ignored; controllers without a layout use the usual one.
+    bool raw_mode() const {
+        if (maps_.empty()) return false;
+        for (const auto& kv : devices_)
+            if (kv.second.pad && maps_.count(kv.second.id)) return true;
+        return false;
+    }
+
+    static Button default_button(int code) {
+        switch (code) {
+            case BTN_SOUTH: return Button::A;
+            case BTN_EAST: return Button::B;
+            case BTN_NORTH: return Button::X;
+            case BTN_WEST: return Button::Y;
+            case BTN_TL: return Button::L;
+            case BTN_TR: return Button::R;
+            case BTN_TL2: return Button::L2;
+            case BTN_TR2: return Button::R2;
+            case BTN_START: return Button::Start;
+            case BTN_DPAD_UP: return Button::Up;
+            case BTN_DPAD_DOWN: return Button::Down;
+            case BTN_DPAD_LEFT: return Button::Left;
+            case BTN_DPAD_RIGHT: return Button::Right;
+            case kPadAxis + ABS_HAT0Y * 2: case kPadAxis + ABS_Y * 2: return Button::Up;
+            case kPadAxis + ABS_HAT0Y * 2 + 1: case kPadAxis + ABS_Y * 2 + 1: return Button::Down;
+            case kPadAxis + ABS_HAT0X * 2: case kPadAxis + ABS_X * 2: return Button::Left;
+            case kPadAxis + ABS_HAT0X * 2 + 1: case kPadAxis + ABS_X * 2 + 1: return Button::Right;
+            default: return Button::None;
+        }
+    }
+
+    // One raw input from a controller: a key, or an axis crossing half way.
+    void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
+        auto emit = [&](int code, bool down) {
+            if (capture_) {
+                pad_queue_.push_back({dev.id, dev.name, code, down});
+                if (down) std::fprintf(stderr, "spark: setup: %s input %d\n", dev.id.c_str(), code);
+                return;
+            }
+            Button b = Button::None;
+            auto m = maps_.find(dev.id);
+            if (m != maps_.end()) {
+                auto f = m->second.find(code);
+                if (f != m->second.end()) b = f->second;
+            } else {
+                b = default_button(code);
+            }
+            if (b == Button::None) return;
+            out.push_back({b, down, false});
+            if (down) {
+                held_[b] = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+                std::fprintf(stderr, "spark: pad %s input %d -> button %d\n", dev.id.c_str(), code, int(b));
+                flush_log();
+            } else {
+                held_.erase(b);
+            }
+        };
+        if (e.type == EV_KEY && e.value != 2) {
+            emit(e.code, e.value != 0);
+        } else if (e.type == EV_ABS) {
+            int dir = 0;
+            auto a = dev.abs.find(e.code);
+            if (e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
+                dir = e.value < 0 ? -1 : e.value > 0 ? 1 : 0;
+            } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum &&
+                       (e.code == ABS_Z || e.code == ABS_RZ || e.code == ABS_GAS || e.code == ABS_BRAKE)) {
+                // Analog triggers rest at one end: pressed past half way.
+                dir = e.value > (a->second.minimum + a->second.maximum) / 2 ? 1 : 0;
+            } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum) {
+                int mid = (a->second.minimum + a->second.maximum) / 2;
+                int half = (a->second.maximum - a->second.minimum) / 4;  // past half way
+                dir = e.value < mid - half ? -1 : e.value > mid + half ? 1 : 0;
+            } else {
+                return;
+            }
+            int& last = dev.axis_dir[e.code];
+            if (dir == last) return;
+            if (last != 0) emit(kPadAxis + e.code * 2 + (last > 0), false);
+            if (dir != 0) emit(kPadAxis + e.code * 2 + (dir > 0), true);
+            last = dir;
+        }
+    }
+
+    // Held directions and shoulders repeat, like keyboard auto-repeat.
+    void repeat_held(std::vector<ButtonEvent>& out) {
+        auto now = std::chrono::steady_clock::now();
+        for (auto& kv : held_) {
+            Button b = kv.first;
+            bool repeats = b == Button::Up || b == Button::Down || b == Button::Left || b == Button::Right ||
+                           b == Button::L || b == Button::R;
+            if (repeats && now >= kv.second) {
+                out.push_back({b, true, true});
+                kv.second = now + std::chrono::milliseconds(80);
+            }
+        }
+    }
+
     void scan_inputs() {
         DIR* d = opendir("/dev/input");
         if (!d) return;
@@ -403,11 +673,33 @@ private:
             char name[256] = {};
             ioctl(fd, EVIOCGNAME(sizeof(name)), name);
             if (std::strcmp(name, kUinputName) == 0) {  // our own F9/F12 keyboard
-                close(fd);
+                // Kept open only to see whether Main has grabbed it (on_screen()).
+                if (self_fd_ < 0) self_fd_ = fd;
+                else close(fd);
                 ignored_[path] = true;
                 continue;
             }
             inputs_[path] = fd;
+            names_[path] = name;
+            Device dev;
+            dev.name = name;
+            input_id id{};
+            ioctl(fd, EVIOCGID, &id);
+            char ids[16];
+            std::snprintf(ids, sizeof ids, "%04x:%04x", id.vendor, id.product);
+            dev.id = ids;
+            unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = {};
+            ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
+            auto has_key = [&](int k) { return (keys[k / (8 * sizeof(long))] >> (k % (8 * sizeof(long)))) & 1; };
+            dev.pad = std::strcmp(name, kMainKeysName) != 0 &&
+                      (has_key(BTN_SOUTH) || has_key(BTN_JOYSTICK) || has_key(BTN_TRIGGER));
+            for (int ax : {ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE}) {
+                input_absinfo ai{};
+                if (ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
+            }
+            devices_[path] = dev;
+            std::fprintf(stderr, "spark: reading %s \"%s\" (%s%s)\n", path.c_str(), name, ids,
+                         dev.pad ? ", controller" : "");
         }
         closedir(d);
     }
@@ -415,7 +707,10 @@ private:
     SDL_Surface* surf_ = nullptr;
     SDL_Renderer* ren_ = nullptr;
     int uinput_ = -1;
+    int self_fd_ = -1;  // read side of our own virtual keyboard
     int vt_ = -1;
+    std::string last_core_;
+    std::chrono::steady_clock::time_point claimed_at_{};
     bool script_session_ = false;
     int fb_fd_ = -1, mem_fd_ = -1;
     uint8_t* map_base_ = nullptr;
@@ -424,7 +719,15 @@ private:
     fb_var_screeninfo var_{};
     fb_fix_screeninfo fix_{};
     std::map<std::string, int> inputs_;
+    std::map<std::string, std::string> names_;
+    std::vector<std::pair<int, double>> raw_presses_;  // controller button, event time
+    double last_main_press_ = 0;
     std::map<std::string, bool> ignored_;
+    std::map<std::string, Device> devices_;
+    bool capture_ = false;
+    std::vector<PadInput> pad_queue_;
+    PadMaps maps_;
+    std::map<Button, std::chrono::steady_clock::time_point> held_;  // for repeat
     std::chrono::steady_clock::time_point next_scan_{};
 };
 

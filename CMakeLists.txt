@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(spark VERSION 0.1.0 LANGUAGES C CXX)
+project(spark VERSION 0.2.0 LANGUAGES C CXX)
 
 # SPARK_PLATFORM:
 #   desktop - SDL window on your PC, uses system SDL2 + SDL2_ttf (for development)
@@ -31,14 +31,40 @@ add_custom_command(
   COMMENT "Embedding fonts"
   VERBATIM)
 
+# Console pictures for the Systems screen, compiled in the same way.
+set(EMBED_WEB_CPP ${CMAKE_BINARY_DIR}/embedded_web.cpp)
+add_custom_command(
+  OUTPUT ${EMBED_WEB_CPP}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${EMBED_WEB_CPP} -DFILES=${CMAKE_SOURCE_DIR}/assets/web/index.html -DPREFIX=web_
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${CMAKE_SOURCE_DIR}/assets/web/index.html ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  VERBATIM)
+
+file(GLOB SPARK_IMAGES ${CMAKE_SOURCE_DIR}/assets/consoles/*.png)
+list(SORT SPARK_IMAGES)
+set(EMBED_IMG_CPP ${CMAKE_BINARY_DIR}/embedded_images.cpp)
+string(REPLACE ";" "," SPARK_IMAGES_ARG "${SPARK_IMAGES}")
+add_custom_command(
+  OUTPUT ${EMBED_IMG_CPP}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${EMBED_IMG_CPP} "-DFILES=${SPARK_IMAGES_ARG}" -DPREFIX=console_
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${SPARK_IMAGES} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  COMMENT "Embedding console pictures"
+  VERBATIM)
+
 set(SPARK_SOURCES
   src/main.cpp
   src/app.cpp
   src/gfx.cpp
   src/library.cpp
   src/zip.cpp
+  src/settings.cpp
+  src/boxart.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp
+  src/consoles.cpp
   src/platform_headless.cpp
-  ${EMBED_CPP})
+  ${EMBED_CPP}
+  ${EMBED_IMG_CPP}
+  ${EMBED_WEB_CPP})
 
 # ---------------------------------------------------------------------------
 # Dependencies
@@ -103,7 +129,15 @@ else()
 endif()
 
 target_include_directories(spark PRIVATE src)
+target_include_directories(spark SYSTEM PRIVATE third_party/stb)
 target_compile_definitions(spark PRIVATE SPARK_VERSION="${PROJECT_VERSION}")
+# ScreenScraper developer key for Spark (box art). Leave empty in public
+# source; CI passes it from repository secrets.
+set(SPARK_SS_DEVID "" CACHE STRING "ScreenScraper developer id")
+set(SPARK_SS_DEVPASSWORD "" CACHE STRING "ScreenScraper developer password")
+if(SPARK_SS_DEVID)
+  target_compile_definitions(spark PRIVATE SPARK_SS_DEVID="${SPARK_SS_DEVID}" SPARK_SS_DEVPASSWORD="${SPARK_SS_DEVPASSWORD}")
+endif()
 target_compile_options(spark PRIVATE -Wall -Wextra)
 find_package(Threads REQUIRED)
 target_link_libraries(spark PRIVATE Threads::Threads)

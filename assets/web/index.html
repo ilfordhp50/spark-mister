@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spark</title>
+<style>
+  :root {
+    --bg: #0d0f1a; --panel: #171a2b; --panel-hi: #1f2338; --line: #2a2f4a;
+    --accent: #ffb547; --text: #f2f3f8; --dim: #9aa0bd; --faint: #6b7192;
+    --ok: #7bd88f; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  header svg { width: 26px; height: 26px; }
+  header h1 { font-size: 22px; letter-spacing: .18em; margin: 0; font-weight: 800; }
+  header .meta { margin-left: auto; color: var(--dim); font-size: 14px; text-align: right; }
+  section { background: var(--panel); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  p.sub { color: var(--dim); margin: 0 0 14px; font-size: 14px; }
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 30px 16px; text-align: center;
+          color: var(--dim); cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop.over { border-color: var(--accent); background: var(--panel-hi); color: var(--text); }
+  .drop strong { color: var(--text); display: block; font-size: 17px; margin-bottom: 4px; }
+  button, .btn { background: var(--accent); color: #1a1205; border: 0; border-radius: 9px; padding: 9px 16px;
+                 font: inherit; font-weight: 700; cursor: pointer; }
+  button.ghost, a.ghost-a { background: var(--panel-hi); color: var(--text); }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text], input[type=password], select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 9px; padding: 10px 12px; font: inherit; }
+  input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  label { display: block; font-size: 14px; color: var(--dim); margin: 10px 0 4px; }
+  ul { list-style: none; margin: 14px 0 0; padding: 0; }
+  li.file { background: var(--panel-hi); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+  li.file .row { display: flex; gap: 10px; align-items: baseline; }
+  li.file .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.file .state { color: var(--dim); font-size: 14px; white-space: nowrap; }
+  li.file .state.ok { color: var(--ok); }
+  li.file .state.bad { color: var(--bad); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .ask { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .ask select { flex: 1; min-width: 180px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  td { padding: 8px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  td.state { white-space: nowrap; text-align: right; }
+  .have { color: var(--ok); }
+  .missing { color: var(--bad); }
+  .optional { color: var(--faint); }
+  small, .note { color: var(--faint); font-size: 13px; }
+  .pin { text-align: center; padding: 40px 18px; }
+  .pin input { font-size: 28px; letter-spacing: .4em; text-align: center; max-width: 220px; margin: 12px auto; display: block; }
+  .msg { margin-top: 10px; font-size: 14px; }
+  .warn { background: #3a2a10; color: var(--accent); padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; }
+  .hidden { display: none !important; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tools input { flex: 2; min-width: 160px; }
+  .tools select { flex: 1; min-width: 140px; }
+  li.game { display: flex; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); }
+  li.game .info { flex: 1; min-width: 0; }
+  li.game .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li.game .t span { color: var(--faint); }
+  li.game small { display: block; }
+  li.game button { padding: 6px 12px; font-size: 14px; }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; margin: 0; }
+  .selall { display: flex; gap: 10px; align-items: center; padding: 12px 4px 4px; font-size: 14px; color: var(--dim); }
+  .bulk { position: sticky; bottom: 12px; margin-top: 12px; background: var(--panel-hi); border: 1px solid var(--accent);
+          border-radius: 12px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+          box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  .bulk { justify-content: flex-end; }
+  .bulk .what { flex: 1 1 100%; font-size: 15px; }
+  button.danger { background: var(--bad); color: #1a0505; }
+  .confirm { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .confirm span { font-size: 14px; color: var(--text); }
+  #g-search { margin-bottom: 12px; }
+  .crumb { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .crumb button { padding: 6px 12px; font-size: 14px; }
+  .crumb span { font-weight: 700; }
+  .crumb span small { font-weight: 400; margin-left: 6px; }
+  .sysgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+  .sys { background: var(--panel-hi); border: 2px solid transparent; border-radius: 12px; padding: 8px 8px 10px;
+         cursor: pointer; text-align: left; color: var(--text); font: inherit; display: block; width: 100%; }
+  .sys:hover { border-color: var(--accent); }
+  .sys .pic { height: 64px; display: flex; align-items: center; justify-content: center; }
+  .sys .pic img { max-width: 100%; max-height: 64px; }
+  .sys .ph { font-weight: 800; letter-spacing: .08em; border-radius: 8px; padding: 10px 12px; color: #0d0e1a; font-size: 15px; }
+  .sys .n { font-weight: 700; font-size: 14px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sys small { display: block; }
+  .az { display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0 6px; position: sticky; top: 0; z-index: 2;
+        background: var(--panel); padding: 6px 0; }
+  .az button { padding: 3px 0; width: 25px; font-size: 13px; background: var(--panel-hi); color: var(--text); border-radius: 6px; }
+  .az button:disabled { background: transparent; color: var(--faint); opacity: 1; }
+  .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px 10px; margin-top: 8px; }
+  .cover { cursor: pointer; min-width: 0; scroll-margin-top: 48px; }
+  .cover .pic { position: relative; aspect-ratio: 3 / 4; border-radius: 9px; overflow: hidden; background: var(--panel-hi);
+                outline: 3px solid transparent; outline-offset: -3px; display: flex; align-items: center; justify-content: center; }
+  .cover .pic img { width: 100%; height: 100%; object-fit: contain; background: #0b0c14; }
+  .cover .ph { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
+               padding: 8px; text-align: center; color: #0d0e1a; }
+  .cover .ph b { font-size: 15px; letter-spacing: .08em; opacity: .75; }
+  .cover .ph span { font-size: 12px; font-weight: 700; margin-top: 6px; line-height: 1.25; display: -webkit-box;
+                    -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .cover .tick { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 7px; background: rgba(13,15,26,.7);
+                 border: 2px solid rgba(255,255,255,.6); color: #1a1205; font-weight: 900; font-size: 15px; line-height: 20px; text-align: center; }
+  .cover.on .pic { outline-color: var(--accent); }
+  .cover.on .tick { background: var(--accent); border-color: var(--accent); }
+  .cover .ct { font-size: 13px; font-weight: 600; margin-top: 5px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2;
+               -webkit-box-orient: vertical; overflow: hidden; }
+  .cover .cg { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  .speeds { display: flex; gap: 12px; }
+  .speed { flex: 1; background: var(--panel-hi); border-radius: 12px; padding: 12px 14px; }
+  .speed .k { font-size: 13px; color: var(--dim); }
+  .speed .v { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .speed .v small { font-size: 14px; font-weight: 600; color: var(--dim); }
+  .down { color: #6fc3ff; } .up { color: var(--accent); }
+  canvas#net-graph { width: 100%; height: 90px; display: block; margin-top: 12px;
+                     background: var(--bg); border-radius: 10px; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  ul.activity li { display: flex; gap: 10px; padding: 7px 2px; border-top: 1px solid var(--line); font-size: 14px; }
+  ul.activity li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.activity li .s { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .test { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .test .r { font-size: 14px; color: var(--dim); }
+  .test .r b { color: var(--text); }
+  li.save { display: flex; gap: 10px; align-items: center; padding: 8px 4px; border-top: 1px solid var(--line); }
+  li.save .info { flex: 1; min-width: 0; }
+  li.save .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li.save small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li.save a { color: var(--accent); font-weight: 700; text-decoration: none; font-size: 14px; white-space: nowrap; }
+  .kind { font-size: 12px; padding: 1px 7px; border-radius: 6px; background: var(--line); color: var(--dim); margin-right: 6px; }
+  .kind.state { background: #23304a; color: #8fc8ff; }
+  .zips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .zips a { text-decoration: none; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 560px) { .stats { grid-template-columns: 1fr 1fr; } }
+  .stat { background: var(--panel-hi); border-radius: 12px; padding: 10px 12px; }
+  .stat .k { font-size: 13px; color: var(--dim); }
+  .stat .v { font-size: 22px; font-weight: 800; }
+  .stat .v.hot { color: var(--accent); }
+  h3 { font-size: 15px; color: var(--dim); font-weight: 600; margin: 18px 0 8px; }
+  .heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); gap: 3px; overflow-x: auto; padding-bottom: 4px; }
+  .heat i { width: 13px; height: 13px; border-radius: 3px; background: var(--panel-hi); display: block; }
+  .heat-legend { display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--faint); margin-top: 6px; }
+  .heat-legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  .rows .r { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .rows .r .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rows .r .n small { margin-left: 6px; }
+  .rows .r .h { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 14px; }
+  .rows .r .b { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--panel-hi); overflow: hidden; }
+  .rows .r .b div { height: 100%; border-radius: 3px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 7px; vertical-align: 0; }
+  .range { display: flex; gap: 6px; flex-wrap: wrap; }
+  .range button { padding: 6px 12px; font-size: 14px; }
+  .range button:not(.on) { background: var(--panel-hi); color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ffb547" d="M12 1.5c.5 5.6 2.4 8.5 9.5 10.5-7.1 2-9 4.9-9.5 10.5-.5-5.6-2.4-8.5-9.5-10.5C9.6 10 11.5 7.1 12 1.5z"/></svg>
+    <h1>SPARK</h1>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <section id="pin-box" class="pin hidden">
+    <h2>Enter the PIN</h2>
+    <p class="sub">Spark shows it on the TV, in Settings &rsaquo; Upload page.</p>
+    <input id="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="8">
+    <button id="pin-go">Continue</button>
+    <div class="msg missing" id="pin-msg"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <div id="busy" class="warn hidden">A game is running on the MiSTer. Quit it to add files.</div>
+
+    <section>
+      <h2>Add games</h2>
+      <p class="sub">Drop games or BIOS files here. Spark puts each one in the right folder,
+        and asks only when it can't tell which system a file is for.</p>
+      <div class="drop" id="drop">
+        <strong>Drop files here</strong>
+        or tap to choose them
+        <input id="files" type="file" multiple class="hidden">
+      </div>
+      <ul id="queue"></ul>
+    </section>
+
+    <section>
+      <h2>Your games</h2>
+      <p class="sub">Pick a system to see its games. Tap games to select them, then remove them from the SD card.
+        Their saves stay, so they're still there if you add a game back.</p>
+      <input id="g-search" type="text" placeholder="Search all games" autocomplete="off">
+      <div class="crumb hidden" id="g-crumb"><button class="ghost" id="g-back">‹ Systems</button>
+        <span id="g-title"></span></div>
+      <div class="sysgrid" id="g-systems"></div>
+      <div class="az hidden" id="g-az"></div>
+      <label class="selall hidden" id="g-selall"><input type="checkbox" id="g-all"><span id="g-all-text">Select all</span></label>
+      <div class="covers" id="g-grid"></div>
+      <p class="note" id="g-more"></p>
+      <div class="bulk hidden" id="bulk">
+        <span class="what" id="bulk-what"></span>
+        <button class="danger" id="bulk-remove">Remove selected</button>
+        <button class="ghost" id="bulk-clear">Clear</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Activity</h2>
+      <p class="sub" id="a-sub">Your play time on this MiSTer.</p>
+      <div id="a-empty" class="note hidden">Nothing played yet. Play time shows up here after you play a game.</div>
+      <div id="a-body">
+        <div class="range" id="a-range">
+          <button data-d="7">7 days</button><button data-d="30" class="on">30 days</button>
+          <button data-d="365">Year</button><button data-d="0">All time</button>
+        </div>
+        <div class="stats" style="margin-top:12px">
+          <div class="stat"><div class="k">Play time</div><div class="v hot" id="a-time">–</div></div>
+          <div class="stat"><div class="k">Sessions</div><div class="v" id="a-sessions">–</div></div>
+          <div class="stat"><div class="k">Games</div><div class="v" id="a-games">–</div></div>
+          <div class="stat"><div class="k">Longest session</div><div class="v" id="a-long">–</div></div>
+        </div>
+        <h3>Every day, last 6 months</h3>
+        <div class="heat" id="a-heat"></div>
+        <div class="heat-legend">Less <i style="background:var(--panel-hi)"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More
+          <span style="margin-left:auto" id="a-heat-total"></span></div>
+        <h3>Most played</h3>
+        <div class="rows" id="a-top"></div>
+        <h3>By system</h3>
+        <div class="rows" id="a-sys"></div>
+        <h3>Recent sessions</h3>
+        <div class="rows" id="a-recent"></div>
+        <div class="zips"><button class="ghost" id="a-csv">Download history (.csv)</button></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Saves and save states</h2>
+      <p class="sub">Back up your progress. Saves are the games' own saves; save states are the
+        snapshots MiSTer makes from its menu.</p>
+      <div class="tools">
+        <input id="s-search" type="text" placeholder="Search" autocomplete="off">
+        <select id="s-system"><option value="">All systems</option></select>
+      </div>
+      <ul id="s-list"></ul>
+      <p class="note" id="s-more"></p>
+      <div class="zips">
+        <a class="btn" id="zip-saves" href="#">Download all saves (.zip)</a>
+        <a class="btn ghost-a" id="zip-states" href="#">Download all save states (.zip)</a>
+      </div>
+    </section>
+
+    <section>
+      <h2>Network</h2>
+      <p class="sub" id="net-sub">The MiSTer's network connection, live.</p>
+      <div class="speeds">
+        <div class="speed"><div class="k">↓ Download</div><div class="v down" id="net-rx">–</div></div>
+        <div class="speed"><div class="k">↑ Upload</div><div class="v up" id="net-tx">–</div></div>
+      </div>
+      <canvas id="net-graph"></canvas>
+      <div class="legend"><span><i style="background:#6fc3ff"></i>Download</span>
+        <span><i style="background:var(--accent)"></i>Upload</span><span style="margin-left:auto">Last minute</span></div>
+      <h2 style="margin-top:16px">Now</h2>
+      <ul class="activity" id="net-now"></ul>
+      <div class="test">
+        <button class="ghost" id="speed-go">Test speed</button>
+        <span class="r" id="speed-r">Between this device and the MiSTer.</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>BIOS files</h2>
+      <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
+      <table id="bios"></table>
+    </section>
+
+    <section>
+      <h2>ScreenScraper account</h2>
+      <p class="sub">Optional: more box art, for games the free libretro collection doesn't have.
+        Make a free account at screenscraper.fr.</p>
+      <div id="ss-state" class="note"></div>
+      <div class="grid">
+        <div><label for="ss-user">Username</label><input id="ss-user" type="text" autocomplete="username"></div>
+        <div><label for="ss-pass">Password</label><input id="ss-pass" type="password" autocomplete="current-password"></div>
+      </div>
+      <p style="margin:14px 0 0"><button id="ss-save">Save and sign in</button></p>
+      <div class="msg" id="ss-msg"></div>
+    </section>
+
+    <p class="note" id="foot"></p>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let pin = localStorage.getItem("spark-pin") || "";
+let status = null;
+let shownCount = -1;
+let savesLoaded = false;
+
+function api(path, opts = {}) {
+  opts.headers = Object.assign({"X-Spark-Pin": pin}, opts.headers || {});
+  return fetch(path, opts).then(async (r) => {
+    let j = {};
+    try { j = await r.json(); } catch (e) {}
+    if (r.status === 401) { showPin(j.error || "Wrong PIN"); throw new Error("pin"); }
+    if (!r.ok || j.ok === false) throw new Error(j.error || ("Error " + r.status));
+    return j;
+  });
+}
+
+function showPin(msg) {
+  $("app").classList.add("hidden");
+  $("pin-box").classList.remove("hidden");
+  $("pin-msg").textContent = pin ? (msg || "") : "";
+  $("pin").focus();
+}
+
+$("pin-go").onclick = () => { pin = $("pin").value.trim(); localStorage.setItem("spark-pin", pin); refresh(); };
+$("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pin-go").click(); });
+
+function gb(n) {
+  if (n < 0) return "";
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + " GB";
+  return Math.round(n / 1e6) + " MB";
+}
+
+function refresh() {
+  return api("/api/status").then((s) => {
+    status = s;
+    $("pin-box").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    const sp = s.spark || {};
+    $("meta").textContent = (sp.games != null ? sp.games.toLocaleString() + " games · " : "") + gb(s.free_bytes) + " free";
+    $("busy").classList.toggle("hidden", !s.busy);
+    const t = $("bios");
+    t.innerHTML = "";
+    for (const b of s.bios) {
+      const tr = document.createElement("tr");
+      const state = b.present ? '<span class="have">✓ Found</span>'
+                  : b.required ? '<span class="missing">Missing</span>' : '<span class="optional">Not there</span>';
+      tr.innerHTML = "<td><b></b><br><small></small></td><td class='state'>" + state + "</td>";
+      tr.querySelector("b").textContent = b.system + " · " + b.file;
+      tr.querySelector("small").textContent = b.folder + (b.note ? " — " + b.note : "");
+      t.appendChild(tr);
+    }
+    const ss = sp.screenscraper || {};
+    $("ss-state").textContent = ss.text || "";
+    if (ss.user && !$("ss-user").value) $("ss-user").value = ss.user;
+    $("foot").textContent = "Spark " + s.version;
+    if (s.spark && s.spark.games !== shownCount) { shownCount = s.spark.games; loadGames(); }
+    if (!savesLoaded) { savesLoaded = true; loadSaves(); }
+    loadActivity();
+  }).catch((e) => { if (e.message !== "pin") $("meta").textContent = "Can't reach Spark: " + e.message; });
+}
+
+// ---- uploads ----
+const queue = [];
+let uploading = false;
+
+function addFiles(list) {
+  // .cue files first, so their tracks are recognized as PlayStation.
+  const files = Array.from(list).sort((a, b) => (b.name.toLowerCase().endsWith(".cue") ? 1 : 0) - (a.name.toLowerCase().endsWith(".cue") ? 1 : 0));
+  for (const f of files) {
+    const li = document.createElement("li");
+    li.className = "file";
+    li.innerHTML = '<div class="row"><span class="name"></span><span class="state">Waiting</span></div><div class="bar"><div></div></div>';
+    li.querySelector(".name").textContent = f.name;
+    $("queue").appendChild(li);
+    queue.push({file: f, li});
+  }
+  next();
+}
+
+function setState(item, text, cls) {
+  const s = item.li.querySelector(".state");
+  s.textContent = text;
+  s.className = "state" + (cls ? " " + cls : "");
+}
+
+function done(item, j) {
+  item.li.querySelector(".bar").remove();
+  setState(item, (j.replaced ? "Replaced · " : "✓ ") + j.label, "ok");
+  const n = document.createElement("small");
+  n.textContent = j.placed;
+  item.li.appendChild(n);
+}
+
+function next() {
+  if (uploading || !queue.length) { if (!uploading) refresh(); return; }
+  uploading = true;
+  const item = queue.shift();
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/upload");
+  xhr.setRequestHeader("X-Spark-Pin", pin);
+  xhr.setRequestHeader("X-Spark-Name", encodeURIComponent(item.file.name));
+  const bar = item.li.querySelector(".bar div");
+  const started = performance.now();
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    bar.style.width = (100 * e.loaded / e.total) + "%";
+    const secs = (performance.now() - started) / 1000;
+    const bps = secs > 0.5 ? e.loaded / secs : 0;
+    let t = Math.floor(100 * e.loaded / e.total) + "%";
+    if (bps > 0 && e.loaded < e.total) t += " · " + rate(bps) + " · " + left((e.total - e.loaded) / bps);
+    setState(item, t);
+  };
+  xhr.onload = () => {
+    let j = {};
+    try { j = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 401) { uploading = false; queue.unshift(item); showPin(j.error); return; }
+    if (xhr.status !== 200 || !j.ok) setState(item, j.error || ("Failed (" + xhr.status + ")"), "bad");
+    else if (j.ask) ask(item, j);
+    else done(item, j);
+    uploading = false;
+    next();
+  };
+  xhr.onerror = () => { setState(item, "Connection lost", "bad"); uploading = false; next(); };
+  setState(item, "0%");
+  xhr.send(item.file);
+}
+
+function ask(item, j) {
+  item.li.querySelector(".bar").remove();
+  setState(item, "Which system?");
+  const box = document.createElement("div");
+  box.className = "ask";
+  const sel = document.createElement("select");
+  for (const o of j.options) {
+    const opt = document.createElement("option");
+    opt.value = o.id;
+    opt.textContent = o.label;
+    sel.appendChild(opt);
+  }
+  const ok = document.createElement("button");
+  ok.textContent = "Put it there";
+  const no = document.createElement("button");
+  no.textContent = "Don't add";
+  no.className = "ghost";
+  const send = (system) => {
+    ok.disabled = no.disabled = true;
+    api("/api/place", {method: "POST", body: JSON.stringify({token: j.token, system})}).then((r) => {
+      box.remove();
+      if (system === "cancel") setState(item, "Not added");
+      else done(item, r);
+      refresh();
+    }).catch((e) => { setState(item, e.message, "bad"); box.remove(); });
+  };
+  ok.onclick = () => send(sel.value);
+  no.onclick = () => send("cancel");
+  box.append(sel, ok, no);
+  item.li.appendChild(box);
+}
+
+const drop = $("drop");
+drop.onclick = () => $("files").click();
+$("files").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+
+// ---- your games ----
+let games = [];
+const selected = new Set();
+let bulkConfirm = false;
+
+let gSys = "";        // system id being shown; "" = the systems grid, "*" = all games
+const SHOW = 400;     // covers drawn at once for a search
+
+function matching() {
+  const q = $("g-search").value.trim().toLowerCase();
+  if (q) return games.filter((g) => (gSys === "" || gSys === "*" || g.i === gSys) && (g.t + " " + g.g).toLowerCase().includes(q));
+  if (!gSys) return [];
+  return gSys === "*" ? games : games.filter((g) => g.i === gSys);
+}
+
+function updateBulk() {
+  for (const p of [...selected]) if (!games.some((g) => g.p === p)) selected.delete(p);
+  const n = selected.size;
+  $("bulk").classList.toggle("hidden", n === 0);
+  const hits = matching();
+  const all = $("g-all");
+  const sel = hits.filter((g) => selected.has(g.p)).length;
+  all.checked = hits.length > 0 && sel === hits.length;
+  all.indeterminate = sel > 0 && sel < hits.length;
+  $("g-all-text").textContent = "Select all " + hits.length.toLocaleString() + ($("g-search").value ? " matching" : "");
+  if (!n) { bulkConfirm = false; return; }
+  // Zips take every game inside them with them.
+  const zips = new Set([...selected].map(zipOf).filter(Boolean));
+  const extra = games.filter((g) => zips.has(zipOf(g.p)) && !selected.has(g.p)).length;
+  const games_ = n === 1 ? "1 game" : n.toLocaleString() + " games";
+  if (bulkConfirm) {
+    $("bulk-what").textContent = "Remove " + games_ + (extra ? " (and " + extra + " more in the same zips)" : "") + "? This can't be undone.";
+    $("bulk-remove").textContent = "Yes, remove";
+    $("bulk-clear").textContent = "Keep";
+  } else {
+    $("bulk-what").textContent = games_ + " selected";
+    $("bulk-remove").textContent = "Remove selected";
+    $("bulk-clear").textContent = "Clear";
+  }
+}
+
+$("g-all").onchange = (e) => {
+  for (const g of matching()) e.target.checked ? selected.add(g.p) : selected.delete(g.p);
+  bulkConfirm = false;
+  showGames();
+};
+$("bulk-clear").onclick = () => {
+  if (bulkConfirm) bulkConfirm = false;
+  else selected.clear();
+  showGames();
+};
+$("bulk-remove").onclick = () => {
+  if (!bulkConfirm) { bulkConfirm = true; updateBulk(); return; }
+  const paths = [...selected];
+  $("bulk-remove").disabled = $("bulk-clear").disabled = true;
+  $("bulk-what").textContent = "Removing " + paths.length.toLocaleString() + "…";
+  api("/api/remove", {method: "POST", body: JSON.stringify({paths})}).then((r) => {
+    const gone = new Set(r.removed);
+    games = games.filter((x) => !gone.has(x.p) && !gone.has(zipOf(x.p)));
+    selected.clear();
+    bulkConfirm = false;
+    showGames();
+    const msg = r.failed.length ? r.failed.length + " couldn't be removed: " + r.failed[0].error : "";
+    $("g-more").textContent = "Removed " + (paths.length - r.failed.length).toLocaleString() + "." + (msg ? " " + msg : "");
+    refresh();
+  }).catch((e) => { $("bulk-what").textContent = e.message; })
+    .finally(() => { $("bulk-remove").disabled = $("bulk-clear").disabled = false; });
+};
+
+function loadGames() {
+  return api("/api/games").then((j) => {
+    games = j.games;
+    if (gSys && gSys !== "*" && !games.some((g) => g.i === gSys)) gSys = "";
+    showGames();
+  }).catch(() => {});
+}
+
+function zipOf(p) {
+  const i = p.toLowerCase().indexOf(".zip/");
+  return i < 0 ? "" : p.slice(0, i + 4);
+}
+
+const pinQ = () => "pin=" + encodeURIComponent(pin);
+const firstLetter = (t) => { const c = (t[0] || "#").toUpperCase(); return c >= "A" && c <= "Z" ? c : "#"; };
+
+function showSystems() {
+  const box = $("g-systems");
+  box.innerHTML = "";
+  const by = new Map();
+  for (const g of games) {
+    const e = by.get(g.i) || {id: g.i, name: g.s, short: g.h, color: g.k, n: 0};
+    e.n++;
+    by.set(g.i, e);
+  }
+  const list = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (list.length > 1) list.unshift({id: "*", name: "All games", short: "ALL", color: "#ffb547", n: games.length});
+  for (const e of list) {
+    const b = document.createElement("button");
+    b.className = "sys";
+    b.innerHTML = '<div class="pic"></div><div class="n"></div><small></small>';
+    const ph = () => {
+      const d = document.createElement("div");
+      d.className = "ph"; d.textContent = e.short; d.style.background = e.color;
+      b.querySelector(".pic").replaceChildren(d);
+    };
+    if (e.id === "*") ph();
+    else {
+      const img = document.createElement("img");
+      img.alt = ""; img.src = "/api/console?" + pinQ() + "&id=" + encodeURIComponent(e.id);
+      img.onerror = ph;
+      b.querySelector(".pic").appendChild(img);
+    }
+    b.querySelector(".n").textContent = e.name;
+    b.querySelector("small").textContent = e.n.toLocaleString() + (e.n === 1 ? " game" : " games");
+    b.onclick = () => { gSys = e.id; $("g-search").value = ""; showGames(); $("g-crumb").scrollIntoView({block: "start"}); };
+    box.appendChild(b);
+  }
+  if (!list.length) box.innerHTML = '<p class="note">No games yet.</p>';
+}
+
+function cover(g, showSystem) {
+  const d = document.createElement("div");
+  d.className = "cover" + (selected.has(g.p) ? " on" : "");
+  d.innerHTML = '<div class="pic"><div class="ph"><b></b><span></span></div><span class="tick"></span></div><div class="ct"></div><div class="cg"></div>';
+  const ph = d.querySelector(".ph");
+  ph.style.background = g.k;
+  ph.querySelector("b").textContent = g.h;
+  ph.querySelector("span").textContent = g.t;
+  const img = document.createElement("img");
+  img.loading = "lazy"; img.alt = "";
+  img.src = "/api/art?" + pinQ() + "&path=" + encodeURIComponent(g.p);
+  img.onload = () => ph.remove();
+  img.onerror = () => img.remove();
+  d.querySelector(".pic").prepend(img);
+  d.querySelector(".tick").textContent = selected.has(g.p) ? "✓" : "";
+  d.querySelector(".ct").textContent = g.t;
+  d.querySelector(".cg").textContent = showSystem ? g.s + (g.g ? " · " + g.g : "") : (g.g || " ");
+  d.title = g.t + (g.g ? " " + g.g : "");
+  d.onclick = () => {
+    selected.has(g.p) ? selected.delete(g.p) : selected.add(g.p);
+    d.classList.toggle("on", selected.has(g.p));
+    d.querySelector(".tick").textContent = selected.has(g.p) ? "✓" : "";
+    bulkConfirm = false;
+    updateBulk();
+  };
+  return d;
+}
+
+function showGames() {
+  const q = $("g-search").value.trim();
+  const inSys = !!gSys;
+  const grid = !q && !inSys;
+  $("g-systems").classList.toggle("hidden", !grid);
+  $("g-crumb").classList.toggle("hidden", grid);
+  if (grid) showSystems();
+  const hits = matching();
+  const sysName = gSys === "*" ? "All games" : (games.find((g) => g.i === gSys) || {}).s || "";
+  $("g-back").textContent = "‹ Systems";
+  $("g-title").innerHTML = "";
+  $("g-title").append(q ? (inSys ? "Search in " + sysName : "Search") : sysName);
+  const small = document.createElement("small");
+  small.className = "note";
+  small.textContent = hits.length.toLocaleString() + (hits.length === 1 ? " game" : " games");
+  if (!grid) $("g-title").append(small);
+  $("g-selall").classList.toggle("hidden", grid || !hits.length);
+
+  // A-Z, for a whole system.
+  const az = $("g-az");
+  az.classList.toggle("hidden", grid || !!q || hits.length < 30);
+  az.innerHTML = "";
+  const firsts = new Map();
+  const box = $("g-grid");
+  box.innerHTML = "";
+  const shown = q ? hits.slice(0, SHOW) : hits;
+  const frag = document.createDocumentFragment();
+  for (const g of shown) {
+    const c = cover(g, q || gSys === "*");
+    const L = firstLetter(g.t);
+    if (!firsts.has(L)) { firsts.set(L, c); c.id = "g-at-" + L; }
+    frag.appendChild(c);
+  }
+  box.appendChild(frag);
+  if (!az.classList.contains("hidden")) {
+    for (const L of "#ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+      const b = document.createElement("button");
+      b.textContent = L;
+      b.disabled = !firsts.has(L);
+      b.onclick = () => {
+        const y = firsts.get(L).getBoundingClientRect().top + scrollY - az.offsetHeight - 8;
+        scrollTo({top: y, behavior: "smooth"});
+      };
+      az.appendChild(b);
+    }
+  }
+  $("g-more").textContent = grid ? "" : hits.length > shown.length
+    ? "Showing " + shown.length + " of " + hits.length.toLocaleString() + ". Type more to narrow it down."
+    : hits.length ? "" : (games.length ? "No games match." : "No games yet.");
+  updateBulk();
+}
+
+$("g-back").onclick = () => { gSys = ""; $("g-search").value = ""; showGames(); };
+let searchTimer = 0;
+$("g-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(showGames, 150); });
+
+// ---- account ----
+$("ss-save").onclick = () => {
+  $("ss-msg").textContent = "Saving…";
+  $("ss-msg").className = "msg";
+  api("/api/screenscraper", {method: "POST", body: JSON.stringify({user: $("ss-user").value.trim(), password: $("ss-pass").value})})
+    .then(() => {
+      $("ss-pass").value = "";
+      $("ss-msg").textContent = "Saved. Spark is signing in…";
+      $("ss-msg").className = "msg have";
+      setTimeout(refresh, 4000);
+    })
+    .catch((e) => { $("ss-msg").textContent = e.message; $("ss-msg").className = "msg missing"; });
+};
+
+// ---- network ----
+function rate(bps) {
+  const b = bps * 8;
+  if (b >= 1e6) return (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + " Mb/s";
+  if (b >= 1e3) return Math.round(b / 1e3) + " kb/s";
+  return Math.round(b) + " b/s";
+}
+function rateHtml(bps) {
+  const r = rate(bps).split(" ");
+  return r[0] + " <small>" + r[1] + "</small>";
+}
+function left(s) {
+  if (s < 60) return Math.max(1, Math.round(s)) + " s left";
+  if (s < 3600) return Math.round(s / 60) + " min left";
+  return (s / 3600).toFixed(1) + " h left";
+}
+function size(n) {
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + " GB";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + " MB";
+  if (n >= 1e3) return Math.round(n / 1e3) + " KB";
+  return n + " B";
+}
+function drawGraph(hist) {
+  const c = $("net-graph"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+  g.clearRect(0, 0, w, h);
+  let max = 1;
+  for (const p of hist) max = Math.max(max, p[0], p[1]);
+  const step = w / 59, pad = 6;
+  const line = (i, color) => {
+    if (hist.length < 2) return;
+    g.beginPath();
+    hist.forEach((p, k) => {
+      const x = w - (hist.length - 1 - k) * step;
+      const y = h - pad - (h - 2 * pad) * p[i] / max;
+      k ? g.lineTo(x, y) : g.moveTo(x, y);
+    });
+    g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+  };
+  line(0, "#6fc3ff");
+  line(1, getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#ffb547");
+  g.fillStyle = "#6b7192"; g.font = "11px system-ui";
+  g.fillText("peak " + rate(max), 8, 14);
+}
+function netTick() {
+  if ($("app").classList.contains("hidden") || document.hidden) return;
+  api("/api/net").then((n) => {
+    $("net-rx").innerHTML = rateHtml(n.rx);
+    $("net-tx").innerHTML = rateHtml(n.tx);
+    $("net-sub").textContent = "The MiSTer's network connection, live" + (n.iface ? " (" + n.iface + ")." : ".");
+    drawGraph(n.history || []);
+    const ul = $("net-now");
+    ul.innerHTML = "";
+    const add = (name, state) => {
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="n"></span><span class="s"></span>';
+      li.querySelector(".n").textContent = name;
+      li.querySelector(".s").textContent = state;
+      ul.appendChild(li);
+    };
+    for (const u of n.uploads || []) {
+      let s = (u.total > 0 ? Math.floor(100 * u.done / u.total) + "% · " : "") + rate(u.bps);
+      if (u.bps > 0 && u.total > u.done) s += " · " + left((u.total - u.done) / u.bps);
+      add("Receiving " + u.name, s);
+    }
+    const sp = n.spark || {};
+    if (sp.art && sp.art.active) add("Downloading box art", (sp.art.found || 0).toLocaleString() + " found so far");
+    if (n.busy) add("A game is running", "box art and uploads wait until you quit");
+    if (!ul.children.length) add("Nothing right now", "");
+  }).catch(() => {});
+}
+$("speed-go").onclick = async () => {
+  const btn = $("speed-go"), r = $("speed-r");
+  btn.disabled = true;
+  try {
+    r.textContent = "Testing download…";
+    const bytes = 16 * 1024 * 1024;
+    let t0 = performance.now();
+    const resp = await fetch("/api/speed?bytes=" + bytes, {headers: {"X-Spark-Pin": pin}, cache: "no-store"});
+    if (!resp.ok) throw new Error("Error " + resp.status);
+    await resp.arrayBuffer();
+    const down = bytes / ((performance.now() - t0) / 1000);
+    r.innerHTML = "↓ <b>" + rate(down) + "</b> · testing upload…";
+    const body = new Uint8Array(8 * 1024 * 1024);
+    t0 = performance.now();
+    await api("/api/speed", {method: "POST", body});
+    const up = body.length / ((performance.now() - t0) / 1000);
+    r.innerHTML = "↓ <b>" + rate(down) + "</b> to this device · ↑ <b>" + rate(up) + "</b> to the MiSTer";
+  } catch (e) {
+    r.textContent = "The test didn't finish: " + e.message;
+  }
+  btn.disabled = false;
+};
+
+// ---- saves ----
+let saves = [];
+function loadSaves() {
+  return api("/api/saves").then((j) => {
+    saves = j.files.map((f) => {
+      const parts = f.path.split("/");
+      return Object.assign(f, {kind: parts[0], folder: parts.length > 2 ? parts[1] : "", name: parts[parts.length - 1]});
+    });
+    saves.sort((a, b) => b.time - a.time);
+    const sel = $("s-system"), cur = sel.value;
+    const folders = [...new Set(saves.map((s) => s.folder).filter(Boolean))].sort();
+    sel.innerHTML = '<option value="">All systems</option>' + folders.map((f) => "<option></option>").join("");
+    folders.forEach((f, i) => { sel.options[i + 1].value = f; sel.options[i + 1].textContent = f; });
+    sel.value = folders.includes(cur) ? cur : "";
+    showSaves();
+  }).catch(() => {});
+}
+function when(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? "Today"
+    : new Date(now - 864e5).toDateString() === d.toDateString() ? "Yesterday"
+    : d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? {month: "short", day: "numeric"}
+                                                                     : {month: "short", day: "numeric", year: "numeric"});
+  return day + " " + d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+}
+function fileUrl(path) { return "/api/file?pin=" + encodeURIComponent(pin) + "&path=" + encodeURIComponent(path); }
+function showSaves() {
+  const q = $("s-search").value.trim().toLowerCase(), folder = $("s-system").value;
+  const hits = saves.filter((s) => (!folder || s.folder === folder) && (!q || s.name.toLowerCase().includes(q)));
+  const ul = $("s-list");
+  ul.innerHTML = "";
+  for (const s of hits.slice(0, 100)) {
+    const li = document.createElement("li");
+    li.className = "save";
+    li.innerHTML = '<div class="info"><div class="t"></div><small></small></div><a>Download</a>';
+    li.querySelector(".t").textContent = s.name;
+    const k = document.createElement("span");
+    k.className = "kind" + (s.kind === "savestates" ? " state" : "");
+    k.textContent = s.kind === "savestates" ? "State" : "Save";
+    const sm = li.querySelector("small");
+    sm.appendChild(k);
+    sm.appendChild(document.createTextNode((s.folder ? s.folder + " · " : "") +
+      when(s.time) + " · " + size(s.size)));
+    const a = li.querySelector("a");
+    a.href = fileUrl(s.path);
+    a.setAttribute("download", s.name);
+    ul.appendChild(li);
+  }
+  $("s-more").textContent = !saves.length ? "No saves yet. They appear here once you've saved in a game."
+    : hits.length > 100 ? "Showing the newest 100 of " + hits.length + ". Search to find others."
+    : hits.length ? "" : "No saves match.";
+  const zip = (kind) => "/api/saves.zip?pin=" + encodeURIComponent(pin) + "&kind=" + kind +
+                        (folder ? "&folder=" + encodeURIComponent(folder) : "");
+  const nS = saves.filter((s) => s.kind === "saves" && (!folder || s.folder === folder)).length;
+  const nT = saves.filter((s) => s.kind === "savestates" && (!folder || s.folder === folder)).length;
+  const zs = $("zip-saves"), zt = $("zip-states");
+  zs.href = zip("saves"); zt.href = zip("savestates");
+  zs.textContent = "Download " + (folder ? folder + " " : "all ") + "saves (" + nS + ")";
+  zt.textContent = "Download " + (folder ? folder + " " : "all ") + "save states (" + nT + ")";
+  zs.classList.toggle("hidden", !nS);
+  zt.classList.toggle("hidden", !nT);
+}
+$("s-search").addEventListener("input", showSaves);
+
+// ---- activity ----
+let act = null, actDays = 30, actRev = "";
+const heatColors = ["#4a3a1c", "#8a6424", "#c98a2e", "#ffb547"];
+document.querySelectorAll(".heat-legend i[class^=l]").forEach((i) => { i.style.background = heatColors[+i.className[1] - 1]; });
+function hm(s) {
+  if (s < 60) return s ? "<1 min" : "0 min";
+  if (s < 3600) return Math.round(s / 60) + " min";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return s < 36000 ? h + " h" + (m ? " " + m + " min" : "") : Math.round(s / 3600) + " h";
+}
+function loadActivity() {
+  return api("/api/activity").then((j) => {
+    const rev = j.activity.sessions.length + ":" + (j.activity.sessions.at(-1) || [0])[0];
+    if (rev === actRev) return;
+    actRev = rev;
+    act = j.activity;
+    showActivity();
+  }).catch(() => {});
+}
+function sysInfo(id) {
+  if (act.systems[id]) return act.systems[id];
+  return {name: id.startsWith("core:") ? id.slice(5) : id, color: "#6b7192"};
+}
+function rows(el, list, max) {
+  el.innerHTML = "";
+  for (const it of list) {
+    const r = document.createElement("div");
+    r.className = "r";
+    r.innerHTML = '<div class="n"><span class="dot"></span><span class="t"></span><small></small></div><div class="h"></div>' +
+                  (max ? '<div class="b"><div></div></div>' : "");
+    r.querySelector(".dot").style.background = it.color;
+    r.querySelector(".t").textContent = it.name;
+    r.querySelector("small").textContent = it.sub || "";
+    r.querySelector(".h").textContent = it.right;
+    if (max) {
+      const b = r.querySelector(".b div");
+      b.style.width = Math.max(1, 100 * it.value / max) + "%";
+      b.style.background = it.color;
+    }
+    el.appendChild(r);
+  }
+  if (!list.length) el.innerHTML = '<p class="note">Nothing in this time range.</p>';
+}
+function showActivity() {
+  const all = act.sessions;
+  $("a-empty").classList.toggle("hidden", all.length > 0);
+  $("a-body").classList.toggle("hidden", !all.length);
+  if (!all.length) return;
+  const now = Date.now() / 1000, known = (t) => t >= 1577836800;
+  const from = actDays ? now - actDays * 86400 : -Infinity;
+  const ss = all.filter((s) => actDays ? known(s[0]) && s[0] >= from : true);
+  const total = ss.reduce((a, s) => a + s[1], 0);
+  const games = new Map(), systems = new Map();
+  for (const s of ss) {
+    const key = s[3] || "@" + s[4];
+    const g = games.get(key) || {name: s[4], sys: s[2], value: 0, n: 0, last: 0};
+    g.value += s[1]; g.n++; g.last = Math.max(g.last, s[0]);
+    games.set(key, g);
+    systems.set(s[2], (systems.get(s[2]) || 0) + s[1]);
+  }
+  $("a-time").textContent = hm(total);
+  $("a-sessions").textContent = ss.length.toLocaleString();
+  $("a-games").textContent = games.size.toLocaleString();
+  $("a-long").textContent = ss.length ? hm(Math.max(...ss.map((s) => s[1]))) : "–";
+  $("a-sub").textContent = "Your play time on this MiSTer: " + hm(all.reduce((a, s) => a + s[1], 0)) + " in all, since " +
+    new Date(Math.min(...all.filter((s) => known(s[0])).map((s) => s[0]), now) * 1000)
+      .toLocaleDateString([], {month: "long", day: "numeric", year: "numeric"}) + ".";
+
+  const top = [...games.values()].sort((a, b) => b.value - a.value).slice(0, 10);
+  rows($("a-top"), top.map((g) => ({name: g.name, sub: sysInfo(g.sys).name + " · " + g.n + (g.n === 1 ? " session" : " sessions"),
+                                    right: hm(g.value), value: g.value, color: sysInfo(g.sys).color})), top.length ? top[0].value : 1);
+  const bys = [...systems.entries()].sort((a, b) => b[1] - a[1]);
+  rows($("a-sys"), bys.map(([id, v]) => ({name: sysInfo(id).name, sub: Math.round(100 * v / Math.max(1, total)) + "%",
+                                          right: hm(v), value: v, color: sysInfo(id).color})), bys.length ? bys[0][1] : 1);
+  const recent = [...all].sort((a, b) => b[0] - a[0]).slice(0, 15);
+  rows($("a-recent"), recent.map((s) => ({name: s[4], sub: known(s[0]) ? when(s[0]) : "date unknown",
+                                          right: hm(s[1]), color: sysInfo(s[2]).color})), 0);
+
+  // Heat map: 26 weeks, columns are weeks (Sunday at the top), always all sessions.
+  const perDay = new Map();
+  const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+  for (const s of all) if (known(s[0])) { const k = dayKey(new Date(s[0] * 1000)); perDay.set(k, (perDay.get(k) || 0) + s[1]); }
+  const heat = $("a-heat");
+  heat.innerHTML = "";
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const start = new Date(today); start.setDate(start.getDate() - start.getDay() - 25 * 7);
+  let sum = 0;
+  for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+    const v = perDay.get(dayKey(d)) || 0;
+    sum += v;
+    const i = document.createElement("i");
+    if (v) i.style.background = heatColors[v < 1800 ? 0 : v < 3600 ? 1 : v < 7200 ? 2 : 3];
+    i.title = d.toLocaleDateString([], {weekday: "short", month: "short", day: "numeric"}) + ": " + hm(v);
+    heat.appendChild(i);
+  }
+  $("a-heat-total").textContent = hm(sum) + " in 6 months";
+  heat.scrollLeft = heat.scrollWidth;
+}
+$("a-range").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  actDays = +b.dataset.d;
+  document.querySelectorAll("#a-range button").forEach((x) => x.classList.toggle("on", x === b));
+  if (act) showActivity();
+});
+$("a-csv").onclick = () => {
+  if (!act) return;
+  const q = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+  const lines = ["date,start,minutes,system,game,path"];
+  for (const s of [...act.sessions].sort((a, b) => a[0] - b[0])) {
+    const d = new Date(s[0] * 1000);
+    const ok = s[0] >= 1577836800;
+    lines.push([ok ? d.toISOString().slice(0, 10) : "", ok ? d.toTimeString().slice(0, 5) : "", (s[1] / 60).toFixed(1),
+                q(sysInfo(s[2]).name), q(s[4]), q(s[3])].join(","));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], {type: "text/csv"}));
+  a.download = "mister-play-history.csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("s-system").addEventListener("change", showSaves);
+
+if (pin) refresh(); else showPin();
+setInterval(() => { if (!uploading && !$("app").classList.contains("hidden")) refresh(); }, 10000);
+setInterval(netTick, 1000);
+setInterval(() => { if (!$("app").classList.contains("hidden")) loadSaves(); }, 30000);
+</script>
+</body>
+</html>

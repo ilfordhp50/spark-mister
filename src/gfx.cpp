@@ -126,6 +126,94 @@ void Gfx::round_rect(int x, int y, int w, int h, int radius, Color c) {
     draw_corners(r_, corner(rad), x, y, w, h, rad, c);
 }
 
+SDL_Texture* Gfx::shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color fill, Color border,
+                        float border_w) {
+    return shapes({pts}, w, h, fill, border, border_w);
+}
+
+SDL_Texture* Gfx::shapes(const std::vector<std::vector<SDL_FPoint>>& polys, int w, int h, Color fill, Color border,
+                         float border_w) {
+    const int k = 2;  // drawn at 2x, shrunk when copied
+    SDL_Texture* big = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w * k, h * k);
+    if (!big) return nullptr;
+    SDL_Texture* old = SDL_GetRenderTarget(r_);
+    SDL_SetRenderTarget(r_, big);
+    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(r_, 0, 0, 0, 0);
+    SDL_RenderClear(r_);
+    // Borders of every outline first, then every fill on top, so only the
+    // outside edge of the merged silhouette stays visible.
+    if (border_w > 0) {
+        SDL_Color bc{border.r, border.g, border.b, border.a};
+        float hw = border_w * k / 2;
+        std::vector<SDL_Vertex> v;
+        for (const auto& pts : polys) {
+            size_t n = pts.size();
+            for (size_t i = 0; i < n; ++i) {
+                SDL_FPoint a{pts[i].x * k, pts[i].y * k}, b{pts[(i + 1) % n].x * k, pts[(i + 1) % n].y * k};
+                float dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
+                if (len < 0.001f) continue;
+                float nx = -dy / len * hw, ny = dx / len * hw;
+                float ex = dx / len * hw * 0.5f, ey = dy / len * hw * 0.5f;  // no gaps at joins
+                SDL_FPoint p0{a.x + nx - ex, a.y + ny - ey}, p1{b.x + nx + ex, b.y + ny + ey},
+                    p2{b.x - nx + ex, b.y - ny + ey}, p3{a.x - nx - ex, a.y - ny - ey};
+                for (SDL_FPoint p : {p0, p1, p2, p0, p2, p3}) v.push_back({p, bc, {0, 0}});
+            }
+        }
+        SDL_RenderGeometry(r_, nullptr, v.data(), int(v.size()), nullptr, 0);
+    }
+    // Fills: one span per row between crossings (even-odd), per outline.
+    SDL_SetRenderDrawColor(r_, fill.r, fill.g, fill.b, fill.a);
+    std::vector<float> xs;
+    for (const auto& pts : polys) {
+        size_t n = pts.size();
+        for (int y = 0; y < h * k; ++y) {
+            float fy = (y + 0.5f) / k;
+            xs.clear();
+            for (size_t i = 0; i < n; ++i) {
+                SDL_FPoint a = pts[i], b = pts[(i + 1) % n];
+                if ((a.y <= fy) != (b.y <= fy)) xs.push_back(a.x + (fy - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+            std::sort(xs.begin(), xs.end());
+            for (size_t i = 0; i + 1 < xs.size(); i += 2) {
+                // (the fill covers the inner half of the border: the outer half shows)
+                int x0 = int(xs[i] * k + 0.5f), x1 = int(xs[i + 1] * k + 0.5f) - 1;
+                if (x1 >= x0) SDL_RenderDrawLine(r_, x0, y, x1, y);
+            }
+        }
+    }
+    SDL_SetRenderTarget(r_, old);
+    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+
+    // Shrink 2:1 by averaging, into a plain texture.
+    std::vector<uint32_t> src(size_t(w) * k * h * k), dst(size_t(w) * h);
+    SDL_SetRenderTarget(r_, big);
+    SDL_RenderReadPixels(r_, nullptr, SDL_PIXELFORMAT_ARGB8888, src.data(), w * k * 4);
+    SDL_SetRenderTarget(r_, old);
+    SDL_DestroyTexture(big);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            unsigned a = 0, r = 0, g = 0, b = 0;
+            for (int yy = 0; yy < k; ++yy)
+                for (int xx = 0; xx < k; ++xx) {
+                    uint32_t p = src[size_t(y * k + yy) * w * k + x * k + xx];
+                    unsigned pa = p >> 24;
+                    a += pa;
+                    r += ((p >> 16) & 255) * pa;
+                    g += ((p >> 8) & 255) * pa;
+                    b += (p & 255) * pa;
+                }
+            if (a == 0) continue;
+            dst[size_t(y) * w + x] = (a / (k * k)) << 24 | (r / a) << 16 | (g / a) << 8 | (b / a);
+        }
+    SDL_Texture* t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (t) {
+        SDL_UpdateTexture(t, nullptr, dst.data(), w * 4);
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    }
+    return t;
+}
+
 void Gfx::round_frame(int x, int y, int w, int h, int radius, int t, Color c) {
     int rad = std::min(radius, std::min(w, h) / 2);
     if (rad < t) rad = t;
@@ -238,11 +326,62 @@ void Gfx::spinner(int cx, int cy, int radius, double t, Color c) {
 }
 
 int Gfx::button_hint(int x, int y, const char* button, const std::string& label) {
+    // One letter in a circle; a longer name (Start, Esc) in a pill.
     const int d = 24;
-    round_rect(x, y, d, d, d / 2, theme::text.with_alpha(230));
-    text(button, Font::Heavy, 14, x + d / 2, y + (d - line_height(Font::Heavy, 14)) / 2, theme::bg, Align::Center);
-    int w = text(label, Font::Semi, 16, x + d + 8, y + (d - line_height(Font::Semi, 16)) / 2, theme::text_dim);
-    return d + 8 + w;
+    int bw = std::max(d, text_width(button, Font::Heavy, 13) + 14);
+    round_rect(x, y, bw, d, d / 2, theme::text.with_alpha(230));
+    text(button, Font::Heavy, bw > d ? 13 : 14, x + bw / 2, y + (d - line_height(Font::Heavy, bw > d ? 13 : 14)) / 2,
+         theme::bg, Align::Center);
+    int w = text(label, Font::Semi, 16, x + bw + 8, y + (d - line_height(Font::Semi, 16)) / 2, theme::text_dim);
+    return bw + 8 + w;
 }
+
+namespace theme {
+
+namespace {
+struct Palette {
+    Info info;
+    unsigned bg, panel, panel_hi, line, accent, on_accent, text, muted;
+};
+// From the theme mockups: background, panel, raised panel, lines, accent,
+// text on the accent, text, muted text.
+const Palette kPalettes[] = {
+    {{"midnight", "Midnight Amber"}, 0x0D0E1A, 0x161829, 0x1D1F36, 0x2A2D48, 0xFFB547, 0x0D0E1A, 0xF2F3FA, 0x9A9DBD},
+    {{"ocean", "Deep Ocean"}, 0x071722, 0x0E2433, 0x14304A, 0x1C3B50, 0x4CC9F0, 0x071722, 0xE8F4FA, 0x9DB8C8},
+    {{"neon", "Neon Arcade"}, 0x120A1F, 0x1D1230, 0x28193F, 0x34224F, 0xF72585, 0xFFFFFF, 0xF4EAFB, 0xB9A6CC},
+    {{"phosphor", "Phosphor"}, 0x050C06, 0x0C1A0E, 0x122516, 0x1B3420, 0x7BD88F, 0x050C06, 0xDFF5E3, 0x94B89B},
+    {{"daylight", "Daylight"}, 0xF4F1EA, 0xFFFFFF, 0xFFF7EE, 0xDDD6C8, 0xC2410C, 0xFFFFFF, 0x1E1B16, 0x5E574B},
+};
+
+Color mix(Color a, Color b, double t) {
+    return {uint8_t(a.r + (b.r - a.r) * t), uint8_t(a.g + (b.g - a.g) * t), uint8_t(a.b + (b.b - a.b) * t), 255};
+}
+}  // namespace
+
+const std::vector<Info>& all() {
+    static const std::vector<Info> list = [] {
+        std::vector<Info> v;
+        for (const Palette& p : kPalettes) v.push_back(p.info);
+        return v;
+    }();
+    return list;
+}
+
+void apply(const std::string& id) {
+    const Palette* p = &kPalettes[0];
+    for (const Palette& q : kPalettes)
+        if (id == q.info.id) p = &q;
+    bg = Color::hex(p->bg);
+    panel = Color::hex(p->panel);
+    panel_hi = Color::hex(p->panel_hi);
+    line = Color::hex(p->line);
+    accent = Color::hex(p->accent);
+    on_accent = Color::hex(p->on_accent);
+    text = Color::hex(p->text);
+    text_dim = Color::hex(p->muted);
+    text_faint = p == &kPalettes[0] ? Color::hex(0x5D6085) : mix(Color::hex(p->muted), bg, 0.45);
+}
+
+}  // namespace theme
 
 }  // namespace spark

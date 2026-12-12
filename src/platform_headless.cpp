@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -55,6 +56,19 @@ public:
             {"up", Button::Up}, {"down", Button::Down}, {"left", Button::Left}, {"right", Button::Right},
             {"a", Button::A},   {"b", Button::B},       {"x", Button::X},       {"y", Button::Y},
             {"l", Button::L},   {"r", Button::R},       {"start", Button::Start}};
+        // "pad304" taps raw controller input 304, "paddown304"/"padup304"
+        // press and release it (for holds). Seen by controller setup, or
+        // mapped through a saved layout.
+        if (t.rfind("pad", 0) == 0) {
+            bool down = true, up = true;
+            std::string num = t.substr(3);
+            if (num.rfind("down", 0) == 0) { num = num.substr(4); up = false; }
+            else if (num.rfind("up", 0) == 0) { num = num.substr(2); down = false; }
+            int code = std::atoi(num.c_str());
+            if (down) pad(code, true, out);
+            if (up) pad(code, false, out);
+            return out;
+        }
         if (t.rfind("shot:", 0) == 0) save(t.substr(5));
         else if (t == "wait") wait_ = 10;  // about a second
         else
@@ -62,6 +76,14 @@ public:
                 if (t == n.first) out.push_back({n.second, true, false});
         return out;
     }
+
+    void set_pad_capture(bool on) override { capture_ = on; queue_.clear(); }
+    std::vector<PadInput> take_pad_inputs() override {
+        std::vector<PadInput> out;
+        out.swap(queue_);
+        return out;
+    }
+    void set_pad_maps(const PadMaps& maps) override { maps_ = maps; }
 
     bool launch(const std::string& path, std::string&) override {
         std::printf("launch: load_core %s\n", path.c_str());
@@ -81,6 +103,18 @@ public:
     std::string temp_dir() const override { return root + "/tmp"; }
 
 private:
+    void pad(int code, bool down, std::vector<ButtonEvent>& out) {
+        static const char* kId = "1234:0002";
+        if (capture_) {
+            queue_.push_back({kId, "Test Pad", code, down});
+            return;
+        }
+        auto m = maps_.find(kId);
+        if (m == maps_.end()) return;
+        auto f = m->second.find(code);
+        if (f != m->second.end()) out.push_back({f->second, down, false});
+    }
+
     void save(const std::string& file) {
         if (SDL_SaveBMP(surf_, file.c_str()) == 0) std::printf("saved %s\n", file.c_str());
         else std::fprintf(stderr, "couldn't save %s: %s\n", file.c_str(), SDL_GetError());
@@ -93,6 +127,9 @@ private:
     size_t step_ = 0;
     int frame_ = 0;
     int wait_ = 0;
+    bool capture_ = false;
+    std::vector<PadInput> queue_;
+    PadMaps maps_;
     std::chrono::steady_clock::time_point launched_;
 };
 

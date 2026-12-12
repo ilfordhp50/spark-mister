@@ -3,9 +3,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "activity.h"
+#include "boxart.h"
+#include "consoles.h"
 #include "gfx.h"
 #include "library.h"
 #include "platform.h"
+#include "settings.h"
+#include "updates.h"
+#include "web.h"
+
+#include <csignal>
 
 #include <chrono>
 #include <memory>
@@ -15,18 +23,25 @@
 
 namespace spark {
 
+// Set from a signal handler (another Spark taking over, or Ctrl+C): the
+// main loop ends and the screen is handed back cleanly.
+extern volatile std::sig_atomic_t g_stop_requested;
+
 enum class Screen {
     Splash,     // logo while the library is scanned; B here = safe mode
     Home,       // Continue playing + All games / Systems / Favorites / Settings
     Systems,
     Games,      // one system, or all games
-    Favorites,  // Stage 2; a placeholder for now
     Settings,
+    PadSetup,   // controller setup: press each button, then try it out
     Message,    // a friendly error or info card
     Launching,  // "Starting Super Metroid"
     InGame,     // a core is running; Spark sleeps
     Returning,  // "Returning to Spark"
+    Activity,   // play time: this week, most played, by system
 };
+
+constexpr int kFavoritesList = -2;  // View::system for the Favorites list
 
 struct View {
     View() = default;
@@ -35,9 +50,11 @@ struct View {
     Screen screen = Screen::Home;
     int sel = 0;
     int top = 0;            // first visible row in lists
-    int system = -1;        // Games: which system, -1 = all
+    int system = -1;        // Games: which system, -1 = all, kFavoritesList = favorites
     std::vector<int> items; // Games: game indexes; Systems: system indexes
     std::string title, body;  // Message
+    int confirm = 0;          // Message: 0 = just OK; else what A does (App::Confirm)
+    std::string yes;          // Message: label for A when confirming
 };
 
 class App {
@@ -58,11 +75,22 @@ private:
     void handle_home(Button b);
     void handle_list(Button b);
     void handle_settings(Button b);
+    void start_screen();  // what Settings > "When Spark starts" asks for
+    void open_pad_setup();
+    void pad_setup_tick();
+    void pad_setup_input(const PadInput& in);
+    void pad_setup_save();
+    void pad_setup_close();
+    void draw_pad_setup();
+    void start_art_downloads();
+    void draw_art(const Game& g, int x, int y, int w, int h);  // fit, centred
 
     void push(View v);
     void pop();
     View& top() { return stack_.back(); }
     void open_games(int system);
+    void open_favorites();
+    void toggle_favorite();
     void open_systems();
     void show_message(const std::string& title, const std::string& body);
     void launch(int game);
@@ -71,22 +99,48 @@ private:
     void draw_splash();
     void draw_home();
     void draw_list();
+    void draw_systems();
     void draw_settings();
+    void draw_activity();
     void draw_message();
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
     void draw_header(const std::string& title, const std::string& right);
     void draw_help(const std::vector<std::pair<const char*, std::string>>& hints);
+    bool art_status_shown();      // box art is downloading on a screen that shows it
+    void draw_art_status();       // "Box art · Super Metroid" at the right of the help bar
+    int help_end_ = 0;            // where the last draw_help's hints ended
+    Clock::time_point next_status_frame_{};
 
     double since(Clock::time_point t) const;
 
     Platform& p_;
     std::unique_ptr<Gfx> g_;
     Library lib_;
+    Settings settings_;
+    std::unique_ptr<BoxArt> art_;
+    std::unique_ptr<WebServer> web_;
+    std::unique_ptr<Updater> updater_;
+    Activity activity_;
+    void begin_session();
+    Updater::State shown_update_ = Updater::State::Idle;
+    void confirm(int what);
+    void restart_spark();
+    std::string web_address_;  // "http://10.0.0.60", or "" with no network
+    double web_status_at_ = -1;
+    bool rescan_wanted_ = false;
+    const Game* web_games_data_ = nullptr;  // the games() the page's list was made from
+    size_t web_games_n_ = 0;
+    int web_activity_rev_ = -1;
+    void start_web();
+    void update_web();  // once a frame
+    ConsolePictures consoles_;
     std::thread scan_thread_;
     std::vector<View> stack_;
     bool running_ = true;
     bool dirty_ = true;
     bool fast_start_ = false;
+    bool scan_logged_ = false;
+    bool have_cache_ = false;  // games() came from games.cache; a scan refreshes it
     int exit_code_ = 0;
 
     // Home focus: area 0 = Continue playing row, 1 = the four tiles.
@@ -94,8 +148,23 @@ private:
     int home_card_ = 0;
     int home_tile_ = 0;
 
+    // Controller setup.
+    PadMaps pad_maps_;      // saved layouts
+    std::string pad_id_, pad_name_;
+    PadMap pad_map_;        // being made
+    int pad_step_ = 0;      // index into the steps; == count: trying it out
+    int pad_held_ = -1;     // input held right now (setup), for hold-to-skip
+    bool pad_held_used_ = false;
+    Clock::time_point pad_held_since_;
+    std::vector<int> pad_lit_;  // inputs held while trying it out
+    std::string pad_note_;      // "That's already A" etc.
+    SDL_Texture* pad_body_ = nullptr;  // the controller drawing's outline
+    SDL_Texture* pad_back_ = nullptr;  // ...and of its back view
+    unsigned pad_body_key_ = 0;        // the colours they were drawn in
+
     // Launch / return cycle.
     int launching_game_ = -1;
+    int offscreen_checks_ = 0;
     int game_phase_ = 0;  // 0 = waiting for the core to start, 1 = waiting for the menu
     Clock::time_point started_;
     Clock::time_point state_since_;
