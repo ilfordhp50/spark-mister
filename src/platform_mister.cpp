@@ -44,10 +44,12 @@
 #include <cstdarg>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <map>
+#include <set>
 #include <thread>
 
 namespace spark {
@@ -264,6 +266,11 @@ public:
                     continue;
                 }
                 if (from_main && (capture_ || raw_mode())) continue;
+                // Main doesn't turn the right stick into keys: Spark reads it.
+                if (dev.pad && ev[i].type == EV_ABS && right_stick_axis(dev, ev[i].code)) {
+                    pad_event(dev, ev[i], out);
+                    continue;
+                }
                 if (ev[i].type != EV_KEY) continue;
                 double t = double(ev[i].input_event_sec) + ev[i].input_event_usec / 1e6;
                 if (ev[i].value == 1) {
@@ -289,6 +296,18 @@ public:
         // taken as B. Presses Main does answer (A -> Enter, ...) are dropped
         // here, so nothing counts twice.
         repeat_held(out);
+        if (!capture_) {
+            for (auto& kv : devices_) {
+                Device& d = kv.second;
+                if (d.combo_since > 0 && mono_now() - d.combo_since >= 3.0) {
+                    d.combo_since = -1;  // once per hold
+                    pad_reset_ = d.id;
+                    std::fprintf(stderr, "spark: Select + Start held on %s (%s): reset its layout\n", d.id.c_str(),
+                                 d.name.c_str());
+                    flush_log();
+                }
+            }
+        }
         timespec ts{};
         clock_gettime(CLOCK_REALTIME, &ts);
         double now_t = double(ts.tv_sec) + ts.tv_nsec / 1e9;
@@ -324,6 +343,31 @@ public:
         held_.clear();
         for (auto& kv : devices_) kv.second.axis_dir.clear();
         log("controller setup %s", on ? "started" : "ended");
+    }
+
+    std::vector<std::string> pad_ids() override {
+        std::vector<std::string> out;
+        for (const auto& kv : devices_)
+            if (kv.second.pad) out.push_back(kv.second.id);
+        return out;
+    }
+
+    PadSticks pad_sticks(const std::string& pad) override {
+        for (const auto& kv : devices_)
+            if (kv.second.pad && kv.second.id == pad) return kv.second.stick;
+        return {};
+    }
+
+    std::string take_pad_reset() override {
+        std::string id;
+        id.swap(pad_reset_);
+        return id;
+    }
+
+    static double mono_now() {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return double(t.tv_sec) + t.tv_nsec / 1e9;
     }
 
     std::vector<PadInput> take_pad_inputs() override {
@@ -558,8 +602,13 @@ private:
     struct Device {
         std::string id, name;
         bool pad = false;
-        std::map<int, input_absinfo> abs;  // axis -> range
+        std::map<int, input_absinfo> abs;  // axis -> range, only axes the device has
+        std::set<int> stick_axes;          // Z/RZ axes that rest in the middle: a right stick
+        bool sticks = false;               // has a right stick
         std::map<int, int> axis_dir;       // axis -> -1/0/1, last reported
+        bool select_down = false, start_down = false;
+        PadSticks stick;                   // where the sticks are, for the setup drawing
+        double combo_since = 0;            // Select + Start both held since (0: not held, -1: used)
     };
 
     // True when Spark reads controllers itself: some connected controller has
@@ -583,6 +632,7 @@ private:
             case BTN_TL2: return Button::L2;
             case BTN_TR2: return Button::R2;
             case BTN_START: return Button::Start;
+            case BTN_SELECT: return Button::Select;
             case BTN_DPAD_UP: return Button::Up;
             case BTN_DPAD_DOWN: return Button::Down;
             case BTN_DPAD_LEFT: return Button::Left;
@@ -596,10 +646,52 @@ private:
     }
 
     // One raw input from a controller: a key, or an axis crossing half way.
+    // The right stick: RX/RY on Xbox-style pads, Z/RZ (resting in the
+    // middle) on D-input pads.
+    static bool right_stick_axis(const Device& dev, int code) {
+        return code == ABS_RX || code == ABS_RY || dev.stick_axes.count(code) > 0;
+    }
+    static bool right_stick_vertical(const Device& dev, int code) {
+        return code == ABS_RY || (code == ABS_RZ && dev.stick_axes.count(ABS_RZ));
+    }
+
+    // Keep the stick positions and clicks for the setup drawing.
+    static void track_stick(Device& dev, const input_event& e) {
+        if (e.type == EV_KEY && (e.code == BTN_THUMBL || e.code == BTN_THUMBR) && e.value != 2) {
+            (e.code == BTN_THUMBL ? dev.stick.l3 : dev.stick.r3) = e.value != 0;
+            return;
+        }
+        if (e.type != EV_ABS) return;
+        float* f = nullptr;
+        if (e.code == ABS_X) f = &dev.stick.lx;
+        else if (e.code == ABS_Y) f = &dev.stick.ly;
+        else if (right_stick_axis(dev, e.code)) f = right_stick_vertical(dev, e.code) ? &dev.stick.ry : &dev.stick.rx;
+        auto a = dev.abs.find(e.code);
+        if (!f || a == dev.abs.end() || a->second.maximum <= a->second.minimum) return;
+        float half = (a->second.maximum - a->second.minimum) / 2.0f;
+        float v = (e.value - (a->second.minimum + half)) / half;
+        if (std::fabs(v) < 0.15f) v = 0;  // dead zone
+        // Steps of a tenth, so tiny jitter doesn't redraw the screen.
+        *f = std::max(-1.0f, std::min(1.0f, std::round(v * 10) / 10));
+    }
+
     void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
+        track_stick(dev, e);
+        // The emergency reset reads the physical Select and Start, whatever
+        // the saved layout says they are.
+        if (e.type == EV_KEY && (e.code == BTN_SELECT || e.code == BTN_START) && e.value != 2) {
+            (e.code == BTN_SELECT ? dev.select_down : dev.start_down) = e.value != 0;
+            if (dev.select_down && dev.start_down) {
+                if (dev.combo_since == 0) dev.combo_since = mono_now();
+            } else {
+                dev.combo_since = 0;
+            }
+        }
         auto emit = [&](int code, bool down) {
+            const bool rstick = code >= kPadAxis && right_stick_axis(dev, (code - kPadAxis) / 2);
             if (capture_) {
-                pad_queue_.push_back({dev.id, dev.name, code, down});
+                if (rstick) return;  // only drawn, never asked for
+                pad_queue_.push_back({dev.id, dev.name, code, down, dev.sticks});
                 if (down) std::fprintf(stderr, "spark: setup: %s input %d\n", dev.id.c_str(), code);
                 return;
             }
@@ -611,6 +703,9 @@ private:
             } else {
                 b = default_button(code);
             }
+            // The right stick, up or down: a page up or down (L1/R1).
+            if (b == Button::None && rstick && right_stick_vertical(dev, (code - kPadAxis) / 2))
+                b = (code & 1) ? Button::R : Button::L;
             if (b == Button::None) return;
             out.push_back({b, down, false});
             if (down) {
@@ -629,7 +724,8 @@ private:
             if (e.code >= ABS_HAT0X && e.code <= ABS_HAT3Y) {
                 dir = e.value < 0 ? -1 : e.value > 0 ? 1 : 0;
             } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum &&
-                       (e.code == ABS_Z || e.code == ABS_RZ || e.code == ABS_GAS || e.code == ABS_BRAKE)) {
+                       (e.code == ABS_Z || e.code == ABS_RZ || e.code == ABS_GAS || e.code == ABS_BRAKE) &&
+                       !dev.stick_axes.count(e.code)) {
                 // Analog triggers rest at one end: pressed past half way.
                 dir = e.value > (a->second.minimum + a->second.maximum) / 2 ? 1 : 0;
             } else if (a != dev.abs.end() && a->second.maximum > a->second.minimum) {
@@ -693,13 +789,29 @@ private:
             auto has_key = [&](int k) { return (keys[k / (8 * sizeof(long))] >> (k % (8 * sizeof(long)))) & 1; };
             dev.pad = std::strcmp(name, kMainKeysName) != 0 &&
                       (has_key(BTN_SOUTH) || has_key(BTN_JOYSTICK) || has_key(BTN_TRIGGER));
-            for (int ax : {ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE}) {
+            // EVIOCGABS answers for any axis, so ask which ones exist first.
+            unsigned long absbits[ABS_MAX / (8 * sizeof(long)) + 1] = {};
+            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof absbits), absbits);
+            auto has_abs = [&](int a) { return (absbits[a / (8 * sizeof(long))] >> (a % (8 * sizeof(long)))) & 1; };
+            for (int ax : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_GAS, ABS_BRAKE}) {
                 input_absinfo ai{};
-                if (ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
+                if (has_abs(ax) && ioctl(fd, EVIOCGABS(ax), &ai) == 0) dev.abs[ax] = ai;
             }
+            // Xbox-style pads put the right stick on RX/RY and the triggers on
+            // Z/RZ, resting at the bottom. DirectInput/Switch-style pads (an
+            // 8BitDo in D-input mode) put the right stick on Z/RZ, resting in
+            // the middle.
+            for (int ax : {ABS_Z, ABS_RZ}) {
+                auto a = dev.abs.find(ax);
+                if (a == dev.abs.end() || a->second.maximum <= a->second.minimum) continue;
+                int range = a->second.maximum - a->second.minimum;
+                int mid = (a->second.minimum + a->second.maximum) / 2;
+                if (std::abs(a->second.value - mid) < range / 4) dev.stick_axes.insert(ax);
+            }
+            dev.sticks = dev.abs.count(ABS_RX) || dev.abs.count(ABS_RY) || !dev.stick_axes.empty();
             devices_[path] = dev;
             std::fprintf(stderr, "spark: reading %s \"%s\" (%s%s)\n", path.c_str(), name, ids,
-                         dev.pad ? ", controller" : "");
+                         dev.pad ? (dev.sticks ? ", controller with sticks" : ", controller") : "");
         }
         closedir(d);
     }
@@ -727,6 +839,7 @@ private:
     bool capture_ = false;
     std::vector<PadInput> pad_queue_;
     PadMaps maps_;
+    std::string pad_reset_;  // controller to reset, for take_pad_reset()
     std::map<Button, std::chrono::steady_clock::time_point> held_;  // for repeat
     std::chrono::steady_clock::time_point next_scan_{};
 };

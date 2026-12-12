@@ -31,9 +31,9 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
 const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
-                           SetRow::ResetPads, SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
+                           SetRow::ResetPads, SetRow::Hotkeys,   SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
                            SetRow::Exit,      SetRow::About};
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
@@ -44,7 +44,7 @@ bool row_cycles(SetRow r) {
 // Controller setup asks for these, in this order.
 const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B,
                             Button::X,  Button::Y,    Button::L,    Button::R,     Button::L2,
-                            Button::R2, Button::Start};
+                            Button::R2, Button::Start, Button::Select};
 constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
 constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
 const Color kSetGreen = Color::hex(0x7BD88F);
@@ -92,6 +92,8 @@ int App::run() {
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
+    hotkeys_.load(p_.spark_dir());
+    sync_hotkeys();
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
@@ -228,6 +230,7 @@ void App::launch(int game) {
         show_message("Can't start this game", err);
         return;
     }
+    sync_hotkeys();  // controllers connected since
     launching_game_ = game;
     push(View{Screen::Launching});
     state_since_ = Clock::now();
@@ -282,6 +285,18 @@ void App::leave_to_mister() {
 // ---------------------------------------------------------------------------
 
 void App::tick() {
+    // Emergency reset: Select + Start held for 3 s on a controller whose
+    // layout went wrong puts it back to the usual layout.
+    std::string reset = p_.take_pad_reset();
+    if (!reset.empty() && pad_maps_.count(reset)) {
+        pad_maps_.erase(reset);
+        if (pad_maps_.empty()) std::remove((p_.spark_dir() + "/controllers.ini").c_str());
+        else save_pad_maps(p_.spark_dir(), pad_maps_);
+        p_.set_pad_maps(pad_maps_);
+        std::fprintf(stderr, "spark: controller %s reset to the usual layout\n", reset.c_str());
+        if (top().screen != Screen::PadSetup)
+            show_message("Controller reset", "This controller is back to the usual buttons. Settings > Controller setup sets it up again.");
+    }
     View& v = top();
     // Take a finished scan, but only where no list of games is on screen
     // (lists hold indexes into games()).
@@ -307,6 +322,7 @@ void App::tick() {
         }
     }
     if (s == Screen::PadSetup) pad_setup_tick();
+    if (s == Screen::Hotkeys) hotkeys_tick();
     switch (v.screen) {
         case Screen::Splash:
             if ((have_cache_ || !lib_.scanning()) && (fast_start_ || since(started_) >= kSplashMin)) {
@@ -410,6 +426,9 @@ void App::handle(Button b) {
         case Screen::Settings: handle_settings(b); break;
         case Screen::Activity:
             if (b == Button::B) pop();
+            break;
+        case Screen::Hotkeys:
+            handle_hotkeys(b);
             break;
         case Screen::PadSetup:
             // Only keyboards get here while a controller is being set up.
@@ -645,6 +664,17 @@ void App::handle_settings(Button b) {
             std::fprintf(stderr, "spark: controller layouts reset\n");
             show_message("Controllers reset", "Every controller is back to the usual layout.");
             break;
+        case SetRow::Hotkeys:
+            if (b == Button::A) {
+                hk_note_.clear();
+                push(View{Screen::Hotkeys});
+                break;
+            }
+            settings_.hotkeys = !settings_.hotkeys;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: hotkeys %s\n", settings_.hotkeys ? "on" : "off");
+            sync_hotkeys();
+            break;
         case SetRow::Rescan:
             if (b != Button::A) return;
             start_scan();
@@ -855,8 +885,162 @@ void App::draw_art(const Game& g, int x, int y, int w, int h) {
 // Controller setup
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// In-game hotkeys
+
+constexpr int kHkRows = kHotActions + 1;  // the actions, then "Reset to the usual hotkeys"
+constexpr double kHkRecordTimeout = 15.0;
+
+void App::sync_hotkeys() {
+    sync_mister_hotkeys(p_.root, settings_.hotkeys, hotkeys_, p_.pad_ids(), pad_maps_);
+}
+
+void App::handle_hotkeys(Button b) {
+    View& v = top();
+    if (hk_record_ >= 0) {  // recording: only keyboards get here
+        if (b == Button::B) {
+            std::fprintf(stderr, "spark: hotkey change cancelled\n");
+            hotkeys_record_end();
+        }
+        return;
+    }
+    switch (b) {
+        case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kHkRows - 1; break;
+        case Button::Down: v.sel = v.sel < kHkRows - 1 ? v.sel + 1 : 0; break;
+        case Button::B: pop(); return;
+        case Button::X:  // turn this one off
+            if (v.sel < kHotActions) {
+                hotkeys_.combos[v.sel].clear();
+                hotkeys_.save(p_.spark_dir());
+                sync_hotkeys();
+                hk_note_ = std::string(hot_action_name(HotAction(v.sel))) + " is off.";
+            }
+            break;
+        case Button::A:
+            if (v.sel == kHotActions) {
+                hotkeys_ = Hotkeys();
+                hotkeys_.save(p_.spark_dir());
+                sync_hotkeys();
+                hk_note_ = "Back to the usual hotkeys.";
+                std::fprintf(stderr, "spark: hotkeys reset\n");
+            } else {
+                hk_record_ = v.sel;
+                hk_pad_.clear();
+                hk_down_.clear();
+                hk_combo_.clear();
+                hk_note_.clear();
+                hk_since_ = Clock::now();
+                p_.set_pad_capture(true);
+                std::fprintf(stderr, "spark: recording a hotkey for %s\n", hot_action_name(HotAction(v.sel)));
+            }
+            break;
+        default: return;
+    }
+    dirty_ = true;
+}
+
+void App::hotkeys_record_end() {
+    hk_record_ = -1;
+    hk_down_.clear();
+    hk_combo_.clear();
+    p_.set_pad_capture(false);
+    dirty_ = true;
+}
+
+void App::hotkeys_tick() {
+    if (hk_record_ < 0) return;
+    for (const PadInput& in : p_.take_pad_inputs()) {
+        if (hk_pad_.empty() && in.down) hk_pad_ = in.pad;
+        if (in.pad != hk_pad_) continue;
+        hk_since_ = Clock::now();
+        auto held = std::find(hk_down_.begin(), hk_down_.end(), in.code);
+        if (in.down) {
+            if (held == hk_down_.end()) hk_down_.push_back(in.code);
+            if (std::find(hk_combo_.begin(), hk_combo_.end(), in.code) == hk_combo_.end()) hk_combo_.push_back(in.code);
+            dirty_ = true;
+            continue;
+        }
+        if (held != hk_down_.end()) hk_down_.erase(held);
+        if (!hk_down_.empty() || hk_combo_.empty()) continue;
+        // All let go: that's the combo.
+        auto lay = pad_maps_.find(hk_pad_);
+        const PadMap* layout = lay == pad_maps_.end() ? nullptr : &lay->second;
+        Combo c;
+        bool known = true;
+        for (int code : hk_combo_) {
+            Button bt = button_for_raw(code, layout);
+            if (bt == Button::None) known = false;
+            else if (std::find(c.begin(), c.end(), bt) == c.end()) c.push_back(bt);
+        }
+        hk_combo_.clear();
+        dirty_ = true;
+        if (!known) {
+            hk_note_ = "Spark doesn't know one of those buttons. Try others, or set up this controller first.";
+        } else if (c.size() < 2 || c.size() > 4) {
+            hk_note_ = "Hold two to four buttons together, then let go.";
+        } else if (HotAction o = hotkeys_.clash(HotAction(hk_record_), c); o != HotAction::Count) {
+            hk_note_ = combo_text(c) + " is already " + hot_action_name(o) + ".";
+        } else {
+            hotkeys_.combos[hk_record_] = c;
+            hotkeys_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: hotkey %s = %s\n", hot_action_name(HotAction(hk_record_)), combo_text(c).c_str());
+            hk_note_ = std::string(hot_action_name(HotAction(hk_record_))) + ": " + combo_text(c) + ".";
+            hotkeys_record_end();
+            sync_hotkeys();
+            return;
+        }
+    }
+    if (since(hk_since_) > kHkRecordTimeout) {
+        hk_note_ = "Nothing changed.";
+        hotkeys_record_end();
+    }
+}
+
+void App::draw_hotkeys() {
+    View& v = top();
+    draw_header("Hotkeys in games", settings_.hotkeys ? "" : "Off");
+    const int x = 20, w = 600, rh = 44, step = 50;
+    int y = kListTop;
+    for (int r = 0; r < kHkRows; ++r, y += step) {
+        bool sel = r == v.sel;
+        bool rec = sel && hk_record_ == r;
+        g_->round_rect(x, y, w, rh, 12, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, rh, 12, 2, theme::accent);
+        int ty = y + (rh - g_->line_height(Font::Semi, 19)) / 2;
+        if (r == kHotActions) {
+            g_->text("Reset to the usual hotkeys", Font::Semi, 19, x + 20, ty, sel ? theme::text : theme::text_dim);
+            continue;
+        }
+        g_->text(hot_action_name(HotAction(r)), Font::Semi, 19, x + 20, ty, sel ? theme::text : theme::text_dim);
+        std::string val;
+        if (rec) {
+            std::string held;
+            auto lay = pad_maps_.find(hk_pad_);
+            for (int code : hk_combo_) {
+                Button bt = button_for_raw(code, lay == pad_maps_.end() ? nullptr : &lay->second);
+                held += (held.empty() ? "" : " + ") + (bt == Button::None ? std::string("?") : combo_text({bt}));
+            }
+            val = held.empty() ? "Press the buttons together\xE2\x80\xA6" : held;
+        } else {
+            val = combo_text(hotkeys_.combos[r]);
+        }
+        g_->text(val, Font::Semi, 18, x + w - 20, ty + 1, rec || sel ? theme::accent : theme::text_faint, Align::Right);
+    }
+    std::string hint = !hk_note_.empty() ? hk_note_
+                       : hk_record_ >= 0 ? "Hold the new buttons together, then let go. Keyboard Esc cancels."
+                       : v.sel == kHotActions ? "Save to slot 1 with Select + R1, load with Select + L1, and so on."
+                       : v.sel == int(HotAction::Menu) ? "Opens MiSTer's menu in any game. Tap Reboot there to come back to Spark."
+                                                       : "Works in SNES, NES, Game Boy, GBA, Master System and PlayStation games.";
+    g_->text(hint, Font::Body, 16, 28, y + 2, theme::text_faint, Align::Left, 584);
+    if (hk_record_ >= 0) draw_help({{"Esc", "Cancel"}});
+    else if (v.sel == kHotActions) draw_help({{"A", "Reset"}, {"B", "Back"}});
+    else draw_help({{"A", "Change"}, {"X", "Turn off"}, {"B", "Back"}});
+}
+
 void App::open_pad_setup() {
     pad_id_.clear();
+    pad_sticks_ = true;
+    pad_stick_ = {};
     pad_name_.clear();
     pad_map_.clear();
     pad_step_ = 0;
@@ -891,11 +1075,18 @@ void App::pad_setup_save() {
     std::fprintf(stderr, "spark: controller %s (%s) saved with %d buttons\n", pad_id_.c_str(), pad_name_.c_str(),
                  int(pad_map_.size()));
     pad_setup_close();
-    show_message("Controller saved", pad_name_ + " is set up. Settings > Reset controllers undoes it.");
+    show_message("Controller saved", pad_name_ + " is set up. If the buttons ever go wrong, hold Select + Start for 3 seconds to undo it.");
 }
 
 void App::pad_setup_tick() {
     for (const PadInput& in : p_.take_pad_inputs()) pad_setup_input(in);
+    if (!pad_id_.empty()) {
+        PadSticks st = p_.pad_sticks(pad_id_);
+        if (st != pad_stick_) {
+            pad_stick_ = st;
+            dirty_ = true;
+        }
+    }
     // Held long enough: skip this step, or start over.
     if (pad_held_ >= 0 && !pad_held_used_ && since(pad_held_since_) >= kPadSkipHold) {
         pad_held_used_ = true;
@@ -921,6 +1112,7 @@ void App::pad_setup_input(const PadInput& in) {
     if (pad_id_.empty() && in.down) {  // the first press picks the controller
         pad_id_ = in.pad;
         pad_name_ = in.name;
+        pad_sticks_ = in.sticks;
         std::fprintf(stderr, "spark: setting up %s (%s)\n", pad_id_.c_str(), pad_name_.c_str());
     }
     if (in.pad != pad_id_) return;
@@ -962,59 +1154,6 @@ Color mix(Color a, Color b, double t) {
     return {uint8_t(a.r + (b.r - a.r) * t), uint8_t(a.g + (b.g - a.g) * t), uint8_t(a.b + (b.b - a.b) * t), 255};
 }
 
-// The controller drawing, in its own units (about 1140 x 700, like a
-// line drawing of a modern pad seen from the front).
-std::vector<SDL_FPoint> circle_pts(float cx, float cy, float r, int n = 72) {
-    std::vector<SDL_FPoint> out;
-    for (int i = 0; i < n; ++i) {
-        float a = float(i) * 6.2831853f / n;
-        out.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
-    }
-    return out;
-}
-
-// Rounds a closed outline's corners (Chaikin's method).
-std::vector<SDL_FPoint> smooth(std::vector<SDL_FPoint> pts, int rounds = 4) {
-    for (int k = 0; k < rounds; ++k) {
-        std::vector<SDL_FPoint> out;
-        for (size_t i = 0; i < pts.size(); ++i) {
-            SDL_FPoint a = pts[i], b = pts[(i + 1) % pts.size()];
-            out.push_back({0.75f * a.x + 0.25f * b.x, 0.75f * a.y + 0.25f * b.y});
-            out.push_back({0.25f * a.x + 0.75f * b.x, 0.25f * a.y + 0.75f * b.y});
-        }
-        pts = std::move(out);
-    }
-    return pts;
-}
-
-std::vector<SDL_FPoint> mirror(std::vector<SDL_FPoint> pts) {
-    for (auto& p : pts) p.x = 1310 - p.x;
-    return pts;
-}
-
-// The body: two round wings, the middle, two grips and the stick wells.
-std::vector<std::vector<SDL_FPoint>> pad_body() {
-    std::vector<std::vector<SDL_FPoint>> polys;
-    polys.push_back(circle_pts(330, 300, 185));
-    polys.push_back(circle_pts(980, 300, 185));
-    polys.push_back(smooth({{330, 128}, {980, 128}, {990, 470}, {320, 470}}, 2));
-    std::vector<SDL_FPoint> grip = smooth({{165, 330}, {112, 440}, {86, 570}, {96, 660}, {150, 708}, {220, 714},
-                                           {285, 685}, {340, 620}, {395, 545}, {440, 470}, {400, 380}});
-    polys.push_back(grip);
-    polys.push_back(mirror(grip));
-    polys.push_back(circle_pts(490, 455, 118));
-    polys.push_back(circle_pts(820, 455, 118));
-    return polys;
-}
-
-// A plus-shaped plate (D-pad and face buttons sit on one).
-std::vector<std::vector<SDL_FPoint>> plus_plate(float cx, float cy, float arm, float half) {
-    auto rect = [](float x0, float y0, float x1, float y1) {
-        return std::vector<SDL_FPoint>{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
-    };
-    return {rect(cx - half, cy - arm, cx + half, cy + arm), rect(cx - arm, cy - half, cx + arm, cy + half)};
-}
-
 const char* pad_step_name(Button b) {
     switch (b) {
         case Button::Up: return "D-pad Up";
@@ -1042,15 +1181,6 @@ void App::draw_pad_setup() {
     int done_w = 584 * std::min(pad_step_, kPadStepCount) / kPadStepCount;
     if (done_w > 0) g_->round_rect(28, 64, std::max(6, done_w), 6, 3, testing ? green : theme::accent);
 
-    // Drawing units -> screen. The drawing (front view above, back view
-    // below) fills the left; what to do is on the right.
-    const double sc = 0.334;
-    auto X = [&](double x) { return int(16 + (x - 80) * sc + 0.5); };
-    auto Y = [&](double y) {  // front view 10..715, back view 900..1190
-        return y < 800 ? int(78 + (y - 10) * sc + 0.5) : int(320 + (y - 900) * sc + 0.5);
-    };
-    auto S = [&](double v) { return std::max(1, int(v * sc + 0.5)); };
-
     auto mapped = [&](Button b) {
         for (auto& kv : pad_map_)
             if (kv.second == b) return true;
@@ -1063,153 +1193,120 @@ void App::draw_pad_setup() {
         }
         return false;
     };
-    // Line drawing: the body is a flat panel with a light outline; buttons
-    // are outlined, and filled once set (green) or while asked for (accent).
-    const Color body = theme::panel, ink = mix(theme::text_dim, theme::panel, 0.25);
-    const Color faint_ink = mix(theme::text_faint, theme::panel, 0.2);
-    struct Look { Color fill, ring, label; int ring_w; };
+    // The controller: a filled body; buttons grey until set (green), the one
+    // asked for in the accent colour. Modern pad (sticks) or retro pad.
+    const Color body = mix(theme::panel_hi, theme::text_faint, 0.18);
+    const Color edge = mix(theme::text_faint, theme::panel_hi, 0.35);
+    const Color well = mix(theme::bg, theme::panel, 0.5);
+    const Color todo = mix(theme::text_faint, body, 0.45);
+    struct Look { Color fill, label; bool ring; };
     auto look = [&](Button b) -> Look {
-        if (b == Button::None) return {body, ink, theme::text_faint, 1};  // not used by Spark
-        if (testing) {
-            if (lit(b)) return {theme::accent, white, theme::on_accent, 2};
-            if (mapped(b)) return {green, green, dark, 1};
-            return {body, ink, theme::text_dim, 1};
-        }
-        if (b == kPadSteps[pad_step_]) return {theme::accent, white, theme::on_accent, 2};
-        if (mapped(b)) return {green, green, dark, 1};
-        return {body, ink, theme::text_dim, 1};
+        if (b == Button::None) return {todo, theme::text_faint, false};  // not used by Spark
+        bool now = testing ? lit(b) : b == kPadSteps[pad_step_];
+        if (now) return {theme::accent, theme::on_accent, true};
+        if (mapped(b)) return {green, dark, false};
+        return {todo, theme::text, false};
     };
-    auto label_at = [&](const char* text, double cx, double cy, int size, Color c) {
-        int lh = g_->line_height(Font::Heavy, size);
-        g_->text(text, Font::Heavy, size, X(cx), Y(cy) - lh / 2, c, Align::Center);
+    const int ox = 14, oy = 86;  // the drawing's 390 x 340 box
+    auto lbl = [&](const char* t, int cx, int cy, int size, Color c) {
+        g_->text(t, Font::Heavy, size, ox + cx, oy + cy - g_->line_height(Font::Heavy, size) / 2, c, Align::Center);
     };
-    auto button = [&](Button b, double x, double y, double w, double h, double r, const char* label, int size) {
+    auto key = [&](Button b, int x, int y, int w, int h, int r, const char* t, int size) {
         Look l = look(b);
-        g_->round_rect(X(x), Y(y), S(w), S(h), S(r), l.ring);
-        g_->round_rect(X(x) + l.ring_w, Y(y) + l.ring_w, S(w) - 2 * l.ring_w, S(h) - 2 * l.ring_w,
-                       std::max(1, S(r) - l.ring_w), l.fill);
-        if (label && *label) label_at(label, x + w / 2, y + h / 2, size, l.label);
+        if (l.ring) g_->round_rect(ox + x - 3, oy + y - 3, w + 6, h + 6, r + 3, white);
+        g_->round_rect(ox + x, oy + y, w, h, r, edge);
+        g_->round_rect(ox + x + 1, oy + y + 1, w - 2, h - 2, std::max(1, r - 1), l.fill);
+        if (t && *t) lbl(t, x + w / 2, y + h / 2, size, l.label);
     };
-    auto circle = [&](Button b, double cx, double cy, double r, const char* label, int size) {
-        button(b, cx - r, cy - r, 2 * r, 2 * r, r, label, size);
-    };
-    auto ring = [&](double cx, double cy, double r, Color c) {
-        g_->round_frame(X(cx - r), Y(cy - r), S(2 * r), S(2 * r), S(r), 1, c);
-    };
-    auto frame = [&](double x, double y, double w, double h, double r, Color c) {
-        g_->round_frame(X(x), Y(y), S(w), S(h), S(r), 1, c);
-    };
-    // Any outline (drawing units), smoothed, filled, with a border.
-    auto poly = [&](const std::vector<SDL_FPoint>& pts, Color fill, Color border, float bw) {
-        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-        for (auto& p : pts) {
-            x0 = std::min(x0, p.x); y0 = std::min(y0, p.y);
-            x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
+    auto dot = [&](Button b, int cx, int cy, int r, const char* t) { key(b, cx - r, cy - r, 2 * r, 2 * r, r, t, 14); };
+    auto disc = [&](int cx, int cy, int r, Color c) { g_->round_rect(ox + cx - r, oy + cy - r, 2 * r, 2 * r, r, c); };
+    auto dpad = [&](int cx, int cy, int arm, int half) {  // arm: centre to tip; half: half the width
+        struct D { Button b; int x, y, w, h; } d[4] = {
+            {Button::Up, cx - half, cy - arm, 2 * half, arm - half},
+            {Button::Down, cx - half, cy + half, 2 * half, arm - half},
+            {Button::Left, cx - arm, cy - half, arm - half, 2 * half},
+            {Button::Right, cx + half, cy - half, arm - half, 2 * half}};
+        for (auto& k : d) {
+            Look l = look(k.b);
+            if (l.ring) g_->round_rect(ox + k.x - 3, oy + k.y - 3, k.w + 6, k.h + 6, 6, white);
+            g_->round_rect(ox + k.x, oy + k.y, k.w, k.h, 4, l.fill);
         }
-        int sx = X(x0) - 2, sy = Y(y0) - 2;
-        std::vector<SDL_FPoint> q;
-        for (auto& p : pts) q.push_back({float(X(p.x) - sx), float(Y(p.y) - sy)});
-        int w = X(x1) - sx + 3, h = Y(y1) - sy + 3;
-        if (SDL_Texture* t = g_->shape(q, w, h, fill, border, bw)) {
-            SDL_Rect dst{sx, sy, w, h};
-            SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
-            SDL_DestroyTexture(t);
-        }
+        g_->rect(ox + cx - half, oy + cy - half, 2 * half, 2 * half, todo);
     };
-    // ---- Front view ----
-    // Shoulder humps (seen from the front; the back view shows which is which).
-    button(Button::None, 245, 18, 188, 150, 62, nullptr, 0);
-    button(Button::None, 877, 18, 188, 150, 62, nullptr, 0);
 
-    // The bodies (front and back), drawn once per theme, smoothed.
-    unsigned key = (unsigned(body.r) << 16 | unsigned(body.g) << 8 | body.b) ^ (unsigned(ink.r) << 24) ^
-                   (unsigned(ink.g) << 4) ^ ink.b;
-    const int bw = S(1150), bh = S(720);
-    const int bbw = S(1160), bbh = S(300);
-    if (!pad_body_ || !pad_back_ || pad_body_key_ != key) {
-        if (pad_body_) SDL_DestroyTexture(pad_body_);
-        if (pad_back_) SDL_DestroyTexture(pad_back_);
-        auto polys = pad_body();
-        for (auto& poly_pts : polys)
-            for (auto& p : poly_pts) p = {float((p.x - 80) * sc), float((p.y - 0) * sc)};
-        pad_body_ = g_->shapes(polys, bw, bh, body, ink, 4.0f);
-        std::vector<SDL_FPoint> back = smooth({{150, 935},  {400, 918},  {910, 918},  {1160, 935}, {1205, 1010},
-                                               {1228, 1105}, {1222, 1160}, {1150, 1188}, {1010, 1190}, {905, 1150},
-                                               {880, 1138}, {430, 1138}, {405, 1150}, {300, 1190},  {160, 1188},
-                                               {88, 1160},  {82, 1105},  {105, 1010}},
-                                              3);
-        for (auto& p : back) p = {float((p.x - 75) * sc), float((p.y - 900) * sc)};
-        pad_back_ = g_->shapes({back}, bbw, bbh, body, ink, 4.0f);
-        pad_body_key_ = key;
-    }
-    if (pad_body_) {
-        SDL_Rect dst{X(80), Y(0), bw, bh};
-        SDL_RenderCopy(p_.renderer(), pad_body_, nullptr, &dst);
-    }
-    label_at("L", 339, 72, 13, theme::text_dim);
-    label_at("R", 971, 72, 13, theme::text_dim);
-
-    // Round areas around the D-pad and face buttons.
-    ring(330, 300, 172, faint_ink);
-    ring(980, 300, 172, faint_ink);
-
-    // D-pad: a plus-shaped plate with arrows, and four pointed buttons.
-    for (const auto& r : plus_plate(330, 290, 124, 48))
-        frame(r[0].x, r[0].y, r[1].x - r[0].x, r[2].y - r[0].y, 4, faint_ink);
-
-    {
-        // Up, pointing at the middle; the others are it turned.
-        const std::vector<SDL_FPoint> up = {{-34, -112}, {34, -112}, {34, -40}, {0, -10}, {-34, -40}};
-        const Button dirs[4] = {Button::Up, Button::Right, Button::Down, Button::Left};
-        for (int k = 0; k < 4; ++k) {
+    if (pad_sticks_) {
+        // ---- Modern pad ----
+        key(Button::L2, 58, 26, 84, 26, 13, "L2", 13);
+        key(Button::R2, 248, 26, 84, 26, 13, "R2", 13);
+        key(Button::L, 52, 50, 96, 26, 13, "L1", 13);
+        key(Button::R, 242, 50, 96, 26, 13, "R1", 13);
+        unsigned k = (unsigned(body.r) << 16 | unsigned(body.g) << 8 | body.b) ^ (unsigned(edge.r) << 24) ^ 1u;
+        if (!pad_body_ || pad_body_key_ != k) {
+            if (pad_body_) SDL_DestroyTexture(pad_body_);
+            // The outline as cubic curves (same as the design's SVG path).
+            static const float c[][8] = {
+                {95, 92, 120, 70, 270, 70, 295, 92},      {295, 92, 330, 96, 352, 112, 362, 150},
+                {362, 150, 378, 208, 384, 262, 360, 282}, {360, 282, 340, 298, 318, 290, 300, 262},
+                {300, 262, 288, 244, 276, 228, 250, 226}, {250, 226, 220, 226, 170, 226, 140, 226},
+                {140, 226, 114, 228, 102, 244, 90, 262},  {90, 262, 72, 290, 50, 298, 30, 282},
+                {30, 282, 6, 262, 12, 208, 28, 150},      {28, 150, 38, 112, 60, 96, 95, 92}};
             std::vector<SDL_FPoint> pts;
-            for (auto p : up) {
-                float x = p.x, y = p.y;
-                for (int t = 0; t < k; ++t) std::swap(x, y), x = -x;  // turn 90 degrees
-                pts.push_back({330 + x, 290 + y});
-            }
-            Look l = look(dirs[k]);
-            poly(pts, l.fill, l.ring, float(l.ring_w * 2));
+            for (auto& s : c)
+                for (int i = 0; i < 16; ++i) {
+                    float t = i / 16.0f, u = 1 - t;
+                    float a = u * u * u, b2 = 3 * u * u * t, c2 = 3 * u * t * t, d = t * t * t;
+                    pts.push_back({a * s[0] + b2 * s[2] + c2 * s[4] + d * s[6], a * s[1] + b2 * s[3] + c2 * s[5] + d * s[7] - 66});
+                }
+            pad_body_ = g_->shape(pts, 390, 236, body, edge, 2.5f);
+            pad_body_key_ = k;
         }
-    }
-
-    // Face buttons on their plate: X top, Y left, A right, B bottom.
-    for (const auto& r : plus_plate(980, 292, 132, 48))
-        frame(r[0].x, r[0].y, r[1].x - r[0].x, r[2].y - r[0].y, 4, faint_ink);
-    circle(Button::X, 980, 207, 40, "X", 13);
-    circle(Button::B, 980, 377, 40, "B", 13);
-    circle(Button::Y, 893, 292, 40, "Y", 13);
-    circle(Button::A, 1067, 292, 40, "A", 13);
-
-    // Name plate, Select, Start, and the middle button with the Spark mark.
-    g_->text("SPARK", Font::Pixel, 13, X(655), Y(192), theme::text_dim, Align::Center);
-    g_->text("SELECT", Font::Semi, 9, X(560), Y(244), theme::text_faint, Align::Center);
-    g_->text("START", Font::Semi, 9, X(752), Y(244), theme::text_dim, Align::Center);
-    button(Button::None, 536, 280, 50, 24, 4, nullptr, 0);
-    {
-        Look l = look(Button::Start);
-        poly({{724, 278}, {760, 284}, {784, 292}, {760, 300}, {724, 306}}, l.fill, l.ring, float(l.ring_w * 2));
-    }
-    circle(Button::None, 655, 352, 34, nullptr, 0);
-    g_->spark_icon(X(655), Y(352), S(38), theme::text_dim);
-
-    // Sticks.
-    ring(490, 452, 82, ink);
-    ring(822, 452, 82, ink);
-
-    // ---- Back view: shoulder buttons (1) and triggers (2) ----
-    if (pad_back_) {
-        SDL_Rect dst{X(75), Y(900), bbw, bbh};
-        SDL_RenderCopy(p_.renderer(), pad_back_, nullptr, &dst);
-    }
-    frame(430, 945, 450, 192, 10, ink);                 // middle block
-    frame(617, 1020, 76, 38, 6, ink);                   // port
-    g_->text("SPARK", Font::Pixel, 11, X(520), Y(985), theme::text_faint, Align::Center);
-    for (int side = 0; side < 2; ++side) {
-        double x = side == 0 ? 235 : 880;
-        frame(x, 942, 195, 118, 12, ink);                // housing
-        button(side == 0 ? Button::L : Button::R, x + 26, 972, 143, 70, 14, side == 0 ? "L1" : "R1", 12);
-        button(side == 0 ? Button::L2 : Button::R2, x + 26, 1080, 143, 100, 26, side == 0 ? "L2" : "R2", 12);
+        if (pad_body_) {
+            SDL_Rect dst{ox, oy + 66, 390, 236};
+            SDL_RenderCopy(p_.renderer(), pad_body_, nullptr, &dst);
+        }
+        disc(98, 150, 44, well);
+        dpad(98, 150, 34, 10);
+        disc(292, 150, 46, well);
+        dot(Button::X, 292, 120, 15, "X");
+        dot(Button::Y, 262, 150, 15, "Y");
+        dot(Button::A, 322, 150, 15, "A");
+        dot(Button::B, 292, 180, 15, "B");
+        key(Button::Select, 158, 126, 30, 12, 6, nullptr, 0);
+        key(Button::Start, 202, 126, 30, 12, 6, nullptr, 0);
+        g_->text("SELECT", Font::Semi, 9, ox + 173, oy + 143, theme::text_faint, Align::Center);
+        g_->text("START", Font::Semi, 9, ox + 217, oy + 143, theme::text_dim, Align::Center);
+        g_->spark_icon(ox + 195, oy + 106, 20, theme::text_faint);
+        // The sticks follow the real ones; a moved or clicked stick lights up.
+        const PadSticks& st = pad_stick_;
+        struct S { int cx; float x, y; bool click; } sticks[2] = {{150, st.lx, st.ly, st.l3}, {240, st.rx, st.ry, st.r3}};
+        for (const S& s : sticks) {
+            disc(s.cx, 206, 24, well);
+            int dx = int(std::lround(s.x * 8)), dy = int(std::lround(s.y * 8));
+            bool active = s.click || dx || dy;
+            if (s.click) disc(s.cx + dx, 206 + dy, 18, white);
+            disc(s.cx + dx, 206 + dy, 15, s.click ? theme::accent : active ? green : todo);
+            disc(s.cx + dx, 206 + dy, 9, mix(s.click ? theme::accent : active ? green : todo, theme::bg, 0.25));
+        }
+    } else {
+        // ---- Retro pad ----
+        key(Button::L2, 40, 44, 100, 30, 10, "L2", 14);
+        key(Button::R2, 250, 44, 100, 30, 10, "R2", 14);
+        key(Button::L, 30, 76, 120, 30, 14, "L1", 14);
+        key(Button::R, 240, 76, 120, 30, 14, "R1", 14);
+        g_->round_rect(ox + 20, oy + 110, 350, 160, 80, edge);
+        g_->round_rect(ox + 22, oy + 112, 346, 156, 78, body);
+        disc(100, 190, 56, well);
+        dpad(100, 190, 42, 12);
+        disc(290, 190, 58, well);
+        dot(Button::X, 290, 154, 17, "X");
+        dot(Button::Y, 254, 190, 17, "Y");
+        dot(Button::A, 326, 190, 17, "A");
+        dot(Button::B, 290, 226, 17, "B");
+        key(Button::Select, 164, 198, 26, 11, 5, nullptr, 0);
+        key(Button::Start, 200, 198, 26, 11, 5, nullptr, 0);
+        g_->text("SELECT", Font::Semi, 9, ox + 177, oy + 214, theme::text_faint, Align::Center);
+        g_->text("START", Font::Semi, 9, ox + 213, oy + 214, theme::text_dim, Align::Center);
+        g_->text("SPARK", Font::Pixel, 13, ox + 195, oy + 150, theme::text_faint, Align::Center);
     }
 
     // ---- What to do (right) ----
@@ -1248,7 +1345,7 @@ void App::draw_pad_setup() {
                  Font::Body, 14, y, theme::text_faint);
     } else {
         y = wrap("All buttons set", Font::Heavy, 26, y, green) + 8;
-        y = wrap(mapped(Button::Start) ? "Press anything and it lights up. Start saves; hold B to start over."
+        y = wrap(mapped(Button::Start) ? "Press anything or move a stick and it lights up. Start saves; hold B to start over."
                                        : "Press anything and it lights up. Keyboard Enter saves.",
                  Font::Body, 14, y, theme::text_dim);
     }
@@ -1286,6 +1383,7 @@ void App::draw() {
         case Screen::Settings: draw_settings(); break;
         case Screen::Activity: draw_activity(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
+        case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
         case Screen::InGame: {
@@ -1700,7 +1798,13 @@ void App::draw_settings() {
                 break;
             case SetRow::ResetPads:
                 label = "Reset controllers";
-                about = "Forget the layouts made in Controller setup.";
+                about = "Forget the layouts made in Controller setup. Or hold Select + Start for 3 seconds.";
+                break;
+            case SetRow::Hotkeys:
+                label = "Hotkeys in games";
+                value = settings_.hotkeys ? "On" : "Off";
+                about = settings_.hotkeys ? "Select + R1 saves a state, Select + L1 loads it. A: see and change them."
+                                          : "Off: no button combos in games.";
                 break;
             case SetRow::Rescan:
                 label = "Rescan games";
@@ -1764,7 +1868,7 @@ void App::draw_settings() {
         int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
         g_->text(label, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
         if (!value.empty()) {
-            bool cycles = row_cycles(kSetRows[i]);
+            bool cycles = row_cycles(kSetRows[i]) || kSetRows[i] == SetRow::Hotkeys;
             std::string shown = sel && cycles ? "\xE2\x80\xB9  " + value + "  \xE2\x80\xBA" : value;  // ‹ value ›
             g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
         }
@@ -1772,7 +1876,8 @@ void App::draw_settings() {
     }
     g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
     bool has_value = row_cycles(kSetRows[v.sel]);
-    if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
+    if (kSetRows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
+    else if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
     else draw_help({{"A", "Select"}, {"B", "Back"}});
 }
 

@@ -31,7 +31,7 @@ namespace {
 const char* kDir = "/dev/shm/sim";
 constexpr uint32_t STROBE = 1u << 17;
 constexpr uint32_t FPGA_EN = 1u << 18, OSD_EN = 1u << 19, IO_EN = 1u << 20;
-constexpr uint16_t UIO_GET_STRING = 0x14, UIO_SET_FBUF = 0x2F;
+constexpr uint16_t UIO_GET_STRING = 0x14, UIO_SET_FBUF = 0x2F, UIO_KEYBOARD = 0x05;
 
 uint32_t gpo = 0;
 uint16_t resp = 0;
@@ -139,6 +139,9 @@ void word(uint16_t w) {
             resp = i < int(confstr.size()) ? uint8_t(confstr[i]) : 0;
         } else {
             if (cmd == UIO_SET_FBUF && pos - 1 < 10) fbuf[pos - 1] = w;
+            // Keys Main passes to the core, as PS/2 bytes (F1 = 05, Alt = 11,
+            // F0 = released): lets scenarios check what reached the game.
+            if (cmd == UIO_KEYBOARD) std::fprintf(stderr, "sim: core key %02x\n", w & 0xff);
             resp = 0;
         }
     } else {

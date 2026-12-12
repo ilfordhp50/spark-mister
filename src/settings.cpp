@@ -45,6 +45,8 @@ void Settings::load(const std::string& spark_dir) {
             if (v == "home" || v == "library" || v == "favorites" || v == "resume") start_with = v;
         } else if (k == "theme") {
             theme = v;
+        } else if (k == "hotkeys") {
+            hotkeys = v != "0" && v != "off";
         } else if (k == "box_art") {
             box_art = v != "0" && v != "off";
         } else if (k == "web") {
@@ -61,6 +63,7 @@ void Settings::save(const std::string& spark_dir) const {
     s << "start_with=" << start_with << "\n"
       << "theme=" << theme << "\n"
       << "box_art=" << (box_art ? 1 : 0) << "\n"
+      << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
       << extra_;
     write_atomic(spark_dir + "/settings.ini", s.str());
@@ -104,6 +107,7 @@ const char* button_name(Button b) {
         case Button::L2: return "L2";
         case Button::R2: return "R2";
         case Button::Start: return "Start";
+        case Button::Select: return "Select";
         default: return "";
     }
 }
@@ -123,7 +127,7 @@ PadMaps load_pad_maps(const std::string& spark_dir) {
         if (section.empty() || eq == std::string::npos) continue;
         std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
         if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) continue;  // name= etc.
-        for (int b = int(Button::Up); b <= int(Button::Start); ++b)
+        for (int b = int(Button::Up); b <= int(Button::Select); ++b)
             if (val == button_name(Button(b))) maps[section][std::stoi(key)] = Button(b);
     }
     return maps;
