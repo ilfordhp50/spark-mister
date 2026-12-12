@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(spark VERSION 0.1.0 LANGUAGES C CXX)
+project(spark VERSION 0.2.0 LANGUAGES C CXX)
 
 # SPARK_PLATFORM:
 #   desktop - SDL window on your PC, uses system SDL2 + SDL2_ttf (for development)
@@ -59,7 +59,7 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/settings.cpp
-  src/boxart.cpp src/screenscraper.cpp src/web.cpp
+  src/boxart.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp
   src/consoles.cpp
   src/platform_headless.cpp
   ${EMBED_CPP}

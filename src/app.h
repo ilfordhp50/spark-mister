@@ -9,6 +9,7 @@
 #include "library.h"
 #include "platform.h"
 #include "settings.h"
+#include "updates.h"
 #include "web.h"
 
 #include <csignal>
@@ -50,6 +51,8 @@ struct View {
     int system = -1;        // Games: which system, -1 = all, kFavoritesList = favorites
     std::vector<int> items; // Games: game indexes; Systems: system indexes
     std::string title, body;  // Message
+    int confirm = 0;          // Message: 0 = just OK; else what A does (App::Confirm)
+    std::string yes;          // Message: label for A when confirming
 };
 
 class App {
@@ -109,6 +112,10 @@ private:
     Settings settings_;
     std::unique_ptr<BoxArt> art_;
     std::unique_ptr<WebServer> web_;
+    std::unique_ptr<Updater> updater_;
+    Updater::State shown_update_ = Updater::State::Idle;
+    void confirm(int what);
+    void restart_spark();
     std::string web_address_;  // "http://10.0.0.60", or "" with no network
     double web_status_at_ = -1;
     bool rescan_wanted_ = false;

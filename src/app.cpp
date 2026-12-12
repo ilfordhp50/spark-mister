@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <cmath>
 #include <cstdio>
 
@@ -25,12 +27,14 @@ constexpr double kReturnPause = 0.8;
 
 const char* kTiles[4] = {"All games", "Systems", "Favorites", "Settings"};
 // Settings rows, in order.
-enum class SetRow { StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
 const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
-                           SetRow::ResetPads, SetRow::Rescan,    SetRow::Exit,      SetRow::About};
+                           SetRow::ResetPads, SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
+                           SetRow::Exit,      SetRow::About};
+enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt ||
-           r == SetRow::Upload;
+           r == SetRow::Upload || r == SetRow::UpdateAll;
 }
 
 // Controller setup asks for these, in this order.
@@ -85,6 +89,7 @@ int App::run() {
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
+    updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
     have_cache_ = lib_.load_cache(p_.spark_dir());
     if (have_cache_)
@@ -376,9 +381,12 @@ void App::handle(Button b) {
                 pad_setup_save();
             }
             break;
-        case Screen::Message:
+        case Screen::Message: {
+            int what = top().confirm;
             if (b == Button::A || b == Button::B) pop();
+            if (b == Button::A && what) confirm(what);
             break;
+        }
         default:
             break;  // Launching / InGame / Returning ignore input
     }
@@ -537,6 +545,42 @@ void App::handle_settings(Button b) {
                              "Put your ScreenScraper username and password in spark/screenscraper.ini "
                              "on the SD card, then press A here again.");
             break;
+        case SetRow::Updates: {
+            if (b != Button::A) return;
+            Updater::State s = updater_->state();
+            if (s == Updater::State::Available) {
+                View v{Screen::Message};
+                v.title = "Spark " + updater_->latest();
+                std::string notes = updater_->notes();
+                v.body = (notes.empty() ? std::string("A new version of Spark.") : notes) + "\n\nInstall it now?";
+                v.confirm = kConfirmInstall;
+                v.yes = "Install";
+                push(v);
+            } else if (s == Updater::State::Installed) {
+                confirm(kConfirmRestart);
+            } else if (s != Updater::State::Checking && s != Updater::State::Installing) {
+                updater_->check();
+            }
+            break;
+        }
+        case SetRow::UpdateAll: {
+            bool on = !Updater::update_all_enabled(p_.root);
+            if (!Updater::set_update_all(p_.root, on))
+                show_message("Couldn't change that", "Spark couldn't write downloader.ini on the SD card.");
+            std::fprintf(stderr, "spark: updates through update_all %s\n", on ? "on" : "off");
+            break;
+        }
+        case SetRow::Uninstall: {
+            if (b != Button::A) return;
+            View v{Screen::Message};
+            v.title = "Uninstall Spark?";
+            v.body = "This removes Spark, its settings and its box art from the SD card, and stops it starting at "
+                     "boot. Your games and saves stay.";
+            v.confirm = kConfirmUninstall;
+            v.yes = "Uninstall";
+            push(v);
+            break;
+        }
         case SetRow::Upload:
             settings_.web = !settings_.web;
             settings_.save(p_.spark_dir());
@@ -581,6 +625,45 @@ void App::handle_settings(Button b) {
     dirty_ = true;
 }
 
+void App::confirm(int what) {
+    switch (what) {
+        case kConfirmInstall:
+            updater_->install();
+            break;
+        case kConfirmRestart:
+            restart_spark();
+            break;
+        case kConfirmUninstall:
+            std::fprintf(stderr, "spark: uninstalling\n");
+            web_->stop();
+            art_->stop_downloads();
+            Updater::uninstall(p_.root, p_.spark_dir());
+            leave_to_mister();
+            break;
+        default:
+            break;
+    }
+    dirty_ = true;
+}
+
+// Starts the newly installed Spark the way the boot script does, then hands
+// the screen to MiSTer's menu; the new Spark takes it over a moment later.
+void App::restart_spark() {
+    std::string boot = p_.spark_dir() + "/spark_boot.sh";
+    struct stat st{};
+    if (stat(boot.c_str(), &st) == 0 && p_.root == "/media/fat") {
+        pid_t pid = fork();
+        if (pid == 0) {
+            setsid();
+            for (int fd = 3; fd < 256; ++fd) close(fd);
+            execl("/bin/sh", "sh", "-c", ("sleep 3; exec " + boot).c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        std::fprintf(stderr, "spark: restarting for the update\n");
+    }
+    leave_to_mister();
+}
+
 void App::start_web() {
     const char* env = std::getenv("SPARK_WEB_PORT");  // tests
     bool ok = env && *env ? web_->start(std::atoi(env)) : (web_->start(80) || web_->start(8080));
@@ -588,6 +671,19 @@ void App::start_web() {
 }
 
 void App::update_web() {
+    Updater::State us = updater_->state();
+    if (us != shown_update_) {
+        shown_update_ = us;
+        dirty_ = true;
+        if (us == Updater::State::Installed) {
+            View v{Screen::Message};
+            v.title = "Spark " + updater_->latest() + " is installed";
+            v.body = "Spark restarts to finish. It takes a few seconds.";
+            v.confirm = kConfirmRestart;
+            v.yes = "Restart now";
+            push(v);
+        }
+    }
     if (web_->take_account_changed()) start_art_downloads();  // signs in again
     if (web_->take_library_changed()) rescan_wanted_ = true;
     if (rescan_wanted_ && !lib_.scanning()) {
@@ -1442,6 +1538,50 @@ void App::draw_settings() {
                 label = "Rescan games";
                 about = "Look for new or removed games now.";
                 break;
+            case SetRow::Updates: {
+                label = "Updates";
+                std::string err = updater_->error();
+                switch (updater_->state()) {
+                    case Updater::State::Idle:
+                        value = "Spark " SPARK_VERSION;
+                        about = "Press A to check for a new version.";
+                        break;
+                    case Updater::State::Checking:
+                        value = "Checking\xE2\x80\xA6";
+                        about = "Asking GitHub for the newest version.";
+                        break;
+                    case Updater::State::UpToDate:
+                        value = "Up to date";
+                        about = "Spark " SPARK_VERSION " is the newest version.";
+                        break;
+                    case Updater::State::Available:
+                        value = updater_->latest() + " available";
+                        about = "Press A to see what\xE2\x80\x99s new and install it.";
+                        break;
+                    case Updater::State::Installing:
+                        value = "Installing " + std::to_string(updater_->done()) + "/" + std::to_string(updater_->total());
+                        about = "Downloading and checking each file. Spark keeps the old version if anything fails.";
+                        break;
+                    case Updater::State::Installed:
+                        value = "Restart to finish";
+                        about = "Press A to restart Spark with version " + updater_->latest() + ".";
+                        break;
+                    case Updater::State::Failed:
+                        value = "Couldn\xE2\x80\x99t update";
+                        about = err + ". Press A to try again.";
+                        break;
+                }
+                break;
+            }
+            case SetRow::UpdateAll:
+                label = "Update with update_all";
+                value = Updater::update_all_enabled(p_.root) ? "On" : "Off";
+                about = "On: running update_all also installs new versions of Spark.";
+                break;
+            case SetRow::Uninstall:
+                label = "Uninstall Spark";
+                about = "Remove Spark from the SD card. Your games stay.";
+                break;
             case SetRow::Exit:
                 label = "Exit to MiSTer menu";
                 about = "Close Spark until the next boot, or Scripts > spark.";
@@ -1501,7 +1641,8 @@ void App::draw_message() {
         if (nl == std::string::npos) break;
         start = nl + 1;
     }
-    draw_help({{"A", "OK"}});
+    if (v.confirm) draw_help({{"A", v.yes}, {"B", "Cancel"}});
+    else draw_help({{"A", "OK"}});
 }
 
 void App::draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub) {
