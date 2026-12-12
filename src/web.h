@@ -90,6 +90,9 @@ private:
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
+    void handle_art(int fd, const std::string& game);
+    void handle_console(int fd, const std::string& id);
+    void send_bytes(int fd, const std::string& type, const std::string& body, int max_age);
     void handle_saves_zip(int fd, const std::string& kind, const std::string& folder);
     void handle_speed_down(int fd, long long bytes);
     void handle_speed_up(int fd, const Request& r, std::string& rest);

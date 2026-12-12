@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
 
+#include "consoles.h"
+
 #include "library.h"
 #include "screenscraper.h"
 #include "zip.h"
@@ -694,6 +696,14 @@ void WebServer::serve(int fd) {
         handle_file(fd, query_param(r.query, "path"));
         return;
     }
+    if (r.method == "GET" && r.path == "/api/art") {
+        handle_art(fd, query_param(r.query, "path"));
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/console") {
+        handle_console(fd, query_param(r.query, "id"));
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/saves.zip") {
         handle_saves_zip(fd, query_param(r.query, "kind"), query_param(r.query, "folder"));
         return;
@@ -1259,6 +1269,44 @@ void WebServer::handle_saves_zip(int fd, const std::string& kind, const std::str
     put32(end, offset);
     put16(end, 0);
     send_all(fd, central + end);
+}
+
+// ---- pictures for the games grid --------------------------------------------
+
+void WebServer::send_bytes(int fd, const std::string& type, const std::string& body, int max_age) {
+    send_all(fd, "HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) +
+                     "\r\nCache-Control: private, max-age=" + std::to_string(max_age) + "\r\nConnection: close\r\n\r\n");
+    send_all(fd, body);
+}
+
+// A game's box art, if Spark has downloaded it. Only games in Spark's list.
+void WebServer::handle_art(int fd, const std::string& game) {
+    std::string art;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = games_.find(game);
+        if (it != games_.end()) art = it->second;
+    }
+    struct stat st{};
+    std::string path = root_ + "/" + art;
+    if (art.empty() || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > 8 * 1024 * 1024) {
+        reply_error(fd, 404, "No picture yet");
+        return;
+    }
+    std::ifstream in(path, std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    send_bytes(fd, "image/png", data, 600);
+}
+
+void WebServer::handle_console(int fd, const std::string& id) {
+    const unsigned char* data = nullptr;
+    size_t size = 0;
+    if (!console_png(id, &data, &size)) {
+        reply_error(fd, 404, "No picture");
+        return;
+    }
+    send_bytes(fd, "image/png", std::string(reinterpret_cast<const char*>(data), size), 86400);
 }
 
 }  // namespace spark

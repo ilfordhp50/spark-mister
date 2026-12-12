@@ -17,6 +17,8 @@ struct ConsoleInfo {
     const char* maker_year;  // "Nintendo · 1991"
 };
 const ConsoleInfo* console_info(const std::string& system_id);
+// The system's picture as PNG bytes; false if there's none.
+bool console_png(const std::string& system_id, const unsigned char** data, size_t* size);
 
 class ConsolePictures {
 public:
