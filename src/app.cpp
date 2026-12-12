@@ -31,7 +31,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -43,7 +43,7 @@ const SetGroup kSetGroups[] = {
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
-    {"Library", "Look for new or removed games.", {SetRow::Rescan}},
+    {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details}},
     {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
@@ -66,6 +66,13 @@ const char* kStartOptions[][2] = {
 
 std::string plural(int n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+// 2803 -> "2,803"
+std::string group_digits(int n) {
+    std::string s = std::to_string(n);
+    for (int i = int(s.size()) - 3; i > (n < 0 ? 1 : 0); i -= 3) s.insert(size_t(i), ",");
+    return s;
 }
 
 }  // namespace
@@ -136,6 +143,11 @@ int App::run() {
             meta_->set_paused(busy);
             if (!busy && meta_->take_changes()) {
                 info_lines_game_ = -1;
+                count_details();
+                dirty_ = true;
+            }
+            if (!busy && meta_->busy() != meta_was_busy_) {  // the Settings row's line changes
+                meta_was_busy_ = meta_->busy();
                 dirty_ = true;
             }
             web_->set_busy(busy);
@@ -755,6 +767,10 @@ void App::handle_settings(Button b) {
             if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
             show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
             break;
+        case SetRow::Details:
+            if (b != Button::A) return;
+            start_metadata();  // look again now (a failed download, a new gamelist.xml)
+            break;
         case SetRow::Exit:
             if (b == Button::A) leave_to_mister();
             break;
@@ -1106,6 +1122,24 @@ void App::draw_info() {
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"\xE2\x86\x95", "Read more"}, {"B", "Back"}});
     else
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"B", "Back"}});
+}
+
+// How many games have details, overall and per system (for Settings and
+// the upload page). Run when new details arrive.
+void App::count_details() {
+    details_have_ = 0;
+    details_by_system_.clear();
+    for (const Game& g : lib_.games()) {
+        const std::string& id = Library::systems()[g.system].id;
+        auto& c = details_by_system_[id];
+        ++c.second;
+        if (!meta_->get(id, g.path).empty()) {
+            ++c.first;
+            ++details_have_;
+        }
+    }
+    std::map<std::string, std::pair<int, int>> copy = details_by_system_;
+    web_->set_details_counts(std::move(copy));
 }
 
 void App::start_metadata() {
@@ -1830,20 +1864,39 @@ void App::draw_help(const std::vector<std::pair<const char*, std::string>>& hint
     help_end_ = x - 22;
 }
 
+// The line at the bottom right that says what's working in the background:
+// box art first, then game details. Every screen with a button bar shows it.
+std::string App::status_label(std::string* name) {
+    if (settings_.box_art && art_->downloading()) {
+        int waiting = 0;
+        *name = art_->current(&waiting);
+        if (!name->empty()) return art_->guessing_now() ? "Best guess" : "Box art";
+    }
+    std::string id = meta_->downloading();
+    if (!id.empty()) {
+        *name = id;
+        for (const System& s : Library::systems())
+            if (s.id == id) *name = s.name;
+        return "Game details";
+    }
+    name->clear();
+    return "";
+}
+
 bool App::art_status_shown() {
     Screen s = top().screen;
-    return settings_.box_art && art_->downloading() &&
-           (s == Screen::Home || s == Screen::Systems || s == Screen::Games || s == Screen::Settings);
+    if (s == Screen::Splash || s == Screen::Launching || s == Screen::InGame || s == Screen::Returning) return false;
+    std::string name;
+    return !status_label(&name).empty();
 }
 
 void App::draw_art_status() {
     if (!art_status_shown()) return;
-    int waiting = 0;
-    std::string name = art_->current(&waiting);
-    if (name.empty()) return;
+    std::string name;
+    const std::string label = status_label(&name);
+    if (label.empty() || name.empty()) return;
     const int right = kScreenW - 24, y = kHelpY + 11;
     int avail = right - (help_end_ + 24);
-    const std::string label = art_->guessing_now() ? "Best guess" : "Box art";
     int lw = g_->text_width(label, Font::Semi, 15);
     if (avail < 22 + lw) return;
     int sep = g_->text_width(" \xC2\xB7 ", Font::Body, 15);
@@ -2282,6 +2335,21 @@ void App::draw_settings() {
                 label = "Rescan games";
                 about = "Look for new or removed games now.";
                 break;
+            case SetRow::Details: {
+                label = "Game details";
+                int total = int(lib_.games().size());
+                value = group_digits(details_have_) + " of " + group_digits(total);
+                std::string now = meta_->downloading();
+                for (const System& s : Library::systems())
+                    if (s.id == now) now = s.name;
+                if (!now.empty()) about = "Downloading details for " + now + "\xE2\x80\xA6";
+                else if (meta_->busy()) about = "Reading the details on the SD card\xE2\x80\xA6";
+                else if (meta_->failed() > 0)
+                    about = "Couldn\xE2\x80\x99t download details for " + plural(meta_->failed(), "system", "systems") +
+                            ". Is the MiSTer online? A: try again.";
+                else about = "Games with a year, genre or description. A: look again.";
+                break;
+            }
             case SetRow::Updates: {
                 label = "Updates";
                 std::string err = updater_->error();
@@ -2514,7 +2582,8 @@ void App::draw_activity() {
     }
 
     draw_help({{"B", "Back"}});
-    g_->text("More on the upload page", Font::Body, 15, kScreenW - 24, kHelpY + 11, theme::text_faint, Align::Right);
+    if (!art_status_shown())
+        g_->text("More on the upload page", Font::Body, 15, kScreenW - 24, kHelpY + 11, theme::text_faint, Align::Right);
 }
 
 }  // namespace spark

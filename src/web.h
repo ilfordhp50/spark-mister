@@ -68,6 +68,11 @@ public:
                    std::map<std::string, std::string> system_by_path = {});
     // The box art finder's lookups and downloads (Spark's own BoxArt).
     void set_art(BoxArt* art) { art_ = art; }
+    // How many games have details, per system id: (with details, games).
+    void set_details_counts(std::map<std::string, std::pair<int, int>> counts) {
+        std::lock_guard<std::mutex> l(mu_);
+        details_counts_ = std::move(counts);
+    }
     // Play history for the Activity section (a JSON object).
     void set_activity(std::string json) {
         std::lock_guard<std::mutex> l(mu_);
@@ -126,6 +131,7 @@ private:
     std::atomic<int> added_{0};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below
+    std::map<std::string, std::pair<int, int>> details_counts_;
     std::condition_variable conn_cv_;
     std::string status_ = "{}", last_added_;
     std::string games_json_ = "[]";

@@ -1455,8 +1455,10 @@ bool known_system(const std::string& id) {
 // file describes, and how many of yours it matches.
 void WebServer::handle_details(int fd) {
     std::map<std::string, std::vector<std::string>> stems;  // system -> file stems
+    std::map<std::string, std::pair<int, int>> counts;
     {
         std::lock_guard<std::mutex> l(mu_);
+        counts = details_counts_;
         for (auto& kv : game_systems_) {
             std::string name = kv.first.substr(kv.first.find_last_of('/') + 1);
             size_t dot = name.find_last_of('.');
@@ -1479,7 +1481,16 @@ void WebServer::handle_details(int fd) {
                ",\"games\":" + std::to_string(t.by_name.size()) + ",\"matched\":" + std::to_string(matched) +
                ",\"yours\":" + std::to_string(stems[s.id].size()) + "}";
     }
-    reply(fd, 200, "{\"ok\":true,\"lists\":" + out + "]}");
+    // Every system with games: how many have details, from any source.
+    std::string cov = "[";
+    for (const System& s : Library::systems()) {
+        auto c = counts.find(s.id);
+        if (c == counts.end() || c->second.second == 0) continue;
+        if (cov.size() > 1) cov += ",";
+        cov += "{\"id\":" + json_str(s.id) + ",\"name\":" + json_str(s.name) +
+               ",\"have\":" + std::to_string(c->second.first) + ",\"games\":" + std::to_string(c->second.second) + "}";
+    }
+    reply(fd, 200, "{\"ok\":true,\"lists\":" + out + "],\"coverage\":" + cov + "]}");
 }
 
 void WebServer::handle_details_upload(int fd, const Request& r, std::string& rest) {

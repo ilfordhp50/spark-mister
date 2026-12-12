@@ -429,6 +429,17 @@ bool Metadata::load_libretro(const std::string& system_id, Table& out, unsigned 
         {"publisher", "publisher"},     {"maxusers", "users"}};
     std::map<std::string, GameInfo> rows;
     int got = 0, not_there = 0;
+    struct Shown {  // what the status line says while this runs
+        Metadata* m;
+        Shown(Metadata* m, const std::string& id) : m(m) {
+            std::lock_guard<std::mutex> l(m->mu_);
+            m->downloading_ = id;
+        }
+        ~Shown() {
+            std::lock_guard<std::mutex> l(m->mu_);
+            m->downloading_.clear();
+        }
+    } shown(this, system_id);
     for (auto& p : parts) {
         while (paused_ && gen == gen_) std::this_thread::sleep_for(std::chrono::milliseconds(500));
         if (gen != gen_) return false;
@@ -459,6 +470,7 @@ bool Metadata::load_libretro(const std::string& system_id, Table& out, unsigned 
     }
     if (!got) {  // offline: an old table is better than none
         if (have) out = std::move(cached);
+        else ++failed_;
         return have;
     }
     write_file(cache, table_text(rows));
@@ -500,6 +512,7 @@ void Metadata::run(std::vector<Wanted> games, unsigned gen) {
         changed_ = true;
     }
     // Then libretro's tables, one system at a time.
+    failed_ = 0;
     for (auto& s : dirs) {
         if (gen != gen_) return;
         Table t;

@@ -342,6 +342,8 @@
       <p style="margin:14px 0 0"><button id="d-send">Add this list</button></p>
       <div class="msg" id="d-msg"></div>
       <table id="d-lists"></table>
+      <h3>Games with details</h3>
+      <table id="d-cov"></table>
     </section>
 
     <section>
@@ -1180,6 +1182,16 @@ function loadDetails() {
         api("/api/details/remove", {method: "POST", body: JSON.stringify({system: l.id})}).then(loadDetails).catch(() => {});
       t.appendChild(tr);
     }
+    const c = $("d-cov");
+    c.innerHTML = "";
+    for (const l of (j.coverage || [])) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td></td><td class='state'></td>";
+      tr.children[0].textContent = l.name;
+      tr.children[1].textContent = l.have.toLocaleString() + " of " + l.games.toLocaleString();
+      c.appendChild(tr);
+    }
+    if (!c.children.length) c.innerHTML = "<tr><td><small>Counting… Spark downloads the details when the MiSTer is online.</small></td></tr>";
   }).catch(() => {});
 }
 

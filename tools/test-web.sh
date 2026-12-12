@@ -145,6 +145,9 @@ echo '<gameList></gameList>' > "$T/empty.xml"
 api --data-binary "@$T/empty.xml" "$U/api/details/upload?system=NES" | grep -q 'No games with details' || fail "empty list accepted"
 for _ in $(seq 20); do grep -q "SNES: 2 games from gamelist.xml" "$T/spark.log" && break; sleep 0.3; done
 grep -q "SNES: 2 games from gamelist.xml" "$T/spark.log" || fail "Spark didn't read the new gamelist.xml"
+# The count of games with details (from any source) reaches the page.
+for _ in $(seq 20); do api "$U/api/details" | grep -q '{"id":"SNES","name":"Super Nintendo","have":1,"games":12}' && break; sleep 0.3; done
+api "$U/api/details" | grep -q '{"id":"SNES","name":"Super Nintendo","have":1,"games":12}' || fail "details count: $(api "$U/api/details")"
 api --data '{"system":"SNES"}' "$U/api/details/remove" | grep -q '"ok":true' || fail "remove gamelist"
 test ! -e "$T/sd/spark/meta/SNES.xml" || fail "gamelist not removed"
 
