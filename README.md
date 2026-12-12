@@ -110,6 +110,9 @@ writing an `.mgl` file and sending `load_core` to `/dev/MiSTer_cmd`. When
   its own cartridges, discs and flags; no files from that project are included.
 - Box art comes from the [libretro-thumbnails](https://github.com/libretro-thumbnails)
   collection, downloaded on your MiSTer.
+- Game details (year, genre, developer, publisher, players) come from
+  [libretro-database](https://github.com/libretro/libretro-database), downloaded
+  on your MiSTer. Descriptions come from your own Skraper `gamelist.xml` files.
 
 ## License
 

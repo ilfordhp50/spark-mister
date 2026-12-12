@@ -106,6 +106,7 @@ int App::run() {
     hotkeys_.load(p_.spark_dir());
     sync_hotkeys();
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
+    meta_ = std::make_unique<Metadata>(p_.spark_dir());
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
     art_->set_composed(settings_.art_composed);
@@ -132,6 +133,11 @@ int App::run() {
             Screen now = top().screen;
             bool busy = now == Screen::InGame || now == Screen::Launching;
             art_->set_paused(busy);  // the core may be reading the SD card
+            meta_->set_paused(busy);
+            if (!busy && meta_->take_changes()) {
+                info_lines_game_ = -1;
+                dirty_ = true;
+            }
             web_->set_busy(busy);
             if (!busy) update_web();
             if (!busy && art_->take_changes(p_.renderer())) dirty_ = true;
@@ -335,6 +341,7 @@ void App::tick() {
         if (changed || first) {
             lib_.save_cache(p_.spark_dir());
             start_art_downloads();
+            start_metadata();
         }
         if (changed) {
             int n = int(lib_.recent().size());
@@ -455,6 +462,9 @@ void App::handle(Button b) {
         case Screen::ArtFinder:
             handle_art_finder(b);
             break;
+        case Screen::GameInfo:
+            handle_info(b);
+            break;
         case Screen::PadSetup:
             // Only keyboards get here while a controller is being set up.
             if (b == Button::B) {
@@ -486,6 +496,7 @@ void App::handle_home(Button b) {
             case Button::Right: home_card_ = std::min(cards - 1, home_card_ + 1); break;
             case Button::Down: home_area_ = 1; home_tile_ = std::min(2, home_card_); break;
             case Button::A: launch(recent[home_card_]); break;
+            case Button::Y: open_info(recent[home_card_]); break;
             default: break;
         }
         return;
@@ -542,8 +553,10 @@ void App::handle_list(Button b) {
         case Button::R: v.sel = std::min(n - 1, v.sel + kListRows); break;
         case Button::B: pop(); return;
         case Button::X:
-        case Button::Y:  // pads differ in which top button Main sends as Space or Tab
             if (v.screen == Screen::Games) toggle_favorite();
+            return;
+        case Button::Y:
+            if (v.screen == Screen::Games && n > 0) open_info(v.items[v.sel]);
             return;
         case Button::Select:
             if (v.screen == Screen::Games && n > 0) open_art_finder(v.items[v.sel]);
@@ -815,6 +828,7 @@ void App::update_web() {
         }
     }
     if (web_->take_account_changed()) start_art_downloads();  // signs in again
+    if (web_->take_details_changed()) start_metadata();  // a gamelist.xml was added or removed
     if (web_->take_library_changed()) rescan_wanted_ = true;
     if (rescan_wanted_ && !lib_.scanning()) {
         rescan_wanted_ = false;
@@ -920,6 +934,185 @@ void App::update_web() {
                                  ",\"found\":" + std::to_string(art_->downloaded()) + "}"
                            : std::string()) +
                      "}");
+}
+
+// ---------------------------------------------------------------------------
+// Game details
+
+constexpr int kInfoLines = 4;  // description lines shown at once
+
+void App::open_info(int game) {
+    std::fprintf(stderr, "spark: game details for %s\n", lib_.games()[game].title.c_str());
+    View v(Screen::GameInfo);
+    v.system = game;
+    info_lines_game_ = -1;
+    push(v);
+}
+
+void App::handle_info(Button b) {
+    View& v = top();
+    const Game& g = lib_.games()[v.system];
+    int max_top = std::max(0, int(info_lines_.size()) - kInfoLines);
+    switch (b) {
+        case Button::Up: v.top = std::max(0, v.top - 1); break;
+        case Button::Down: v.top = std::min(max_top, v.top + 1); break;
+        case Button::L: v.top = std::max(0, v.top - kInfoLines); break;
+        case Button::R: v.top = std::min(max_top, v.top + kInfoLines); break;
+        case Button::A: {
+            int game = v.system;
+            pop();
+            launch(game);
+            return;
+        }
+        case Button::X: {
+            bool now = lib_.toggle_favorite(g, p_.spark_dir());
+            std::fprintf(stderr, "spark: %s %s\n", now ? "favorite:" : "no longer a favorite:", g.title.c_str());
+            // Opened from the Favorites list: it leaves the list when we go back.
+            if (!now && stack_.size() >= 2) {
+                View& under = stack_[stack_.size() - 2];
+                if (under.screen == Screen::Games && under.system == kFavoritesList) {
+                    auto it = std::find(under.items.begin(), under.items.end(), v.system);
+                    if (it != under.items.end()) under.items.erase(it);
+                    under.sel = std::max(0, std::min(under.sel, int(under.items.size()) - 1));
+                    under.top = std::max(0, std::min(under.top, int(under.items.size()) - kListRows));
+                }
+            }
+            break;
+        }
+        case Button::B: {
+            pop();
+            View& back = top();
+            if (back.screen == Screen::Games && back.system == kFavoritesList && back.items.empty()) pop();
+            return;
+        }
+        default: return;
+    }
+    dirty_ = true;
+}
+
+void App::draw_info() {
+    View& v = top();
+    const Game& gm = lib_.games()[v.system];
+    const System& s = Library::systems()[gm.system];
+    GameInfo info = meta_->get(s.id, gm.path);
+    draw_header(gm.title, s.name);
+
+    // The picture.
+    g_->round_rect(20, 72, 292, 222, 14, theme::panel);
+    const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
+    if (art) {
+        draw_art(gm, 30, 81, 272, 204);
+    } else {
+        g_->round_rect(66, 92, 200, 182, 12, Color::hex(s.color));
+        g_->text(s.short_name, Font::Pixel, 34, 166, 158, Color::hex(0x0D0E1A, 200), Align::Center);
+    }
+
+    // The facts that are known.
+    std::vector<std::pair<std::string, std::string>> facts;
+    if (!info.year.empty()) facts.push_back({"Released", info.year});
+    if (!info.genre.empty()) facts.push_back({"Genre", info.genre});
+    if (!info.developer.empty()) facts.push_back({"Developer", info.developer});
+    if (!info.publisher.empty()) facts.push_back({"Publisher", info.publisher});
+    if (!info.players.empty()) facts.push_back({"Players", info.players});
+    long long played = activity_.seconds_for(gm.path);
+    if (played) facts.push_back({"Played", Activity::duration(played)});
+    int fy = 80;
+    for (auto& f : facts) {
+        g_->text(f.first, Font::Body, 14, 330, fy + 3, theme::text_faint);
+        g_->text(f.second, Font::Semi, 16, 412, fy, theme::text, Align::Left, 200);
+        fy += 30;
+    }
+    if (info.empty()) {
+        g_->text(meta_->busy() ? "Looking up this game\xE2\x80\xA6" : "No details for this game yet.", Font::Semi, 16,
+                 330, fy, theme::text_dim, Align::Left, 282);
+        fy += 26;
+        if (!meta_->busy()) {
+            g_->text("Skraper\xE2\x80\x99s gamelist.xml adds them:", Font::Body, 14, 330, fy, theme::text_faint,
+                     Align::Left, 282);
+            g_->text("see the upload page.", Font::Body, 14, 330, fy + 19, theme::text_faint, Align::Left, 282);
+            fy += 38;
+        }
+    }
+    if (lib_.is_favorite(gm)) {
+        int pw = 26 + g_->text_width("Favorite", Font::Semi, 15) + 18;
+        g_->round_rect(330, fy + 8, pw, 28, 14, theme::panel_hi);
+        g_->spark_icon(346, fy + 22, 14, theme::accent);
+        g_->text("Favorite", Font::Semi, 15, 358, fy + 13, theme::accent);
+    }
+
+    // The description, wrapped once per game.
+    if (info_lines_game_ != v.system) {
+        info_lines_game_ = v.system;
+        info_lines_.clear();
+        const int width = 560;
+        std::string para;
+        auto flush = [&](const std::string& p) {
+            std::string line, word;
+            auto put_word = [&]() {
+                if (word.empty()) return;
+                std::string t = line.empty() ? word : line + " " + word;
+                if (!line.empty() && g_->text_width(t, Font::Body, 16) > width) {
+                    info_lines_.push_back(line);
+                    line = word;
+                } else {
+                    line = t;
+                }
+                word.clear();
+            };
+            for (char c : p) {
+                if (c == ' ' || c == '\t') put_word();
+                else word += c;
+            }
+            put_word();
+            if (!line.empty()) info_lines_.push_back(line);
+        };
+        std::string d = info.desc;
+        size_t a = 0;
+        bool first = true;
+        while (a <= d.size()) {
+            size_t e = d.find('\n', a);
+            std::string p = d.substr(a, e == std::string::npos ? std::string::npos : e - a);
+            while (!p.empty() && (p.back() == '\r' || p.back() == ' ')) p.pop_back();
+            if (!p.empty()) {
+                if (!first) info_lines_.push_back("");  // a gap between paragraphs
+                flush(p);
+                first = false;
+            }
+            if (e == std::string::npos) break;
+            a = e + 1;
+        }
+        v.top = 0;
+    }
+    int n = int(info_lines_.size());
+    if (n) {
+        g_->round_rect(20, 306, 600, 124, 14, theme::panel);
+        v.top = std::max(0, std::min(v.top, n - kInfoLines));
+        for (int i = 0; i < kInfoLines && v.top + i < n; ++i) {
+            bool last_shown = i == kInfoLines - 1 && v.top + i < n - 1;
+            g_->text(info_lines_[v.top + i], Font::Body, 16, 36, 318 + i * 24,
+                     last_shown ? theme::text_faint : theme::text_dim);
+        }
+        if (n > kInfoLines) {
+            const int track = 100;
+            int h = std::max(16, track * kInfoLines / n);
+            int y = 318 + (track - h) * v.top / std::max(1, n - kInfoLines);
+            g_->round_rect(606, 318, 3, track, 2, theme::line);
+            g_->round_rect(606, y, 3, h, 2, theme::text_faint);
+        }
+    }
+
+    bool fav = lib_.is_favorite(gm);
+    if (n > kInfoLines)
+        draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"\xE2\x86\x95", "Read more"}, {"B", "Back"}});
+    else
+        draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"B", "Back"}});
+}
+
+void App::start_metadata() {
+    std::vector<Metadata::Wanted> w;
+    w.reserve(lib_.games().size());
+    for (const Game& g : lib_.games()) w.push_back({Library::systems()[g.system].id, g.path});
+    meta_->start(std::move(w));
 }
 
 void App::start_art_downloads() {
@@ -1595,6 +1788,7 @@ void App::draw() {
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::ArtFinder: draw_art_finder(); break;
+        case Screen::GameInfo: draw_info(); break;
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
         case Screen::InGame: {
@@ -1754,7 +1948,8 @@ void App::draw_home() {
                      theme::text_faint, Align::Right);
     }
 
-    draw_help({{"A", "Select"}});
+    if (home_area_ == 0 && !lib_.recent().empty()) draw_help({{"A", "Play"}, {"Y", "Info"}});
+    else draw_help({{"A", "Select"}});
     if (!art_status_shown())
         g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
 }
@@ -1830,7 +2025,8 @@ void App::draw_list() {
         for (int d : {2, -1, 1})
             if (v.sel + d >= 0 && v.sel + d < int(v.items.size())) art_->get(p_.renderer(), lib_.games()[v.items[v.sel + d]]);
         long long played = activity_.seconds_for(gm.path);
-        const int text_h = played ? 52 : 34;
+        const std::string facts = meta_->get(s.id, gm.path).summary();
+        const int text_h = 34 + (played ? 18 : 0) + (facts.empty() ? 0 : 20);
         // The panel hugs the picture: no empty band above or below it.
         const ArtImage* art = art_->get(p_.renderer(), gm);
         int aw = wide ? pw - 20 : 100, ah = wide ? (pw - 20) * 3 / 4 : 130;
@@ -1850,6 +2046,10 @@ void App::draw_list() {
         }
         int ty = py + 10 + ah + 10;
         g_->text(s.name, Font::Semi, 15, px + pw / 2, ty, theme::text_dim, Align::Center, pw - 16);
+        if (!facts.empty()) {
+            ty += 20;
+            g_->text(facts, Font::Body, 14, px + pw / 2, ty, theme::text, Align::Center, pw - 16);
+        }
         if (played)
             g_->text(Activity::duration(played) + " played", Font::Body, 14, px + pw / 2, ty + 20, theme::text_faint,
                      Align::Center, pw - 16);
@@ -1913,9 +2113,9 @@ void App::draw_list() {
     else {
         bool fav = !v.items.empty() && lib_.is_favorite(lib_.games()[v.items[v.sel]]);
         if (settings_.box_art)
-            draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Select", "Box art"}, {"L1/R1", "Page"}});
+            draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"Select", "Box art"}});
         else
-            draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"L1/R1", "Page"}});
+            draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"L1/R1", "Page"}});
     }
 }
 

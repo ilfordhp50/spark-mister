@@ -121,6 +121,8 @@ jobs:
         run: tools/test-artmatch.sh
       - name: Composed box art (cartridges, discs, flags)
         run: tools/test-artcompose.sh
+      - name: Game details (gamelist.xml, libretro's database)
+        run: tools/test-metadata.sh
       - name: Box art finder (pretend collection)
         run: tools/test-artfinder.sh build/desktop/spark
       - name: Updates (pretend release)
