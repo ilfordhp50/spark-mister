@@ -73,7 +73,7 @@ int main(int argc, char** argv) {
     int n = 0;
     for (const char* k : kinds)
         for (const char* r : regions) {
-            Picture p = compose(cover.data(), cw, ch, k, r, 256, 192);
+            Picture p = compose(cover.data(), cw, ch, k, r, 256, 192, false);
             CHECK(p.w == 256 && p.h == 192 && p.rgba.size() == size_t(256) * 192 * 4);
             // The box (a portrait cover is 110 x 154 here, right edge at 80%).
             CHECK(alpha(p, 150, 100) == 255);
@@ -91,8 +91,26 @@ int main(int argc, char** argv) {
             ++n;
         }
     // Arcade: just the box, nothing to its right.
-    Picture a = compose(cover.data(), cw, ch, "", "", 256, 192);
+    Picture a = compose(cover.data(), cw, ch, "", "", 256, 192, false);
     CHECK(alpha(a, 240, 175) == 0);
+
+    // Trimmed: the empty band left of a portrait box is gone, and what's
+    // drawn reaches (nearly) every edge.
+    for (const char* k : {"snes", "gb", "disc", ""}) {
+        Picture t = compose(cover.data(), cw, ch, k, "USA", 256, 192);
+        CHECK(t.w < 200 && t.h <= 192 && t.w > 60 && t.h > 60);
+        auto col_has = [&](int x) {
+            for (int y = 0; y < t.h; ++y)
+                if (alpha(t, x, y) > 30) return true;
+            return false;
+        };
+        auto row_has = [&](int y) {
+            for (int x = 0; x < t.w; ++x)
+                if (alpha(t, x, y) > 30) return true;
+            return false;
+        };
+        CHECK(col_has(3) && col_has(t.w - 4) && row_has(3) && row_has(t.h - 4));
+    }
 
     if (fails) {
         std::fprintf(stderr, "%d check(s) failed\n", fails);
