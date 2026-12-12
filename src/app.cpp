@@ -748,7 +748,7 @@ void App::draw_pad_setup() {
     // Drawing units -> screen.
     const double sc = 0.38;
     auto X = [&](double x) { return int(320 + (x - 655) * sc + 0.5); };
-    auto Y = [&](double y) { return int(80 + (y + 40) * sc + 0.5); };
+    auto Y = [&](double y) { return int(80 + (y - 6) * sc + 0.5); };
     auto S = [&](double v) { return std::max(1, int(v * sc + 0.5)); };
 
     auto mapped = [&](Button b) {
@@ -798,10 +798,11 @@ void App::draw_pad_setup() {
     };
 
     // Triggers (L2/R2) behind the shoulder buttons (L1/R1), behind the body.
-    button(Button::L2, 262, -40, 156, 150, 50, nullptr, 0);
-    button(Button::R2, 892, -40, 156, 150, 50, nullptr, 0);
-    button(Button::L, 240, 34, 200, 140, 56, nullptr, 0);
-    button(Button::R, 870, 34, 200, 140, 56, nullptr, 0);
+    // Wide, flat bars along the top edge, like on a real pad.
+    button(Button::L2, 222, 6, 216, 96, 18, nullptr, 0);
+    button(Button::R2, 872, 6, 216, 96, 18, nullptr, 0);
+    button(Button::L, 196, 62, 268, 96, 20, nullptr, 0);
+    button(Button::R, 846, 62, 268, 96, 20, nullptr, 0);
 
     // The body, drawn once per theme (smoothed).
     unsigned key = (unsigned(body.r) << 16 | unsigned(body.g) << 8 | body.b) ^ (unsigned(ink.r) << 24) ^
@@ -821,8 +822,8 @@ void App::draw_pad_setup() {
     }
     // Labels on the parts that show above the body.
     struct Tag { Button b; double cx, cy; const char* text; };
-    for (const Tag& t : {Tag{Button::L2, 340, -6, "L2"}, Tag{Button::R2, 970, -6, "R2"},
-                         Tag{Button::L, 340, 76, "L1"}, Tag{Button::R, 970, 76, "R1"}}) {
+    for (const Tag& t : {Tag{Button::L2, 330, 34, "L2"}, Tag{Button::R2, 980, 34, "R2"},
+                         Tag{Button::L, 330, 88, "L1"}, Tag{Button::R, 980, 88, "R1"}}) {
         int lh = g_->line_height(Font::Heavy, 13);
         g_->text(t.text, Font::Heavy, 13, X(t.cx), Y(t.cy) - lh / 2, look(t.b).label, Align::Center);
     }
