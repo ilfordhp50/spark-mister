@@ -1,3 +1,4 @@
+#include <algorithm>
 // Spark - a games-first front end for MiSTer FPGA
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -100,6 +101,7 @@ BoxArt::BoxArt(std::string spark_dir)
     : spark_dir_(std::move(spark_dir)), art_dir_(spark_dir_ + "/boxart") {
     const char* base = std::getenv("SPARK_ART_BASE");  // tests point this at local files
     base_url_ = base && *base ? base : "https://thumbnails.libretro.com";
+    github_ = !(base && *base);
     load_missing();
     dec_thread_ = std::thread([this] { decode_loop(); });
 }
@@ -116,7 +118,10 @@ BoxArt::~BoxArt() {
 }
 
 void BoxArt::load_missing() {
-    std::ifstream f(art_dir_ + "/missing.txt");
+    // Before the GitHub copy was used, failures were kept in missing.txt;
+    // start that list again.
+    std::remove((art_dir_ + "/missing.txt").c_str());
+    std::ifstream f(art_dir_ + "/not-found.txt");
     std::string line;
     while (std::getline(f, line))
         if (!line.empty()) missing_set_.insert(line);
@@ -124,6 +129,20 @@ void BoxArt::load_missing() {
 
 std::string BoxArt::key_for(const Game& g) const {
     return Library::systems()[g.system].id + "/" + libretro_name(stem_of(g.path));
+}
+
+// The libretro collection is on GitHub too (one repository per system,
+// spaces as _), served by a fast CDN; libretro's own server is the fallback.
+std::string BoxArt::url_for(const std::string& system_id, const std::string& name) const {
+    std::string sys = libretro_system(system_id);
+    if (github_) {
+        std::string repo = sys;
+        for (char& c : repo)
+            if (c == ' ') c = '_';
+        return "https://raw.githubusercontent.com/libretro-thumbnails/" + url_encode(repo) +
+               "/master/Named_Boxarts/" + url_encode(name) + ".png";
+    }
+    return base_url_ + "/" + url_encode(sys) + "/Named_Boxarts/" + url_encode(name) + ".png";
 }
 
 std::string BoxArt::file_for(const Game& g) const { return art_dir_ + "/" + key_for(g) + ".png"; }
@@ -146,6 +165,13 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
         size_t p1 = j.stem.find(" (");
         size_t p2 = p1 == std::string::npos ? p1 : j.stem.find(')', p1);
         if (p2 != std::string::npos && p2 + 1 < j.stem.size()) j.names.push_back(j.stem.substr(0, p2 + 1));
+        // "The Legend of Zelda (USA)" -> libretro's "Legend of Zelda, The (USA)".
+        if (j.stem.compare(0, 4, "The ") == 0) {
+            size_t end = p1 == std::string::npos ? j.stem.size() : p1;
+            std::string moved = j.stem.substr(4, end - 4) + ", The";
+            j.names.push_back(moved + j.stem.substr(end));
+            if (p2 != std::string::npos && p2 + 1 < j.stem.size()) j.names.push_back(moved + j.stem.substr(end, p2 + 1 - end));
+        }
         jobs.push_back(std::move(j));
     }
     std::fprintf(stderr, "spark: box art: %d to download\n", int(jobs.size()));
@@ -209,8 +235,7 @@ void BoxArt::download_loop() {
         std::string tmp = dest + ".part";
         bool got = false, not_found = true;
         for (size_t i = 0; i < job.names.size() && !dl_stop_; ++i) {
-            std::string url = base_url_ + "/" + url_encode(libretro_system(job.system_id)) + "/Named_Boxarts/" +
-                              url_encode(job.names[i]) + ".png";
+            std::string url = url_for(job.system_id, job.names[i]);
             int rc = fetch(url, tmp, insecure_);
             if ((rc == 60 || rc == 77) && !insecure_) {
                 // No usable certificates on this MiSTer: these are only
@@ -219,9 +244,39 @@ void BoxArt::download_loop() {
                 insecure_ = true;
                 rc = fetch(url, tmp, true);
             }
+            if (rc != 0 && rc != 22 && github_) {
+                std::fprintf(stderr, "spark: box art: GitHub copy failed (curl %d), trying libretro's server\n", rc);
+                github_ = false;
+                url = url_for(job.system_id, job.names[i]);
+                rc = fetch(url, tmp, insecure_);
+            }
+            if (logged_ < 5) {  // the first few tries, so a log shows what's happening
+                ++logged_;
+                std::fprintf(stderr, "spark: box art: %s -> curl %d\n", url.c_str(), rc);
+            }
+            if (rc != 0 && rc != 22) last_error_ = rc;
             if (rc == 0 && is_file(tmp) && looks_like_image(tmp) && std::rename(tmp.c_str(), dest.c_str()) == 0) {
                 got = true;
                 break;
+            }
+            if (rc == 0 && github_) {
+                // GitHub's copy keeps some covers as links ("Game (USA).png"):
+                // raw files give the link's target name instead of a picture.
+                std::ifstream f(tmp);
+                std::string target((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                if (target.size() > 4 && target.size() < 300 && target.compare(target.size() - 4, 4, ".png") == 0 &&
+                    target.find('/') == std::string::npos && target.find('\n') == std::string::npos) {
+                    std::string name = target.substr(0, target.size() - 4);
+                    if (std::find(job.names.begin(), job.names.end(), name) == job.names.end())
+                        job.names.insert(job.names.begin() + long(i) + 1, name);
+                    std::remove(tmp.c_str());
+                    continue;
+                }
+            }
+            if (rc == 0) {  // got a file, but not a picture (or couldn't save it): treat as not there
+                std::fprintf(stderr, "spark: box art: %s was not a picture\n", url.c_str());
+                std::remove(tmp.c_str());
+                continue;
             }
             std::remove(tmp.c_str());
             if (rc == 22) continue;  // HTTP error, almost always 404: try the next name
@@ -244,7 +299,7 @@ void BoxArt::download_loop() {
         } else if (not_found && !dl_stop_) {
             ++missing_;
             std::string key = job.system_id + "/" + job.stem;
-            std::ofstream(art_dir_ + "/missing.txt", std::ios::app) << key << "\n";
+            std::ofstream(art_dir_ + "/not-found.txt", std::ios::app) << key << "\n";
             std::lock_guard<std::mutex> l(dl_mu_);
             missing_set_.insert(key);
         }

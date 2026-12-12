@@ -1301,9 +1301,12 @@ void App::draw_settings() {
                 label = "Box art";
                 value = settings_.box_art ? "On" : "Off";
                 if (!settings_.box_art) about = "Off: lists show names only.";
-                else if (art_->offline()) about = "Can't reach the internet: box art downloads when it can.";
+                else if (art_->offline())
+                    about = "Can\xE2\x80\x99t reach the internet (error " + std::to_string(art_->last_error()) + "): box art downloads when it can.";
                 else if (art_->downloading())
-                    about = "Downloading box art\xE2\x80\xA6 " + std::to_string(art_->downloaded()) + " so far.";
+                    about = "Downloading box art\xE2\x80\xA6 " + std::to_string(art_->downloaded()) + " found, " +
+                            std::to_string(art_->missing()) + " not in the collection" +
+                            (art_->last_error() ? " (network error " + std::to_string(art_->last_error()) + ")" : "") + ".";
                 else about = "Pictures from the libretro thumbnail collection, saved in spark/boxart.";
                 break;
             case SetRow::Controller:
