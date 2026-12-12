@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "platform.h"
+
 #include <string>
 
 namespace spark {
@@ -27,6 +29,12 @@ private:
 // "Start Spark when the MiSTer boots": the line Scripts/spark_autostart.sh
 // manages in <root>/linux/user-startup.sh.
 bool boot_start_enabled(const std::string& root);
+
+// Saved controller layouts, in <spark_dir>/controllers.ini: one [vid:pid]
+// section per controller, with "input=Button" lines.
+PadMaps load_pad_maps(const std::string& spark_dir);
+bool save_pad_maps(const std::string& spark_dir, const PadMaps& maps);
+const char* button_name(Button b);
 bool set_boot_start(const std::string& root, bool on);
 
 }  // namespace spark

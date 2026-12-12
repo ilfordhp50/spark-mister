@@ -86,4 +86,54 @@ bool set_boot_start(const std::string& root, bool on) {
     return ok;
 }
 
+const char* button_name(Button b) {
+    switch (b) {
+        case Button::Up: return "Up";
+        case Button::Down: return "Down";
+        case Button::Left: return "Left";
+        case Button::Right: return "Right";
+        case Button::A: return "A";
+        case Button::B: return "B";
+        case Button::X: return "X";
+        case Button::Y: return "Y";
+        case Button::L: return "L";
+        case Button::R: return "R";
+        case Button::Start: return "Start";
+        default: return "";
+    }
+}
+
+PadMaps load_pad_maps(const std::string& spark_dir) {
+    PadMaps maps;
+    std::ifstream f(spark_dir + "/controllers.ini");
+    std::string line, section;
+    while (std::getline(f, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#') continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = line.substr(1, line.size() - 2);
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (section.empty() || eq == std::string::npos) continue;
+        std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
+        if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) continue;  // name= etc.
+        for (int b = int(Button::Up); b <= int(Button::Start); ++b)
+            if (val == button_name(Button(b))) maps[section][std::stoi(key)] = Button(b);
+    }
+    return maps;
+}
+
+bool save_pad_maps(const std::string& spark_dir, const PadMaps& maps) {
+    mkdir(spark_dir.c_str(), 0755);
+    std::ostringstream s;
+    s << "# Spark controller layouts: [vendor:product], then input=button.\n"
+         "# Made by Settings > Controller setup. Delete this file to go back to the defaults.\n";
+    for (const auto& pad : maps) {
+        s << "\n[" << pad.first << "]\n";
+        for (const auto& kv : pad.second) s << kv.first << "=" << button_name(kv.second) << "\n";
+    }
+    return write_atomic(spark_dir + "/controllers.ini", s.str());
+}
+
 }  // namespace spark

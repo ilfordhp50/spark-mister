@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "boxart.h"
 #include "gfx.h"
 #include "library.h"
 #include "platform.h"
@@ -28,6 +29,7 @@ enum class Screen {
     Systems,
     Games,      // one system, or all games
     Settings,
+    PadSetup,   // controller setup: press each button, then try it out
     Message,    // a friendly error or info card
     Launching,  // "Starting Super Metroid"
     InGame,     // a core is running; Spark sleeps
@@ -67,6 +69,14 @@ private:
     void handle_list(Button b);
     void handle_settings(Button b);
     void start_screen();  // what Settings > "When Spark starts" asks for
+    void open_pad_setup();
+    void pad_setup_tick();
+    void pad_setup_input(const PadInput& in);
+    void pad_setup_save();
+    void pad_setup_close();
+    void draw_pad_setup();
+    void start_art_downloads();
+    void draw_art(const Game& g, int x, int y, int w, int h);  // fit, centred
 
     void push(View v);
     void pop();
@@ -94,6 +104,7 @@ private:
     std::unique_ptr<Gfx> g_;
     Library lib_;
     Settings settings_;
+    std::unique_ptr<BoxArt> art_;
     std::thread scan_thread_;
     std::vector<View> stack_;
     bool running_ = true;
@@ -107,6 +118,17 @@ private:
     int home_area_ = 1;
     int home_card_ = 0;
     int home_tile_ = 0;
+
+    // Controller setup.
+    PadMaps pad_maps_;      // saved layouts
+    std::string pad_id_, pad_name_;
+    PadMap pad_map_;        // being made
+    int pad_step_ = 0;      // index into the steps; == count: trying it out
+    int pad_held_ = -1;     // input held right now (setup), for hold-to-skip
+    bool pad_held_used_ = false;
+    Clock::time_point pad_held_since_;
+    std::vector<int> pad_lit_;  // inputs held while trying it out
+    std::string pad_note_;      // "That's already A" etc.
 
     // Launch / return cycle.
     int launching_game_ = -1;
