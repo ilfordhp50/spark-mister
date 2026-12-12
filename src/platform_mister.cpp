@@ -112,7 +112,7 @@ Button map_key(int code) {
         case KEY_LEFT: return Button::Left;
         case KEY_RIGHT: return Button::Right;
         case KEY_ENTER: case KEY_KPENTER: return Button::A;
-        case KEY_ESC: case KEY_BACKSPACE: return Button::B;
+        case KEY_ESC: case KEY_BACKSPACE: case KEY_BACK: return Button::B;
         case KEY_SPACE: return Button::X;
         case KEY_TAB: return Button::Y;
         case KEY_PAGEUP: return Button::L;
@@ -210,6 +210,11 @@ public:
             for (ssize_t i = 0; n > 0 && i < n / ssize_t(sizeof(input_event)); ++i) {
                 if (ev[i].type != EV_KEY) continue;
                 Button b = map_key(ev[i].code);
+                // Log every press, so a button that does nothing can be traced
+                // to the key code Main actually sent.
+                if (ev[i].value == 1)
+                    std::fprintf(stderr, "spark: key %d from \"%s\" -> %s\n", ev[i].code,
+                                 names_[it->first].c_str(), b == Button::None ? "ignored" : "used");
                 if (b != Button::None) out.push_back({b, ev[i].value != 0, ev[i].value == 2});
             }
             ++it;
@@ -408,6 +413,8 @@ private:
                 continue;
             }
             inputs_[path] = fd;
+            names_[path] = name;
+            std::fprintf(stderr, "spark: reading %s \"%s\"\n", path.c_str(), name);
         }
         closedir(d);
     }
@@ -424,6 +431,7 @@ private:
     fb_var_screeninfo var_{};
     fb_fix_screeninfo fix_{};
     std::map<std::string, int> inputs_;
+    std::map<std::string, std::string> names_;
     std::map<std::string, bool> ignored_;
     std::chrono::steady_clock::time_point next_scan_{};
 };
