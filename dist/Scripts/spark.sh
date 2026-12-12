@@ -10,13 +10,16 @@ fi
 
 # Main has already switched to the Linux screen to run this script.
 export SPARK_FB_READY=1
+LOG="$SPARK_DIR/spark.log"
+# Keep the previous run's log too: it may explain a freeze before a reboot.
+[ -f "$LOG" ] && mv -f "$LOG" "$LOG.old"
 echo "Starting Spark..."
-echo "(If this stays on screen, Spark is stuck: the log is /tmp/spark.log)"
-echo "--- spark.sh $(date) ---" >>/tmp/spark.log
-"$SPARK_DIR/spark" 2>>/tmp/spark.log
+echo "(If this stays on screen, Spark is stuck. Its log is spark/spark.log on the SD card.)"
+echo "--- spark.sh $(date) ---" >"$LOG"
+"$SPARK_DIR/spark" 2>>"$LOG"
 status=$?
 if [ $status -ne 0 ]; then
     echo "Spark stopped with an error ($status)."
-    echo "The last lines of /tmp/spark.log:"
-    tail -n 8 /tmp/spark.log
+    echo "The last lines of spark/spark.log:"
+    tail -n 8 "$LOG"
 fi
