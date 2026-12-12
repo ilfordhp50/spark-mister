@@ -95,6 +95,7 @@ public:
     }
     void set_pad_maps(const PadMaps& maps) override { maps_ = maps; }
     PadSticks pad_sticks(const std::string&) override { return sticks_; }
+    std::vector<std::string> pad_ids() override { return {"1234:0002"}; }
 
     bool launch(const std::string& path, std::string&) override {
         std::printf("launch: load_core %s\n", path.c_str());

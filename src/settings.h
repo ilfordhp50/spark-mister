@@ -19,6 +19,7 @@ struct Settings {
     std::string theme = "midnight";
     bool box_art = true;  // show box art where it's been downloaded
     bool web = true;      // the upload page (a web server on the network)
+    bool hotkeys = true;  // in-game hotkeys, written into Main's button maps
 
     void load(const std::string& spark_dir);
     void save(const std::string& spark_dir) const;

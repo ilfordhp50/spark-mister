@@ -345,6 +345,13 @@ public:
         log("controller setup %s", on ? "started" : "ended");
     }
 
+    std::vector<std::string> pad_ids() override {
+        std::vector<std::string> out;
+        for (const auto& kv : devices_)
+            if (kv.second.pad) out.push_back(kv.second.id);
+        return out;
+    }
+
     PadSticks pad_sticks(const std::string& pad) override {
         for (const auto& kv : devices_)
             if (kv.second.pad && kv.second.id == pad) return kv.second.stick;
@@ -625,6 +632,7 @@ private:
             case BTN_TL2: return Button::L2;
             case BTN_TR2: return Button::R2;
             case BTN_START: return Button::Start;
+            case BTN_SELECT: return Button::Select;
             case BTN_DPAD_UP: return Button::Up;
             case BTN_DPAD_DOWN: return Button::Down;
             case BTN_DPAD_LEFT: return Button::Left;
