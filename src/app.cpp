@@ -39,7 +39,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Look", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt}},
+    {"Appearance", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
@@ -1060,7 +1060,7 @@ void App::open_art_finder(int game) {
     const Game& g = lib_.games()[game];
     const System& s = Library::systems()[g.system];
     if (!settings_.box_art) {
-        show_message("Box art is off", "Turn it on in Settings \xE2\x86\x92 Look \xE2\x86\x92 Box art first.");
+        show_message("Box art is off", "Turn it on in Settings \xE2\x86\x92 Appearance \xE2\x86\x92 Box art first.");
         return;
     }
     if (!BoxArt::libretro_system(s.id)) {
