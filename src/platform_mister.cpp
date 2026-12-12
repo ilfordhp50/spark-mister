@@ -40,6 +40,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdarg>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -59,6 +60,21 @@ constexpr int kConsoleVt = 1;  // the VT Main shows on F9
 constexpr int kParkVt = 3;     // switched to first, so the move to tty1 proves F9 worked
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// Start-up steps go to stderr (/tmp/spark.log) with seconds since start, so a
+// hang shows where it stopped.
+void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void log(const char* fmt, ...) {
+    static const auto t0 = std::chrono::steady_clock::now();
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "spark: [%6.2fs] ", t);
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+}
 
 std::string read_line(const char* path) {
     FILE* f = std::fopen(path, "r");
@@ -141,15 +157,22 @@ public:
             error = std::string("renderer: ") + SDL_GetError();
             return false;
         }
-        if (!create_uinput(error)) return false;
-        if (!wait_for_menu(60000)) {
-            error = "MiSTer Main isn't running the menu (no MENU in /tmp/CORENAME)";
-            return false;
-        }
         // Launched from the Scripts menu: Main has already shown the console.
         bool already_shown = std::getenv("SPARK_FB_READY") != nullptr;
         script_session_ = already_shown;
-        return claim(already_shown, error);
+        log("starting (%s)", already_shown ? "from the Scripts menu" : "at boot");
+
+        if (!create_uinput(error)) return false;
+        log("virtual keyboard ready");
+        // From the Scripts menu the menu core is loaded by definition; at boot,
+        // wait for Main to start.
+        if (!already_shown && !wait_for_menu(60000)) {
+            error = "MiSTer Main isn't running the menu (/tmp/CORENAME says \"" + read_line(kCoreName) + "\")";
+            return false;
+        }
+        bool ok = claim(already_shown, error);
+        log(ok ? "on screen" : "couldn't get on screen");
+        return ok;
     }
 
     SDL_Renderer* renderer() override { return ren_; }
@@ -301,6 +324,7 @@ private:
     }
 
     bool wait_for_menu(int timeout_ms) {
+        log("waiting for the MiSTer menu (/tmp/CORENAME = \"%s\")", read_line(kCoreName).c_str());
         for (int t = 0; t < timeout_ms; t += 250) {
             struct stat st {};
             if (stat(kCmdFifo, &st) == 0 && read_line(kCoreName) == "MENU") return true;
@@ -326,6 +350,7 @@ private:
                     break;
                 }
             }
+            log("pressed F9 until tty%d was active: %s", kConsoleVt, shown ? "yes" : "gave up");
             if (!shown) {
                 error = "MiSTer Main didn't switch to the Linux framebuffer. Is fb_terminal=0 in MiSTer.ini?";
                 return false;

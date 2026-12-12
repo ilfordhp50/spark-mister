@@ -87,6 +87,7 @@ private:
     bool running_ = true;
     bool dirty_ = true;
     bool fast_start_ = false;
+    bool scan_logged_ = false;
     int exit_code_ = 0;
 
     // Home focus: area 0 = Continue playing row, 1 = the four tiles.

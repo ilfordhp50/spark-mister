@@ -10,6 +10,9 @@ fi
 
 # Main has already switched to the Linux screen to run this script.
 export SPARK_FB_READY=1
+echo "Starting Spark..."
+echo "(If this stays on screen, Spark is stuck: the log is /tmp/spark.log)"
+echo "--- spark.sh $(date) ---" >>/tmp/spark.log
 "$SPARK_DIR/spark" 2>>/tmp/spark.log
 status=$?
 if [ $status -ne 0 ]; then
