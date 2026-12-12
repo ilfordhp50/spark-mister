@@ -41,6 +41,17 @@ struct PadInput {
     bool sticks = true;  // the controller has a right stick (else: a retro, SNES-style pad)
 };
 
+// Where a controller's sticks are right now, -1..1 each way (y: down is +),
+// and whether they are clicked in (L3/R3). For the controller setup drawing.
+struct PadSticks {
+    float lx = 0, ly = 0, rx = 0, ry = 0;
+    bool l3 = false, r3 = false;
+    bool operator==(const PadSticks& o) const {
+        return lx == o.lx && ly == o.ly && rx == o.rx && ry == o.ry && l3 == o.l3 && r3 == o.r3;
+    }
+    bool operator!=(const PadSticks& o) const { return !(*this == o); }
+};
+
 // Per controller (by "vendor:product"): which raw input is which button.
 using PadMap = std::map<int, Button>;
 using PadMaps = std::map<std::string, PadMap>;
@@ -76,6 +87,8 @@ public:
     // The id of a controller whose Select + Start were held for 3 seconds
     // (the emergency reset of its layout), or "" if none. Read once.
     virtual std::string take_pad_reset() { return ""; }
+    // The sticks of controller "vendor:product" (see PadSticks).
+    virtual PadSticks pad_sticks(const std::string& pad) { (void)pad; return {}; }
 
     // Hand the screen to MiSTer Main and load a core. `launch_path` is an
     // .mgl/.mra/.rbf file Main loads with its load_core command.
