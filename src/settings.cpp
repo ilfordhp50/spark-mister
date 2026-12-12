@@ -98,6 +98,8 @@ const char* button_name(Button b) {
         case Button::Y: return "Y";
         case Button::L: return "L";
         case Button::R: return "R";
+        case Button::L2: return "L2";
+        case Button::R2: return "R2";
         case Button::Start: return "Start";
         default: return "";
     }

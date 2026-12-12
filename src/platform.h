@@ -21,7 +21,7 @@ constexpr int kScreenH = 480;
 
 // Buttons as Spark sees them. On MiSTer, Main turns the controller into
 // keyboard keys while the Linux framebuffer is showing; see platform_mister.cpp.
-enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, Start, Quit };
+enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, L2, R2, Start, Quit };
 
 struct ButtonEvent {
     Button button = Button::None;
