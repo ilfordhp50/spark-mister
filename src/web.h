@@ -82,6 +82,7 @@ private:
     void handle_place(int fd, const std::string& body);
     void handle_account(int fd, const std::string& body);
     void handle_remove(int fd, const std::string& body);
+    bool remove_game(const std::string& rel, std::vector<std::string>* removed, std::string* error);
     std::string status_json() const;
     void load_pin();
 
