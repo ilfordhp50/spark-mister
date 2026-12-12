@@ -21,7 +21,13 @@ constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a 
 constexpr double kReturnPause = 0.8;
 
 const char* kTiles[4] = {"All games", "Systems", "Favorites", "Settings"};
-const char* kSettings[3] = {"Rescan games", "Exit to MiSTer menu", "About Spark"};
+// Settings rows, in order.
+enum class SetRow { StartWith, BootStart, Rescan, Exit, About };
+const SetRow kSetRows[] = {SetRow::StartWith, SetRow::BootStart, SetRow::Rescan, SetRow::Exit, SetRow::About};
+constexpr int kSetRowCount = int(sizeof kSetRows / sizeof kSetRows[0]);
+
+const char* kStartOptions[][2] = {
+    {"home", "Home screen"}, {"library", "All games"}, {"favorites", "Favorites"}, {"resume", "Last game played"}};
 
 std::string plural(int n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);
@@ -55,6 +61,7 @@ int App::run() {
 
     lib_.load_recent(p_.spark_dir());
     lib_.load_favorites(p_.spark_dir());
+    settings_.load(p_.spark_dir());
     have_cache_ = lib_.load_cache(p_.spark_dir());
     if (have_cache_)
         std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
@@ -234,6 +241,7 @@ void App::tick() {
                 home_area_ = recent.empty() ? 1 : 0;
                 home_card_ = home_tile_ = 0;
                 dirty_ = true;
+                start_screen();  // may push a list or launch a game; v is stale after this
             }
             break;
 
@@ -390,28 +398,69 @@ void App::handle_list(Button b) {
     if (v.sel >= v.top + kListRows) v.top = v.sel - kListRows + 1;
 }
 
+void App::start_screen() {
+    const std::string& s = settings_.start_with;
+    if (s == "library") {
+        open_games(-1);
+    } else if (s == "favorites") {
+        if (!lib_.favorites().empty()) open_favorites();
+    } else if (s == "resume") {
+        auto recent = lib_.recent();
+        if (!recent.empty()) {
+            std::fprintf(stderr, "spark: resuming %s\n", lib_.games()[recent[0]].title.c_str());
+            launch(recent[0]);
+        }
+    }
+}
+
 void App::handle_settings(Button b) {
     View& v = top();
+    SetRow row = kSetRows[v.sel];
     switch (b) {
-        case Button::Up: v.sel = std::max(0, v.sel - 1); break;
-        case Button::Down: v.sel = std::min(2, v.sel + 1); break;
-        case Button::B: pop(); break;
+        case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kSetRowCount - 1; return;
+        case Button::Down: v.sel = v.sel < kSetRowCount - 1 ? v.sel + 1 : 0; return;
+        case Button::B: pop(); return;
         case Button::A:
-            if (v.sel == 0) {
-                start_scan();
-                scan_thread_.join();
-                if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
-                show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
-            } else if (v.sel == 1) {
-                leave_to_mister();
-            } else {
+        case Button::Left:
+        case Button::Right:
+            break;
+        default: return;
+    }
+    int step = b == Button::Left ? -1 : 1;
+    switch (row) {
+        case SetRow::StartWith: {
+            int n = 4, cur = 0;
+            for (int i = 0; i < n; ++i)
+                if (settings_.start_with == kStartOptions[i][0]) cur = i;
+            settings_.start_with = kStartOptions[(cur + step + n) % n][0];
+            settings_.save(p_.spark_dir());
+            break;
+        }
+        case SetRow::BootStart: {
+            bool on = !boot_start_enabled(p_.root);
+            if (!set_boot_start(p_.root, on))
+                show_message("Couldn't change that", "Spark couldn't write linux/user-startup.sh on the SD card.");
+            std::fprintf(stderr, "spark: start at boot %s\n", on ? "on" : "off");
+            break;
+        }
+        case SetRow::Rescan:
+            if (b != Button::A) return;
+            start_scan();
+            scan_thread_.join();
+            if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
+            show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
+            break;
+        case SetRow::Exit:
+            if (b == Button::A) leave_to_mister();
+            break;
+        case SetRow::About:
+            if (b == Button::A)
                 show_message("Spark " SPARK_VERSION,
                              "A games-first front end for MiSTer.\nFree software under the GPL-3.0.\n"
                              "github.com/ilfordhp50/spark-mister");
-            }
             break;
-        default: break;
     }
+    dirty_ = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -614,17 +663,56 @@ void App::draw_list() {
 void App::draw_settings() {
     View& v = top();
     draw_header("Settings", "");
-    for (int i = 0; i < 3; ++i) {
-        int y = kListTop + 8 + i * 56;
+    constexpr int kRowStep = 52, kRows = 6;
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + kRows) v.top = v.sel - kRows + 1;
+    bool boot_on = boot_start_enabled(p_.root);
+    std::string hint;
+    for (int r = 0; r < kRows && v.top + r < kSetRowCount; ++r) {
+        int i = v.top + r;
+        int y = kListTop + 4 + r * kRowStep;
         bool sel = v.sel == i;
-        g_->round_rect(20, y, 600, 48, 12, sel ? theme::panel_hi : theme::panel);
-        if (sel) g_->round_frame(20, y, 600, 48, 12, 2, theme::accent);
-        g_->text(kSettings[i], Font::Semi, 20, 40, y + (48 - g_->line_height(Font::Semi, 20)) / 2,
-                 sel ? theme::text : theme::text_dim);
+        std::string label, value, about;
+        switch (kSetRows[i]) {
+            case SetRow::StartWith:
+                label = "When Spark starts";
+                for (auto& o : kStartOptions)
+                    if (settings_.start_with == o[0]) value = o[1];
+                about = "Open Spark on the home screen, in a list, or straight into your last game.";
+                break;
+            case SetRow::BootStart:
+                label = "Start Spark at boot";
+                value = boot_on ? "On" : "Off";
+                about = boot_on ? "To skip Spark once, press B while its logo shows."
+                                : "Off: the MiSTer starts in its own menu; Scripts > spark opens Spark.";
+                break;
+            case SetRow::Rescan:
+                label = "Rescan games";
+                about = "Look for new or removed games now.";
+                break;
+            case SetRow::Exit:
+                label = "Exit to MiSTer menu";
+                about = "Close Spark until the next boot, or Scripts > spark.";
+                break;
+            case SetRow::About:
+                label = "About Spark";
+                about = "Version and license.";
+                break;
+        }
+        g_->round_rect(20, y, 600, 44, 12, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(20, y, 600, 44, 12, 2, theme::accent);
+        int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
+        g_->text(label, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
+        if (!value.empty()) {
+            std::string shown = sel ? "\xE2\x80\xB9  " + value + "  \xE2\x80\xBA" : value;  // ‹ value ›
+            g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
+        }
+        if (sel) hint = about;
     }
-    g_->text("More settings arrive in Stage 2: themes, box art, controller setup.", Font::Body, 16, 28, 270,
-             theme::text_faint);
-    draw_help({{"A", "Select"}, {"B", "Back"}});
+    g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+    bool has_value = kSetRows[v.sel] == SetRow::StartWith || kSetRows[v.sel] == SetRow::BootStart;
+    if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
+    else draw_help({{"A", "Select"}, {"B", "Back"}});
 }
 
 void App::draw_message() {

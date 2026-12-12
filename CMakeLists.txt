@@ -37,6 +37,7 @@ set(SPARK_SOURCES
   src/gfx.cpp
   src/library.cpp
   src/zip.cpp
+  src/settings.cpp
   src/platform_headless.cpp
   ${EMBED_CPP})
 

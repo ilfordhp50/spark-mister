@@ -6,6 +6,7 @@
 #include "gfx.h"
 #include "library.h"
 #include "platform.h"
+#include "settings.h"
 
 #include <csignal>
 
@@ -65,6 +66,7 @@ private:
     void handle_home(Button b);
     void handle_list(Button b);
     void handle_settings(Button b);
+    void start_screen();  // what Settings > "When Spark starts" asks for
 
     void push(View v);
     void pop();
@@ -91,6 +93,7 @@ private:
     Platform& p_;
     std::unique_ptr<Gfx> g_;
     Library lib_;
+    Settings settings_;
     std::thread scan_thread_;
     std::vector<View> stack_;
     bool running_ = true;
