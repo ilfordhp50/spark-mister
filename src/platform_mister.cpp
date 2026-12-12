@@ -278,10 +278,11 @@ public:
                     if (ev[i].value != 2) out.push_back({Button::Select, ev[i].value != 0, false});
                     continue;
                 }
-                // L2 / R2 (jump by letter): Main sends nothing for them here.
-                if (dev.pad && ev[i].type == EV_KEY && (ev[i].code == BTN_TL2 || ev[i].code == BTN_TR2)) {
-                    if (ev[i].value != 2)
-                        out.push_back({ev[i].code == BTN_TL2 ? Button::L2 : Button::R2, ev[i].value != 0, false});
+                // L2 / R2 (jump by letter) and Start (search): Main sends nothing for them here.
+                if (dev.pad && ev[i].type == EV_KEY &&
+                    (ev[i].code == BTN_TL2 || ev[i].code == BTN_TR2 || ev[i].code == BTN_START)) {
+                    Button pb = ev[i].code == BTN_TL2 ? Button::L2 : ev[i].code == BTN_TR2 ? Button::R2 : Button::Start;
+                    if (ev[i].value != 2) out.push_back({pb, ev[i].value != 0, false});
                     continue;
                 }
                 if (ev[i].type != EV_KEY) continue;

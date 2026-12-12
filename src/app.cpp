@@ -500,6 +500,9 @@ void App::handle(Button b) {
         case Screen::GameInfo:
             handle_info(b);
             break;
+        case Screen::Search:
+            handle_search(b);
+            break;
         case Screen::PadSetup:
             // Only keyboards get here while a controller is being set up.
             if (b == Button::B) {
@@ -521,6 +524,7 @@ void App::handle(Button b) {
 }
 
 void App::handle_home(Button b) {
+    if (b == Button::Start) return open_search();
     auto recent = lib_.recent();
     int cards = std::min<int>(3, int(recent.size()));
     if (home_area_ == 0 && cards == 0) home_area_ = 1;
@@ -567,6 +571,7 @@ static char letter_of(const std::string& title) {
 }
 
 void App::handle_list(Button b) {
+    if (b == Button::Start && top().screen == Screen::Games && top().title.empty()) return open_search();
     View& v = top();
     int n = int(v.items.size());
     if (v.screen == Screen::Systems && settings_.systems_view != "list") {
@@ -1919,6 +1924,7 @@ void App::draw() {
         case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::ArtFinder: draw_art_finder(); break;
         case Screen::GameInfo: draw_info(); break;
+        case Screen::Search: draw_search(); break;
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
         case Screen::InGame: {
@@ -2121,8 +2127,8 @@ void App::draw_home() {
                      theme::text_faint, Align::Right);
     }
 
-    if (home_area_ == 0 && !lib_.recent().empty()) draw_help({{"A", "Play"}, {"Y", "Info"}});
-    else draw_help({{"A", "Select"}});
+    if (home_area_ == 0 && !lib_.recent().empty()) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
+    else draw_help({{"A", "Select"}, {"Start", "Search"}});
     if (!art_status_shown())
         g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
 }
@@ -2177,7 +2183,8 @@ void App::draw_list() {
     if (v.screen == Screen::Systems && settings_.systems_view != "list") return draw_systems();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
-    std::string title = sys_list                       ? "Systems"
+    std::string title = !v.title.empty()               ? v.title
+                        : sys_list                       ? "Systems"
                         : v.system == kFavoritesList ? "Favorites"
                         : v.system < 0               ? "All games"
                                                      : systems[v.system].name;
@@ -2318,6 +2325,135 @@ void App::draw_list() {
         else
             draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"L1/R1", "Page"}});
     }
+}
+
+// ---- Search -------------------------------------------------------------------
+
+namespace {
+// The keyboard: 4 rows of 10. '<' deletes, ' ' is the space bar.
+const char* const kSearchRows[4] = {"1234567890", "QWERTYUIOP", "ASDFGHJKL<", "ZXCVBNM-' "};
+std::string lower_ascii(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+}  // namespace
+
+void App::open_search() {
+    if (lib_.games().empty()) return;
+    View v(Screen::Search);
+    push(v);
+    update_search();
+}
+
+void App::update_search() {
+    search_hits_.clear();
+    std::vector<std::string> words;
+    std::string w;
+    for (char c : lower_ascii(search_q_) + " ") {
+        if (c == ' ') {
+            if (!w.empty()) words.push_back(w);
+            w.clear();
+        } else {
+            w += c;
+        }
+    }
+    if (words.empty()) return;
+    std::vector<int> starts, rest;
+    for (int i : lib_.all_sorted()) {
+        std::string t = lower_ascii(lib_.games()[i].title);
+        bool all = true;
+        for (auto& x : words) all = all && t.find(x) != std::string::npos;
+        if (!all) continue;
+        (t.rfind(words[0], 0) == 0 ? starts : rest).push_back(i);
+    }
+    search_hits_ = starts;
+    search_hits_.insert(search_hits_.end(), rest.begin(), rest.end());
+}
+
+void App::handle_search(Button b) {
+    int r = search_key_ / 10, c = search_key_ % 10;
+    auto type = [&](char k) {
+        if (k == '<') {
+            if (!search_q_.empty()) search_q_.pop_back();
+        } else if (search_q_.size() < 40) {
+            search_q_ += char(std::tolower(static_cast<unsigned char>(k)));
+        }
+        update_search();
+    };
+    auto results = [&]() {
+        if (search_hits_.empty()) return;
+        View v{Screen::Games};
+        v.system = -1;
+        v.items = search_hits_;
+        v.title = "\xE2\x80\x9C" + search_q_ + "\xE2\x80\x9D";  // “metr”
+        push(v);
+    };
+    switch (b) {
+        case Button::Left: c = (c + 9) % 10; break;
+        case Button::Right: c = (c + 1) % 10; break;
+        case Button::Up: r = std::max(0, r - 1); break;
+        case Button::Down:
+            if (r == 3) return results();
+            ++r;
+            break;
+        case Button::A: type(kSearchRows[r][c]); return;
+        case Button::X: type(' '); return;
+        case Button::B:
+            if (search_q_.empty()) pop();
+            else type('<');
+            return;
+        case Button::Start: return results();
+        case Button::Y: pop(); return;
+        default: return;
+    }
+    search_key_ = r * 10 + c;
+}
+
+void App::draw_search() {
+    draw_header("Search", search_q_.empty() ? "" : plural(int(search_hits_.size()), "game", "games"));
+    // What's typed, with a cursor.
+    g_->round_rect(20, 68, 600, 40, 12, theme::panel_hi);
+    g_->round_frame(20, 68, 600, 40, 12, 2, theme::accent);
+    int qy = 68 + (40 - g_->line_height(Font::Semi, 19)) / 2;
+    int qw = search_q_.empty() ? 0 : g_->text(search_q_, Font::Semi, 19, 38, qy, theme::text, Align::Left, 560);
+    if (search_q_.empty()) g_->text("Type a game\xE2\x80\x99s name", Font::Body, 17, 42, qy + 1, theme::text_faint);
+    g_->rect(38 + qw + 2, 78, 2, 20, theme::accent);
+
+    // The first few results.
+    if (!search_q_.empty() && search_hits_.empty())
+        g_->text("No games match.", Font::Body, 17, 38, 128, theme::text_faint);
+    for (int i = 0; i < 3 && i < int(search_hits_.size()); ++i) {
+        const Game& gm = lib_.games()[search_hits_[i]];
+        const System& s = Library::systems()[gm.system];
+        int y = 118 + i * 34;
+        if (i == 0) g_->round_rect(20, y, 600, 32, 8, theme::panel);
+        g_->text(gm.title, Font::Semi, 18, 38, y + (32 - g_->line_height(Font::Semi, 18)) / 2, i == 0 ? theme::text : theme::text_dim,
+                 Align::Left, 470);
+        int tw = g_->text_width(s.short_name, Font::Heavy, 13) + 16;
+        g_->round_rect(604 - tw, y + 6, tw, 20, 6, Color::hex(s.color));
+        g_->text(s.short_name, Font::Heavy, 13, 604 - tw / 2, y + 6 + (20 - g_->line_height(Font::Heavy, 13)) / 2,
+                 Color::hex(0x0D0E1A), Align::Center);
+    }
+    if (search_hits_.size() > 3)
+        g_->text("+ " + std::to_string(search_hits_.size() - 3) + " more \xE2\x80\x94 Start shows them all", Font::Body, 13, 38, 220,
+                 theme::text_faint);
+
+    // The keyboard.
+    const int kw = 52, kh = 40, kx = 37, ky = 240;
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int x = kx + c * (kw + 5), y = ky + r * (kh + 6);
+            bool sel = search_key_ == r * 10 + c;
+            g_->round_rect(x, y, kw, kh, 9, sel ? theme::panel_hi : theme::panel);
+            if (sel) g_->round_frame(x, y, kw, kh, 9, 2, theme::accent);
+            char k = kSearchRows[r][c];
+            std::string label = k == '<' ? "\xE2\x86\x90" : k == ' ' ? "space" : std::string(1, k);
+            Font f = k == ' ' ? Font::Body : Font::Semi;
+            int size = k == ' ' ? 13 : 18;
+            g_->text(label, f, size, x + kw / 2, y + (kh - g_->line_height(f, size)) / 2, sel ? theme::accent : theme::text,
+                     Align::Center);
+        }
+    draw_help({{"A", "Type"}, {"B", "Delete"}, {"X", "Space"}, {"Start", "Results"}, {"Y", "Close"}});
 }
 
 // ---- Network activity ---------------------------------------------------------
