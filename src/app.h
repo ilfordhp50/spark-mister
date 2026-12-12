@@ -94,6 +94,7 @@ private:
     bool dirty_ = true;
     bool fast_start_ = false;
     bool scan_logged_ = false;
+    bool have_cache_ = false;  // games() came from games.cache; a scan refreshes it
     int exit_code_ = 0;
 
     // Home focus: area 0 = Continue playing row, 1 = the four tiles.

@@ -54,6 +54,9 @@ int App::run() {
     }
 
     lib_.load_recent(p_.spark_dir());
+    have_cache_ = lib_.load_cache(p_.spark_dir());
+    if (have_cache_)
+        std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
     started_ = state_since_ = Clock::now();
     stack_.push_back(View{Screen::Splash});
     start_scan();
@@ -172,13 +175,29 @@ void App::leave_to_mister() {
 
 void App::tick() {
     View& v = top();
+    // Take a finished scan, but only where no list of games is on screen
+    // (lists hold indexes into games()).
+    Screen s = v.screen;
+    if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings ||
+                             s == Screen::Message || s == Screen::Favorites)) {
+        bool first = !scan_logged_;
+        bool changed = lib_.apply_scan();
+        if (first) {
+            scan_logged_ = true;
+            std::fprintf(stderr, "spark: found %d games in %.1fs%s\n", int(lib_.games().size()), since(started_),
+                         have_cache_ ? (changed ? " (the list changed)" : " (no change)") : "");
+        }
+        if (changed || first) lib_.save_cache(p_.spark_dir());
+        if (changed) {
+            int n = int(lib_.recent().size());
+            if (home_card_ >= n) home_card_ = std::max(0, n - 1);
+            if (n == 0) home_area_ = 1;
+            dirty_ = true;
+        }
+    }
     switch (v.screen) {
         case Screen::Splash:
-            if (!lib_.scanning() && !scan_logged_) {
-                scan_logged_ = true;
-                std::fprintf(stderr, "spark: found %d games in %.1fs\n", int(lib_.games().size()), since(started_));
-            }
-            if (!lib_.scanning() && (fast_start_ || since(started_) >= kSplashMin)) {
+            if ((have_cache_ || !lib_.scanning()) && (fast_start_ || since(started_) >= kSplashMin)) {
                 v.screen = Screen::Home;
                 auto recent = lib_.recent();
                 home_area_ = recent.empty() ? 1 : 0;
@@ -347,6 +366,7 @@ void App::handle_settings(Button b) {
             if (v.sel == 0) {
                 start_scan();
                 scan_thread_.join();
+                if (lib_.apply_scan()) lib_.save_cache(p_.spark_dir());
                 show_message("Games rescanned", "Found " + plural(int(lib_.games().size()), "game", "games") + ".");
             } else if (v.sel == 1) {
                 leave_to_mister();
@@ -397,7 +417,7 @@ void App::draw_splash() {
     g_->spark_icon(kScreenW / 2, 170, 84, theme::accent);
     g_->text("SPARK", Font::Pixel, 44, kScreenW / 2, 228, theme::text, Align::Center);
     g_->spinner(kScreenW / 2, 330, 14, t, theme::accent);
-    std::string status = lib_.scanning() ? "Finding your games\xE2\x80\xA6 " + std::to_string(lib_.progress())
+    std::string status = lib_.scanning() && !have_cache_ ? "Finding your games\xE2\x80\xA6 " + std::to_string(lib_.progress())
                                          : "Ready";
     g_->text(status, Font::Body, 17, kScreenW / 2, 362, theme::text_dim, Align::Center);
     g_->text("Press B for the MiSTer menu", Font::Semi, 16, kScreenW / 2, 430, theme::text_faint, Align::Center);
