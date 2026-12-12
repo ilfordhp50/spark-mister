@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
 
+#include <cstdlib>
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -51,6 +53,9 @@ void Settings::load(const std::string& spark_dir) {
             systems_view = v == "list" ? "list" : "icons";
         } else if (k == "box_art") {
             box_art = v != "0" && v != "off";
+        } else if (k == "screensaver") {
+            screensaver_min = std::atoi(v.c_str());
+            if (screensaver_min != 0 && screensaver_min != 3 && screensaver_min != 10) screensaver_min = 5;
         } else if (k == "wiki") {
             wiki = v != "off";
         } else if (k == "art_style") {
@@ -74,6 +79,7 @@ void Settings::save(const std::string& spark_dir) const {
       << "art_guess=" << (art_guess ? 1 : 0) << "\n"
       << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "wiki=" << (wiki ? "on" : "off") << "\n"
+      << "screensaver=" << screensaver_min << "\n"
       << "systems_view=" << systems_view << "\n"
       << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
