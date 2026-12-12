@@ -61,6 +61,7 @@ public:
                 case SDLK_TAB: b = Button::Y; break;
                 case SDLK_PAGEUP: b = Button::L; break;
                 case SDLK_PAGEDOWN: b = Button::R; break;
+                case SDLK_s: b = Button::Select; break;
                 default: break;
             }
             if (b != Button::None) out.push_back({b, e.type == SDL_KEYDOWN, e.key.repeat != 0});

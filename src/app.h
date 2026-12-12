@@ -41,6 +41,7 @@ enum class Screen {
     Returning,  // "Returning to Spark"
     Activity,   // play time: this week, most played, by system
     Hotkeys,    // in-game hotkeys: the combos, and changing them
+    ArtFinder,  // pick a game's box art from names like it in the collection
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -178,6 +179,13 @@ private:
     void hotkeys_tick();
     void handle_hotkeys(Button b);
     void draw_hotkeys();
+    // Box art finder (View::system = the game).
+    void open_art_finder(int game);
+    void handle_art_finder(Button b);
+    void draw_art_finder();
+    int art_find_rev_ = -1;
+    bool art_find_has_ = false;   // the game has a picture now
+    bool art_find_anim_ = false;  // something on it is loading
     void hotkeys_record_end();
 
     // Launch / return cycle.

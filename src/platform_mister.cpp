@@ -146,6 +146,7 @@ Button map_key(int code) {
         case KEY_TAB: return Button::Y;
         case KEY_PAGEUP: return Button::L;
         case KEY_PAGEDOWN: return Button::R;
+        case KEY_S: return Button::Select;  // a keyboard's stand-in for Select
         default: return Button::None;
     }
 }
@@ -269,6 +270,12 @@ public:
                 // Main doesn't turn the right stick into keys: Spark reads it.
                 if (dev.pad && ev[i].type == EV_ABS && right_stick_axis(dev, ev[i].code)) {
                     pad_event(dev, ev[i], out);
+                    continue;
+                }
+                // Nor Select (it's Main's R2 on its own menu): Spark reads it too.
+                if (dev.pad && ev[i].type == EV_KEY && ev[i].code == BTN_SELECT) {
+                    if (ev[i].value == 1) std::fprintf(stderr, "spark: Select from \"%s\"\n", names_[it->first].c_str());
+                    if (ev[i].value != 2) out.push_back({Button::Select, ev[i].value != 0, false});
                     continue;
                 }
                 if (ev[i].type != EV_KEY) continue;

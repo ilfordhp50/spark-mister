@@ -7,6 +7,7 @@
 // shrunk on another thread so the UI never waits on the SD card.
 #pragma once
 
+#include "artmatch.h"
 #include "library.h"
 #include "screenscraper.h"
 
@@ -15,6 +16,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -68,6 +70,52 @@ public:
     // Where the game's picture is (or would be) on the card.
     std::string file_for(const Game& g) const;
 
+    // ---- Box art finder ----
+    // "Best guess": after the normal downloads, games still without art get
+    // the collection's closest name when it's a sure match.
+    void set_guessing(bool on) { guessing_ = on; }
+    int guessed() const { return guessed_; }
+    bool guessing_now() const { return guessing_now_; }
+
+    // The names the collection has for a system (fetched once, kept on the
+    // card for 30 days). Blocks; safe from any thread. Empty + *error if not.
+    std::shared_ptr<const std::vector<std::string>> names_for(const std::string& system_id, std::string* error,
+                                                              std::shared_ptr<const std::vector<artmatch::Parsed>>* parsed = nullptr);
+    // Suggestions for a game (path: its file) or for typed words. Blocks.
+    std::vector<artmatch::Suggestion> suggest(const std::string& system_id, const std::string& path,
+                                              const std::string& query, size_t n, std::string* error);
+    // Downloads that name as the game's picture. Blocks.
+    bool pick(const std::string& system_id, const std::string& path, const std::string& name, std::string* error,
+              std::atomic<int>* pid = nullptr);
+    // Uses a picture file (PNG or JPEG) as the game's picture; the file is moved.
+    bool use_file(const std::string& system_id, const std::string& path, const std::string& file, std::string* error);
+    // Deletes the game's picture, and doesn't look for one again.
+    void clear_art(const std::string& system_id, const std::string& path);
+    bool has_art(const std::string& system_id, const std::string& path) const;
+    // Where a name's picture is online (for the upload page's previews).
+    std::string remote_url(const std::string& system_id, const std::string& name) const {
+        return url_for(system_id, name);
+    }
+
+    // The same, without blocking the TV: each runs on the finder's own
+    // thread, newest request first; results come back through finder().
+    struct Finder {
+        int busy = 0;  // 1 looking up names, 2 downloading the picked one
+        std::string error, picked;  // picked = name just used ("" none)
+        std::vector<artmatch::Suggestion> results;
+        int revision = 0;
+    };
+    void finder_lookup(const std::string& system_id, const std::string& path);
+    void finder_pick(const std::string& system_id, const std::string& path, const std::string& name);
+    void finder_clear(const std::string& system_id, const std::string& path);
+    Finder finder() const {
+        std::lock_guard<std::mutex> l(finder_mu_);
+        return finder_state_;
+    }
+    // A suggestion's picture, fetched in the background: nullptr until it's
+    // ready. *failed is set if it couldn't be fetched.
+    const ArtImage* preview(SDL_Renderer* ren, const std::string& system_id, const std::string& name, bool* failed);
+
     // Exposed for tests: how libretro names a file, and its URL.
     static std::string libretro_name(const std::string& stem);
     static const char* libretro_system(const std::string& system_id);
@@ -86,15 +134,26 @@ private:
     };
 
     std::string key_for(const Game& g) const;
+    static std::string key_of(const std::string& system_id, const std::string& path);
+    const ArtImage* get_file(const std::string& key, const std::string& file);
+    // Fetches one name into dest (following GitHub's links). 0 = done,
+    // 22 = not in the collection, else curl's error.
+    int download_name(const std::string& system_id, const std::string& name, const std::string& dest,
+                      std::atomic<int>* pid);
+    void finder_post(std::function<void()> task, const std::string& preview_key = "");
+    void finder_loop();
+    void run_guesses(int* net_failures);
+    void note_fresh(const std::string& key);
     void download_loop();
     void decode_loop();
     // http: if given, HTTP errors aren't failures and *http gets the status.
-    int fetch(const std::string& url, const std::string& dest, bool insecure, int* http = nullptr);
+    int fetch(const std::string& url, const std::string& dest, bool insecure, int* http = nullptr,
+              std::atomic<int>* pid = nullptr);
     bool try_screenscraper(const Job& job, const std::string& tmp, const std::string& dest);
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;
-    bool github_ = true;  // GitHub's copy of the collection first, libretro's own server if that fails
+    std::atomic<bool> github_{true};  // GitHub's copy of the collection first, libretro's own server if that fails
     std::string url_for(const std::string& system_id, const std::string& name) const;
 
     // Downloads.
@@ -110,7 +169,35 @@ private:
     std::atomic<bool> dl_stop_{false}, paused_{false}, downloading_{false}, offline_{false};
     std::atomic<int> downloaded_{0}, missing_{0}, last_error_{0};
     int logged_ = 0;
-    bool insecure_ = false;
+    std::atomic<bool> insecure_{false};
+    std::string api_base_;  // GitHub's API, for the names in the collection
+
+    // Best guesses.
+    std::atomic<bool> guessing_{false}, guessing_now_{false};
+    std::atomic<int> guessed_{0};
+    std::vector<std::pair<std::string, std::string>> guess_games_;  // system id, path (dl_mu_)
+    std::set<std::string> guess_tried_;  // keys already guessed at (dl_mu_)
+    std::set<std::string> cleared_;      // keys the player cleared: never fetched again (dl_mu_)
+
+    // Names in the collection, per system.
+    struct Index {
+        std::shared_ptr<const std::vector<std::string>> names;
+        std::shared_ptr<const std::vector<artmatch::Parsed>> parsed;
+    };
+    std::mutex index_mu_;  // one lookup at a time
+    std::map<std::string, Index> indexes_;
+
+    // The finder's thread.
+    std::thread finder_thread_;
+    mutable std::mutex finder_mu_;
+    std::condition_variable finder_cv_;
+    std::deque<std::pair<std::string, std::function<void()>>> finder_tasks_;  // (preview key or "", task)
+    int lookup_gen_ = 0;
+    bool finder_stop_ = false;
+    Finder finder_state_;
+    std::atomic<int> finder_pid_{0};
+    std::map<std::string, int> previews_;  // "system/name" -> 0 fetching, 1 ready, 2 failed (finder_mu_)
+    int preview_count_ = 0;
     std::atomic<int> curl_pid_{0};
 
     // Decoding.

@@ -44,6 +44,8 @@ struct BiosCheck {
 };
 std::vector<BiosCheck> check_bios(const std::string& root);
 
+class BoxArt;
+
 class WebServer {
 public:
     WebServer(std::string root, std::string spark_dir);
@@ -62,7 +64,10 @@ public:
 
     // The library, for the page's "Your games" list: a JSON array, and for
     // each game (path relative to the root) its box art file, also relative.
-    void set_games(std::string json, std::map<std::string, std::string> art_by_path);
+    void set_games(std::string json, std::map<std::string, std::string> art_by_path,
+                   std::map<std::string, std::string> system_by_path = {});
+    // The box art finder's lookups and downloads (Spark's own BoxArt).
+    void set_art(BoxArt* art) { art_ = art; }
     // Play history for the Activity section (a JSON object).
     void set_activity(std::string json) {
         std::lock_guard<std::mutex> l(mu_);
@@ -92,6 +97,11 @@ private:
     void handle_file(int fd, const std::string& rel);
     void handle_art(int fd, const std::string& game);
     void handle_console(int fd, const std::string& id);
+    void handle_art_suggest(int fd, const std::string& game, const std::string& query);
+    void handle_art_change(int fd, const std::string& what, const std::string& body);
+    void handle_art_upload(int fd, const Request& r, std::string& rest);
+    void handle_art_missing(int fd);
+    bool game_system(const std::string& game, std::string* system_id, std::string* error);
     void send_bytes(int fd, const std::string& type, const std::string& body, int max_age);
     void handle_saves_zip(int fd, const std::string& kind, const std::string& folder);
     void handle_speed_down(int fd, long long bytes);
@@ -115,6 +125,8 @@ private:
     std::string games_json_ = "[]";
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
+    std::map<std::string, std::string> game_systems_;  // relative path -> system id
+    BoxArt* art_ = nullptr;
     std::map<std::string, std::string> pending_;  // token -> original name (file in upload_dir_)
     int next_token_ = 1;
     // Network activity: the MiSTer's bytes in/out per second, last minute.
