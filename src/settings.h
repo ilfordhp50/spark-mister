@@ -1,0 +1,41 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "platform.h"
+
+#include <string>
+
+namespace spark {
+
+// The player's choices, kept in <spark_dir>/settings.ini as key=value lines.
+// Unknown keys are kept as they are, so an older Spark doesn't drop newer
+// settings.
+struct Settings {
+    // What Spark shows after the logo: home, library (All games),
+    // favorites, or resume (start the last game played).
+    std::string start_with = "home";
+    std::string theme = "midnight";
+    bool box_art = true;  // show box art where it's been downloaded
+    bool web = true;      // the upload page (a web server on the network)
+
+    void load(const std::string& spark_dir);
+    void save(const std::string& spark_dir) const;
+
+private:
+    std::string extra_;  // lines this version doesn't know
+};
+
+// "Start Spark when the MiSTer boots": the line Scripts/spark_autostart.sh
+// manages in <root>/linux/user-startup.sh.
+bool boot_start_enabled(const std::string& root);
+
+// Saved controller layouts, in <spark_dir>/controllers.ini: one [vid:pid]
+// section per controller, with "input=Button" lines.
+PadMaps load_pad_maps(const std::string& spark_dir);
+bool save_pad_maps(const std::string& spark_dir, const PadMaps& maps);
+const char* button_name(Button b);
+bool set_boot_start(const std::string& root, bool on);
+
+}  // namespace spark

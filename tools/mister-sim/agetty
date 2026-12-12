@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stand-in for util-linux agetty, as MiSTer Main calls it to run a script:
+#   agetty -a root -l PROGRAM --nohostname -L TTY TERM
+# Runs PROGRAM on /dev/TTY as a new session with that terminal.
+prog=/bin/sh; tty=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -l) prog=$2; shift ;;
+        -a) shift ;;
+        -*) ;;
+        *) [ -z "$tty" ] && tty=$1 ;;
+    esac
+    shift
+done
+exec setsid -c sh "$prog" </dev/$tty >/dev/$tty 2>&1

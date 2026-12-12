@@ -1,0 +1,135 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The upload page: a small web server inside Spark. On a phone or PC on the
+// same network, open http://<MiSTer's address>, type the PIN Spark shows,
+// and drop games or BIOS files on the page: Spark works out which system
+// each file is for and puts it in the right folder. The ScreenScraper
+// account can be typed there too.
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace spark {
+
+// Where an uploaded file goes.
+struct Placement {
+    std::string folder;  // relative to the SD root, e.g. "games/SNES"; empty = ask
+    std::string label;   // "Super Nintendo", "PlayStation BIOS"...
+    std::string name;    // file name to save as (BIOS files get their fixed name)
+    std::vector<std::pair<std::string, std::string>> options;  // when asking: id, label
+};
+
+// Works out where `name` (already saved at `path`) belongs, or the choices
+// to offer. `root` is the SD card root (to find existing folders and .cue
+// files). Exposed for tests.
+Placement place_upload(const std::string& root, const std::string& path, const std::string& name);
+// Where a file goes once the player picked an option id from Placement::options.
+// The files that make up the game at `rel` (relative to root): a .cue and
+// its tracks, a whole .zip for a game inside one, or just the file.
+std::vector<std::string> files_of_game(const std::string& root, const std::string& rel);
+Placement place_as(const std::string& root, const std::string& name, const std::string& option);
+
+struct BiosCheck {
+    std::string system, file, folder, note;
+    bool present = false, required = true;
+};
+std::vector<BiosCheck> check_bios(const std::string& root);
+
+class WebServer {
+public:
+    WebServer(std::string root, std::string spark_dir);
+    ~WebServer();
+
+    bool start(int port);  // false if the port can't be opened
+    void stop();
+    bool running() const { return listen_fd_ >= 0; }
+    int port() const { return port_; }
+    std::string pin() const { return pin_; }
+
+    // While a game runs, uploads are refused (the core may be reading the card).
+    void set_busy(bool busy) { busy_ = busy; }
+    // A JSON object with what the page shows about Spark (games, account...).
+    void set_status(const std::string& json);
+
+    // The library, for the page's "Your games" list: a JSON array, and for
+    // each game (path relative to the root) its box art file, also relative.
+    void set_games(std::string json, std::map<std::string, std::string> art_by_path);
+    // Play history for the Activity section (a JSON object).
+    void set_activity(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        activity_json_ = std::move(json);
+    }
+
+    // True once after files were added / the account was changed.
+    bool take_library_changed() { return library_changed_.exchange(false); }
+    bool take_account_changed() { return account_changed_.exchange(false); }
+    int added() const { return added_; }
+    std::string last_added() const;
+
+private:
+    struct Request {
+        std::string method, path, query;
+        std::map<std::string, std::string> headers;  // lower-case names
+        long long length = 0;
+    };
+    void accept_loop();
+    void serve(int fd);
+    bool read_request(int fd, Request& r, std::string& body_start);
+    void handle_upload(int fd, const Request& r, std::string& body_start);
+    void handle_place(int fd, const std::string& body);
+    void handle_account(int fd, const std::string& body);
+    void handle_remove(int fd, const std::string& body);
+    void handle_saves(int fd);
+    void handle_file(int fd, const std::string& rel);
+    void handle_art(int fd, const std::string& game);
+    void handle_console(int fd, const std::string& id);
+    void send_bytes(int fd, const std::string& type, const std::string& body, int max_age);
+    void handle_saves_zip(int fd, const std::string& kind, const std::string& folder);
+    void handle_speed_down(int fd, long long bytes);
+    void handle_speed_up(int fd, const Request& r, std::string& rest);
+    std::string net_json() const;
+    void sample_net();
+    bool remove_game(const std::string& rel, std::vector<std::string>* removed, std::string* error);
+    std::string status_json() const;
+    void load_pin();
+
+    std::string root_, spark_dir_, upload_dir_;
+    std::string pin_;
+    int listen_fd_ = -1, port_ = 0;
+    std::thread thread_;
+    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false};
+    std::atomic<int> added_{0};
+    std::atomic<int> connections_{0};
+    mutable std::mutex mu_;  // below
+    std::condition_variable conn_cv_;
+    std::string status_ = "{}", last_added_;
+    std::string games_json_ = "[]";
+    std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
+    std::map<std::string, std::string> games_;  // relative path -> box art (relative)
+    std::map<std::string, std::string> pending_;  // token -> original name (file in upload_dir_)
+    int next_token_ = 1;
+    // Network activity: the MiSTer's bytes in/out per second, last minute.
+    struct Rate { double rx = 0, tx = 0; };
+    std::deque<Rate> net_history_;
+    long long net_rx_ = -1, net_tx_ = -1, net_at_ms_ = 0;
+    std::string net_iface_;
+    struct Transfer { std::string name; long long done = 0, total = 0, start_ms = 0; };
+    std::map<int, Transfer> transfers_;  // uploads in progress
+    int next_transfer_ = 1;
+    int bad_pins_ = 0;
+    long long locked_until_ = 0;
+};
+
+// The MiSTer's IPv4 address on the local network, or "" if none.
+std::string local_address();
+
+}  // namespace spark

@@ -9,6 +9,7 @@
 #pragma once
 
 #include <SDL.h>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,13 +21,28 @@ constexpr int kScreenH = 480;
 
 // Buttons as Spark sees them. On MiSTer, Main turns the controller into
 // keyboard keys while the Linux framebuffer is showing; see platform_mister.cpp.
-enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, Start, Quit };
+enum class Button { None, Up, Down, Left, Right, A, B, X, Y, L, R, L2, R2, Start, Quit };
 
 struct ButtonEvent {
     Button button = Button::None;
     bool down = true;     // false = released
     bool repeat = false;  // key auto-repeat while held
 };
+
+// A raw controller input, for controller setup. code is the evdev key code
+// (BTN_SOUTH = 304, ...) or, for a stick or D-pad axis pushed one way,
+// kPadAxis + axis * 2 + (1 if positive).
+constexpr int kPadAxis = 0x10000;
+struct PadInput {
+    std::string pad;  // "vendor:product", e.g. "2dc8:3106"
+    std::string name;
+    int code = 0;
+    bool down = true;
+};
+
+// Per controller (by "vendor:product"): which raw input is which button.
+using PadMap = std::map<int, Button>;
+using PadMaps = std::map<std::string, PadMap>;
 
 // What the MiSTer is doing while Spark waits for a game.
 enum class HostState {
@@ -49,15 +65,32 @@ public:
 
     virtual std::vector<ButtonEvent> poll() = 0;
 
+    // Controller setup. While capturing, controllers give no buttons; their
+    // raw inputs queue up for take_pad_inputs() (keyboards still work, so Esc
+    // can cancel). With maps set, a controller that has one is read directly
+    // instead of through Main's keys.
+    virtual void set_pad_capture(bool on) { (void)on; }
+    virtual std::vector<PadInput> take_pad_inputs() { return {}; }
+    virtual void set_pad_maps(const PadMaps& maps) { (void)maps; }
+
     // Hand the screen to MiSTer Main and load a core. `launch_path` is an
     // .mgl/.mra/.rbf file Main loads with its load_core command.
     virtual bool launch(const std::string& launch_path, std::string& error) = 0;
     virtual HostState host_state() = 0;
+    // The core MiSTer is running ("SNES"), or "" if unknown.
+    virtual std::string core_name() { return ""; }
     // Take the screen back after a game, once host_state() is Menu again.
     virtual bool reclaim_screen(std::string& error) = 0;
 
     // Leave Spark and show the stock MiSTer menu.
     virtual void exit_to_mister_menu() = 0;
+
+    // False once MiSTer Main has taken the screen while Spark thought it had
+    // it (the player opened Main's menu with the controller's menu button or
+    // F12, or Main started a script). Spark then calls hidden() and waits.
+    virtual bool on_screen() { return true; }
+    // Give the screen back without asking Main for anything.
+    virtual void hidden() {}
 
     // Paths. root is /media/fat on a MiSTer.
     std::string root = "/media/fat";

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Box art from a pretend ScreenScraper (tools/ss-mock.py): a wrong password
+# shows "Login failed", the right one signs in and downloads the games the
+# libretro collection (here: always 404) doesn't have.
+#   tools/test-screenscraper.sh build/desktop/spark
+set -euo pipefail
+SPARK=$(realpath "$1")
+cd "$(dirname "$0")/.."
+T=$(mktemp -d)
+PORT=$((20000 + RANDOM % 20000))
+python3 tools/ss-mock.py "$PORT" 2>"$T/mock.log" &
+MOCK=$!
+trap 'kill $MOCK 2>/dev/null; rm -rf "$T"' EXIT
+sleep 1
+tools/make-fake-sd.sh "$T/sd" >/dev/null
+printf '<misterromdescription>\n  <setname>galaga</setname>\n</misterromdescription>\n' > "$T/sd/_Arcade/Galaga (Namco rev. B).mra"
+mkdir -p "$T/sd/spark"
+export SPARK_ART_BASE="http://127.0.0.1:$PORT/libretro" SPARK_SS_BASE="http://127.0.0.1:$PORT/api2"
+keys="wait,wait,wait,wait,wait,right,down,a,down,down,down,down"
+fail() { echo "FAIL: $*"; exit 1; }
+
+printf 'user=casey\npassword=wrong\ndevid=dev\ndevpassword=devsecret\n' > "$T/sd/spark/screenscraper.ini"
+"$SPARK" --headless --root "$T/sd" --fast --keys "$keys" > "$T/1.log" 2>&1 || true
+grep -q "screenscraper: login answer 403" "$T/1.log" || fail "wrong password not refused"
+grep -q "secret" "$T/1.log" && fail "a password got into the log"
+
+printf 'user=casey\npassword=secret\ndevid=dev\ndevpassword=devsecret\n' > "$T/sd/spark/screenscraper.ini"
+"$SPARK" --headless --root "$T/sd" --fast --keys "$keys" > "$T/2.log" 2>&1 || true
+grep -q "signed in as casey" "$T/2.log" || fail "didn't sign in"
+for f in "Arcade/Galaga (Namco rev. B)" "NES/Duck Tales (USA)" "Atari2600/Pitfall! (USA)"; do
+    test -s "$T/sd/spark/boxart/$f.png" || fail "no picture for $f"
+done
+grep -q "/media/us" "$T/mock.log" || fail "didn't pick the USA box"
+grep -q "Castlevania (USA)" "$T/sd/spark/boxart/screenscraper-not-found.txt" || fail "not-found list not kept"
+echo "screenscraper: passed"
