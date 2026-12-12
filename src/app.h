@@ -9,6 +9,7 @@
 #include "library.h"
 #include "platform.h"
 #include "settings.h"
+#include "web.h"
 
 #include <csignal>
 
@@ -107,6 +108,12 @@ private:
     Library lib_;
     Settings settings_;
     std::unique_ptr<BoxArt> art_;
+    std::unique_ptr<WebServer> web_;
+    std::string web_address_;  // "http://10.0.0.60", or "" with no network
+    double web_status_at_ = -1;
+    bool rescan_wanted_ = false;
+    void start_web();
+    void update_web();  // once a frame
     ConsolePictures consoles_;
     std::thread scan_thread_;
     std::vector<View> stack_;

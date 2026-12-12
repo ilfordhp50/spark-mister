@@ -4,6 +4,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 
@@ -24,11 +25,12 @@ constexpr double kReturnPause = 0.8;
 
 const char* kTiles[4] = {"All games", "Systems", "Favorites", "Settings"};
 // Settings rows, in order.
-enum class SetRow { StartWith, Theme, BootStart, BoxArt, ScreenScraper, Controller, ResetPads, Rescan, Exit, About };
-const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Controller,
+enum class SetRow { StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Rescan, Exit, About };
+const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
                            SetRow::ResetPads, SetRow::Rescan,    SetRow::Exit,      SetRow::About};
 bool row_cycles(SetRow r) {
-    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt;
+    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt ||
+           r == SetRow::Upload;
 }
 
 // Controller setup asks for these, in this order.
@@ -82,6 +84,8 @@ int App::run() {
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
+    web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
+    if (settings_.web) start_web();
     have_cache_ = lib_.load_cache(p_.spark_dir());
     if (have_cache_)
         std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
@@ -103,6 +107,8 @@ int App::run() {
             Screen now = top().screen;
             bool busy = now == Screen::InGame || now == Screen::Launching;
             art_->set_paused(busy);  // the core may be reading the SD card
+            web_->set_busy(busy);
+            if (!busy) update_web();
             if (!busy && art_->take_changes(p_.renderer())) dirty_ = true;
         }
 
@@ -531,6 +537,14 @@ void App::handle_settings(Button b) {
                              "Put your ScreenScraper username and password in spark/screenscraper.ini "
                              "on the SD card, then press A here again.");
             break;
+        case SetRow::Upload:
+            settings_.web = !settings_.web;
+            settings_.save(p_.spark_dir());
+            if (settings_.web) start_web();
+            else web_->stop();
+            web_status_at_ = -1;
+            std::fprintf(stderr, "spark: upload page %s\n", settings_.web ? "on" : "off");
+            break;
         case SetRow::Controller:
             if (b != Button::A) return;
             open_pad_setup();
@@ -565,6 +579,51 @@ void App::handle_settings(Button b) {
             break;
     }
     dirty_ = true;
+}
+
+void App::start_web() {
+    const char* env = std::getenv("SPARK_WEB_PORT");  // tests
+    bool ok = env && *env ? web_->start(std::atoi(env)) : (web_->start(80) || web_->start(8080));
+    if (!ok) std::fprintf(stderr, "spark: upload page: can't open a port\n");
+}
+
+void App::update_web() {
+    if (web_->take_account_changed()) start_art_downloads();  // signs in again
+    if (web_->take_library_changed()) rescan_wanted_ = true;
+    if (rescan_wanted_ && !lib_.scanning()) {
+        rescan_wanted_ = false;
+        start_scan();  // applied by tick() when no game list is on screen
+    }
+    if (since(started_) - web_status_at_ < 1.0) return;
+    web_status_at_ = since(started_);
+    if (web_->running()) {
+        std::string ip = local_address();
+        web_address_ = ip.empty() ? "" : "http://" + ip + (web_->port() == 80 ? "" : ":" + std::to_string(web_->port()));
+    }
+    // What the page shows about Spark.
+    const ScreenScraper& ss = art_->screenscraper();
+    std::string ss_text;
+    switch (ss.state()) {
+        case ScreenScraper::State::NotSetUp: ss_text = "Not set up."; break;
+        case ScreenScraper::State::NoDevKey: ss_text = "Not available yet: this Spark has no ScreenScraper developer key."; break;
+        case ScreenScraper::State::Checking: ss_text = "Signing in\xE2\x80\xA6"; break;
+        case ScreenScraper::State::SignedIn: ss_text = "Signed in as " + ss.user() + (ss.detail().empty() ? "." : " \xC2\xB7 " + ss.detail() + "."); break;
+        case ScreenScraper::State::BadLogin: ss_text = "Login failed: check the username and password."; break;
+        case ScreenScraper::State::Closed: ss_text = "ScreenScraper is closed or busy right now."; break;
+        case ScreenScraper::State::Quota: ss_text = "No more lookups today."; break;
+        case ScreenScraper::State::NetError: ss_text = "Can\xE2\x80\x99t reach ScreenScraper."; break;
+    }
+    auto q = [](const std::string& s) {
+        std::string o = "\"";
+        for (unsigned char c : s) {
+            if (c == '"' || c == '\\') o += '\\';
+            if (c >= 0x20) o += char(c);
+        }
+        return o + "\"";
+    };
+    std::string user = ss.state() == ScreenScraper::State::NotSetUp ? "" : ss.user();
+    web_->set_status("{\"games\":" + std::to_string(lib_.games().size()) + ",\"screenscraper\":{\"text\":" + q(ss_text) +
+                     ",\"user\":" + q(user) + "}}");
 }
 
 void App::start_art_downloads() {
@@ -1362,6 +1421,14 @@ void App::draw_settings() {
                 }
                 break;
             }
+            case SetRow::Upload:
+                label = "Upload page";
+                value = settings_.web ? "On" : "Off";
+                if (!settings_.web) about = "Off: turn on to add games from a phone or PC.";
+                else if (!web_->running()) about = "Couldn\xE2\x80\x99t start the upload page.";
+                else if (web_address_.empty()) about = "No network: connect the MiSTer to Wi-Fi or a cable.";
+                else about = "On a phone or PC, open " + web_address_.substr(7) + " \xC2\xB7 PIN " + web_->pin();
+                break;
             case SetRow::Controller:
                 label = "Controller setup";
                 value = pad_maps_.empty() ? "Not set up" : plural(int(pad_maps_.size()), "controller", "controllers");

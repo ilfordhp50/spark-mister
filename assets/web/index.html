@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spark</title>
+<style>
+  :root {
+    --bg: #0d0f1a; --panel: #171a2b; --panel-hi: #1f2338; --line: #2a2f4a;
+    --accent: #ffb547; --text: #f2f3f8; --dim: #9aa0bd; --faint: #6b7192;
+    --ok: #7bd88f; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  header svg { width: 26px; height: 26px; }
+  header h1 { font-size: 22px; letter-spacing: .18em; margin: 0; font-weight: 800; }
+  header .meta { margin-left: auto; color: var(--dim); font-size: 14px; text-align: right; }
+  section { background: var(--panel); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  p.sub { color: var(--dim); margin: 0 0 14px; font-size: 14px; }
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 30px 16px; text-align: center;
+          color: var(--dim); cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop.over { border-color: var(--accent); background: var(--panel-hi); color: var(--text); }
+  .drop strong { color: var(--text); display: block; font-size: 17px; margin-bottom: 4px; }
+  button, .btn { background: var(--accent); color: #1a1205; border: 0; border-radius: 9px; padding: 9px 16px;
+                 font: inherit; font-weight: 700; cursor: pointer; }
+  button.ghost { background: var(--panel-hi); color: var(--text); }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text], input[type=password], select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 9px; padding: 10px 12px; font: inherit; }
+  input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  label { display: block; font-size: 14px; color: var(--dim); margin: 10px 0 4px; }
+  ul { list-style: none; margin: 14px 0 0; padding: 0; }
+  li.file { background: var(--panel-hi); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+  li.file .row { display: flex; gap: 10px; align-items: baseline; }
+  li.file .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.file .state { color: var(--dim); font-size: 14px; white-space: nowrap; }
+  li.file .state.ok { color: var(--ok); }
+  li.file .state.bad { color: var(--bad); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .ask { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .ask select { flex: 1; min-width: 180px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  td { padding: 8px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  td.state { white-space: nowrap; text-align: right; }
+  .have { color: var(--ok); }
+  .missing { color: var(--bad); }
+  .optional { color: var(--faint); }
+  small, .note { color: var(--faint); font-size: 13px; }
+  .pin { text-align: center; padding: 40px 18px; }
+  .pin input { font-size: 28px; letter-spacing: .4em; text-align: center; max-width: 220px; margin: 12px auto; display: block; }
+  .msg { margin-top: 10px; font-size: 14px; }
+  .warn { background: #3a2a10; color: var(--accent); padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; }
+  .hidden { display: none; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ffb547" d="M12 1.5c.5 5.6 2.4 8.5 9.5 10.5-7.1 2-9 4.9-9.5 10.5-.5-5.6-2.4-8.5-9.5-10.5C9.6 10 11.5 7.1 12 1.5z"/></svg>
+    <h1>SPARK</h1>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <section id="pin-box" class="pin hidden">
+    <h2>Enter the PIN</h2>
+    <p class="sub">Spark shows it on the TV, in Settings &rsaquo; Upload page.</p>
+    <input id="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="8">
+    <button id="pin-go">Continue</button>
+    <div class="msg missing" id="pin-msg"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <div id="busy" class="warn hidden">A game is running on the MiSTer. Quit it to add files.</div>
+
+    <section>
+      <h2>Add games</h2>
+      <p class="sub">Drop games or BIOS files here. Spark puts each one in the right folder,
+        and asks only when it can't tell which system a file is for.</p>
+      <div class="drop" id="drop">
+        <strong>Drop files here</strong>
+        or tap to choose them
+        <input id="files" type="file" multiple class="hidden">
+      </div>
+      <ul id="queue"></ul>
+    </section>
+
+    <section>
+      <h2>BIOS files</h2>
+      <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
+      <table id="bios"></table>
+    </section>
+
+    <section>
+      <h2>ScreenScraper account</h2>
+      <p class="sub">Optional: more box art, for games the free libretro collection doesn't have.
+        Make a free account at screenscraper.fr.</p>
+      <div id="ss-state" class="note"></div>
+      <div class="grid">
+        <div><label for="ss-user">Username</label><input id="ss-user" type="text" autocomplete="username"></div>
+        <div><label for="ss-pass">Password</label><input id="ss-pass" type="password" autocomplete="current-password"></div>
+      </div>
+      <p style="margin:14px 0 0"><button id="ss-save">Save and sign in</button></p>
+      <div class="msg" id="ss-msg"></div>
+    </section>
+
+    <p class="note" id="foot"></p>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let pin = localStorage.getItem("spark-pin") || "";
+let status = null;
+
+function api(path, opts = {}) {
+  opts.headers = Object.assign({"X-Spark-Pin": pin}, opts.headers || {});
+  return fetch(path, opts).then(async (r) => {
+    let j = {};
+    try { j = await r.json(); } catch (e) {}
+    if (r.status === 401) { showPin(j.error || "Wrong PIN"); throw new Error("pin"); }
+    if (!r.ok || j.ok === false) throw new Error(j.error || ("Error " + r.status));
+    return j;
+  });
+}
+
+function showPin(msg) {
+  $("app").classList.add("hidden");
+  $("pin-box").classList.remove("hidden");
+  $("pin-msg").textContent = pin ? (msg || "") : "";
+  $("pin").focus();
+}
+
+$("pin-go").onclick = () => { pin = $("pin").value.trim(); localStorage.setItem("spark-pin", pin); refresh(); };
+$("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pin-go").click(); });
+
+function gb(n) {
+  if (n < 0) return "";
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + " GB";
+  return Math.round(n / 1e6) + " MB";
+}
+
+function refresh() {
+  return api("/api/status").then((s) => {
+    status = s;
+    $("pin-box").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    const sp = s.spark || {};
+    $("meta").textContent = (sp.games != null ? sp.games.toLocaleString() + " games · " : "") + gb(s.free_bytes) + " free";
+    $("busy").classList.toggle("hidden", !s.busy);
+    const t = $("bios");
+    t.innerHTML = "";
+    for (const b of s.bios) {
+      const tr = document.createElement("tr");
+      const state = b.present ? '<span class="have">✓ Found</span>'
+                  : b.required ? '<span class="missing">Missing</span>' : '<span class="optional">Not there</span>';
+      tr.innerHTML = "<td><b></b><br><small></small></td><td class='state'>" + state + "</td>";
+      tr.querySelector("b").textContent = b.system + " · " + b.file;
+      tr.querySelector("small").textContent = b.folder + (b.note ? " — " + b.note : "");
+      t.appendChild(tr);
+    }
+    const ss = sp.screenscraper || {};
+    $("ss-state").textContent = ss.text || "";
+    if (ss.user && !$("ss-user").value) $("ss-user").value = ss.user;
+    $("foot").textContent = "Spark " + s.version;
+  }).catch((e) => { if (e.message !== "pin") $("meta").textContent = "Can't reach Spark: " + e.message; });
+}
+
+// ---- uploads ----
+const queue = [];
+let uploading = false;
+
+function addFiles(list) {
+  // .cue files first, so their tracks are recognized as PlayStation.
+  const files = Array.from(list).sort((a, b) => (b.name.toLowerCase().endsWith(".cue") ? 1 : 0) - (a.name.toLowerCase().endsWith(".cue") ? 1 : 0));
+  for (const f of files) {
+    const li = document.createElement("li");
+    li.className = "file";
+    li.innerHTML = '<div class="row"><span class="name"></span><span class="state">Waiting</span></div><div class="bar"><div></div></div>';
+    li.querySelector(".name").textContent = f.name;
+    $("queue").appendChild(li);
+    queue.push({file: f, li});
+  }
+  next();
+}
+
+function setState(item, text, cls) {
+  const s = item.li.querySelector(".state");
+  s.textContent = text;
+  s.className = "state" + (cls ? " " + cls : "");
+}
+
+function done(item, j) {
+  item.li.querySelector(".bar").remove();
+  setState(item, (j.replaced ? "Replaced · " : "✓ ") + j.label, "ok");
+  const n = document.createElement("small");
+  n.textContent = j.placed;
+  item.li.appendChild(n);
+}
+
+function next() {
+  if (uploading || !queue.length) { if (!uploading) refresh(); return; }
+  uploading = true;
+  const item = queue.shift();
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/upload");
+  xhr.setRequestHeader("X-Spark-Pin", pin);
+  xhr.setRequestHeader("X-Spark-Name", encodeURIComponent(item.file.name));
+  const bar = item.li.querySelector(".bar div");
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    bar.style.width = (100 * e.loaded / e.total) + "%";
+    setState(item, Math.floor(100 * e.loaded / e.total) + "%");
+  };
+  xhr.onload = () => {
+    let j = {};
+    try { j = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 401) { uploading = false; queue.unshift(item); showPin(j.error); return; }
+    if (xhr.status !== 200 || !j.ok) setState(item, j.error || ("Failed (" + xhr.status + ")"), "bad");
+    else if (j.ask) ask(item, j);
+    else done(item, j);
+    uploading = false;
+    next();
+  };
+  xhr.onerror = () => { setState(item, "Connection lost", "bad"); uploading = false; next(); };
+  setState(item, "0%");
+  xhr.send(item.file);
+}
+
+function ask(item, j) {
+  item.li.querySelector(".bar").remove();
+  setState(item, "Which system?");
+  const box = document.createElement("div");
+  box.className = "ask";
+  const sel = document.createElement("select");
+  for (const o of j.options) {
+    const opt = document.createElement("option");
+    opt.value = o.id;
+    opt.textContent = o.label;
+    sel.appendChild(opt);
+  }
+  const ok = document.createElement("button");
+  ok.textContent = "Put it there";
+  const no = document.createElement("button");
+  no.textContent = "Don't add";
+  no.className = "ghost";
+  const send = (system) => {
+    ok.disabled = no.disabled = true;
+    api("/api/place", {method: "POST", body: JSON.stringify({token: j.token, system})}).then((r) => {
+      box.remove();
+      if (system === "cancel") setState(item, "Not added");
+      else done(item, r);
+      refresh();
+    }).catch((e) => { setState(item, e.message, "bad"); box.remove(); });
+  };
+  ok.onclick = () => send(sel.value);
+  no.onclick = () => send("cancel");
+  box.append(sel, ok, no);
+  item.li.appendChild(box);
+}
+
+const drop = $("drop");
+drop.onclick = () => $("files").click();
+$("files").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+
+// ---- account ----
+$("ss-save").onclick = () => {
+  $("ss-msg").textContent = "Saving…";
+  $("ss-msg").className = "msg";
+  api("/api/screenscraper", {method: "POST", body: JSON.stringify({user: $("ss-user").value.trim(), password: $("ss-pass").value})})
+    .then(() => {
+      $("ss-pass").value = "";
+      $("ss-msg").textContent = "Saved. Spark is signing in…";
+      $("ss-msg").className = "msg have";
+      setTimeout(refresh, 4000);
+    })
+    .catch((e) => { $("ss-msg").textContent = e.message; $("ss-msg").className = "msg missing"; });
+};
+
+if (pin) refresh(); else showPin();
+setInterval(() => { if (!uploading && !$("app").classList.contains("hidden")) refresh(); }, 10000);
+</script>
+</body>
+</html>

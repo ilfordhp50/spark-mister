@@ -1,0 +1,807 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 Casey (ilfordhp50)
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "web.h"
+
+#include "library.h"
+#include "screenscraper.h"
+#include "zip.h"
+
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <random>
+#include <set>
+#include <sstream>
+
+extern const uint8_t web_index_html[];
+extern const size_t web_index_html_size;
+
+#ifndef SPARK_VERSION
+#define SPARK_VERSION "0"
+#endif
+
+namespace spark {
+
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string ext_of(const std::string& name) {
+    size_t dot = name.find_last_of('.');
+    return dot == std::string::npos ? "" : lower(name.substr(dot));
+}
+
+std::string stem_of(const std::string& name) {
+    size_t dot = name.find_last_of('.');
+    return dot == std::string::npos ? name : name.substr(0, dot);
+}
+
+bool is_dir(const std::string& p) {
+    struct stat st{};
+    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool exists(const std::string& p) {
+    struct stat st{};
+    return stat(p.c_str(), &st) == 0;
+}
+
+long long file_size(const std::string& p) {
+    struct stat st{};
+    return stat(p.c_str(), &st) == 0 ? (long long)st.st_size : -1;
+}
+
+std::vector<std::string> list_dir(const std::string& dir) {
+    std::vector<std::string> out;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d))
+            if (e->d_name[0] != '.') out.push_back(e->d_name);
+        closedir(d);
+    }
+    return out;
+}
+
+void mkdirs(const std::string& path) {
+    for (size_t p = 1; p <= path.size(); ++p)
+        if (p == path.size() || path[p] == '/') mkdir(path.substr(0, p).c_str(), 0755);
+}
+
+std::string json_str(const std::string& s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += char(c);
+        } else if (c < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", c);
+            out += b;
+        } else {
+            out += char(c);
+        }
+    }
+    return out + "\"";
+}
+
+std::string url_decode(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+            out += char(std::strtol(s.substr(i + 1, 2).c_str(), nullptr, 16));
+            i += 2;
+        } else if (s[i] == '+') {
+            out += ' ';
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+// A name that's safe as one file on the SD card's FAT file system.
+std::string safe_name(const std::string& in) {
+    std::string base = in.substr(in.find_last_of("/\\") + 1);
+    std::string out;
+    for (unsigned char c : base) {
+        if (c < 0x20 || std::strchr("<>:\"|?*", c)) out += '_';
+        else out += char(c);
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    while (!out.empty() && (out.front() == ' ' || out.front() == '.')) out.erase(0, 1);
+    if (out.size() > 200) out = out.substr(0, 200 - ext_of(out).size()) + ext_of(out);
+    return out;
+}
+
+int system_index(const std::string& id) {
+    const auto& sys = Library::systems();
+    for (size_t i = 0; i < sys.size(); ++i)
+        if (sys[i].id == id) return int(i);
+    return -1;
+}
+
+// games/<the folder this system uses on this card>, matching an existing
+// folder ignoring case, else the system's usual folder name.
+std::string games_folder(const std::string& root, const System& s) {
+    std::vector<std::string> have = list_dir(root + "/games");
+    for (const std::string& want : s.folders)
+        for (const std::string& h : have)
+            if (lower(h) == lower(want) && is_dir(root + "/games/" + h)) return "games/" + h;
+    return "games/" + (s.folders.empty() ? s.id : s.folders[0]);
+}
+
+Placement for_system(const std::string& root, const std::string& id, const std::string& name) {
+    Placement p;
+    p.name = name;
+    if (id == "mame") {
+        p.folder = "games/mame";
+        p.label = "Arcade ROM set";
+        return p;
+    }
+    if (id == "Arcade") {
+        p.folder = "_Arcade";
+        p.label = "Arcade";
+        return p;
+    }
+    int si = system_index(id);
+    if (si < 0) return p;
+    const System& s = Library::systems()[si];
+    p.folder = games_folder(root, s);
+    p.label = s.name;
+    // Spark (and its MGLs) know Atari 2600 games as .a26.
+    if (id == "Atari2600" && ext_of(name) == ".bin") p.name = stem_of(name) + ".a26";
+    return p;
+}
+
+std::vector<std::pair<std::string, std::string>> all_options() {
+    std::vector<std::pair<std::string, std::string>> o;
+    for (const System& s : Library::systems())
+        if (!s.arcade) o.emplace_back(s.id, s.name);
+    o.emplace_back("mame", "Arcade ROM set (games/mame)");
+    return o;
+}
+
+// System ids by game file extension (".bin" left out: too many systems use it).
+std::map<std::string, std::set<std::string>> ext_systems() {
+    std::map<std::string, std::set<std::string>> m;
+    for (const System& s : Library::systems())
+        for (const LoadRule& r : s.rules)
+            for (const std::string& e : r.extensions)
+                if (e != ".bin") m[e].insert(s.id);
+    return m;
+}
+
+bool cd_sync(const std::string& path) {
+    unsigned char b[12] = {};
+    std::ifstream f(path, std::ios::binary);
+    f.read(reinterpret_cast<char*>(b), 12);
+    if (f.gcount() < 12 || b[0] != 0 || b[11] != 0) return false;
+    for (int i = 1; i < 11; ++i)
+        if (b[i] != 0xFF) return false;
+    return true;
+}
+
+bool sega_header(const std::string& path) {
+    char b[4] = {};
+    std::ifstream f(path, std::ios::binary);
+    f.seekg(0x100);
+    f.read(b, 4);
+    return f.gcount() == 4 && std::memcmp(b, "SEGA", 4) == 0;
+}
+
+// Is `name` a track listed in one of the .cue files in games/<PSX folder>?
+bool listed_in_cue(const std::string& root, const std::string& name) {
+    int si = system_index("PSX");
+    if (si < 0) return false;
+    std::string dir = root + "/" + games_folder(root, Library::systems()[si]);
+    std::vector<std::string> dirs = {dir};
+    for (const std::string& e : list_dir(dir))
+        if (is_dir(dir + "/" + e)) dirs.push_back(dir + "/" + e);
+    for (const std::string& d : dirs)
+        for (const std::string& e : list_dir(d)) {
+            if (ext_of(e) != ".cue") continue;
+            std::ifstream f(d + "/" + e);
+            std::string line;
+            while (std::getline(f, line))
+                if (line.find(name) != std::string::npos) return true;
+        }
+    return false;
+}
+
+struct BiosName {
+    const char* file;
+    const char* system;  // system id
+    long long size;      // 0 = any
+    const char* save_as; // nullptr = keep the name
+};
+
+const BiosName kBios[] = {
+    {"boot.rom", "PSX", 524288, nullptr},
+    {"scph1001.bin", "PSX", 0, "boot.rom"},
+    {"scph5501.bin", "PSX", 0, "boot.rom"},
+    {"scph7001.bin", "PSX", 0, "boot.rom"},
+    {"scph101.bin", "PSX", 0, "boot.rom"},
+    {"boot.rom", "GBA", 16384, nullptr},
+    {"gba_bios.bin", "GBA", 0, "boot.rom"},
+    {"000-lo.lo", "NeoGeo", 0, nullptr},
+    {"sfix.sfix", "NeoGeo", 0, nullptr},
+    {"sm1.sm1", "NeoGeo", 0, nullptr},
+    {"sp-s2.sp1", "NeoGeo", 0, nullptr},
+    {"sp-s.sp1", "NeoGeo", 0, nullptr},
+    {"sp-u2.sp1", "NeoGeo", 0, nullptr},
+    {"sp-e.sp1", "NeoGeo", 0, nullptr},
+    {"sp-j2.sp1", "NeoGeo", 0, nullptr},
+    {"neo-epo.sp1", "NeoGeo", 0, nullptr},
+    {"vs-bios.rom", "NeoGeo", 0, nullptr},
+};
+
+bool is_neogeo_system_bios(const std::string& n) {
+    return ext_of(n) == ".sp1" || n.rfind("uni-bios", 0) == 0 || n == "vs-bios.rom" || n == "asia-s3.rom";
+}
+
+}  // namespace
+
+Placement place_as(const std::string& root, const std::string& name, const std::string& option) {
+    return for_system(root, option, name);
+}
+
+Placement place_upload(const std::string& root, const std::string& path, const std::string& name) {
+    std::string lname = lower(name), ext = ext_of(name);
+    long long size = file_size(path);
+
+    // BIOS files, by name (and size where a name is shared).
+    for (const BiosName& b : kBios) {
+        if (lname != b.file || (b.size && b.size != size)) continue;
+        Placement p = for_system(root, b.system, b.save_as ? b.save_as : lname);
+        p.label += " BIOS";
+        return p;
+    }
+    if (lname.rfind("uni-bios", 0) == 0 && ext == ".rom") {
+        Placement p = for_system(root, "NeoGeo", name);
+        p.label += " BIOS";
+        return p;
+    }
+    if (lname == "boot.rom") {
+        Placement p;
+        p.name = name;
+        p.options = {{"PSX", "PlayStation BIOS"}, {"GBA", "Game Boy Advance BIOS"}};
+        return p;
+    }
+
+    if (ext == ".mra") return for_system(root, "Arcade", name);
+
+    auto by_ext = ext_systems();
+    auto it = by_ext.find(ext);
+    if (it != by_ext.end() && it->second.size() == 1) return for_system(root, *it->second.begin(), name);
+
+    if (ext == ".bin") {
+        if (cd_sync(path) || listed_in_cue(root, name)) return for_system(root, "PSX", name);
+        if (sega_header(path)) return for_system(root, "Genesis", name);
+        Placement p;
+        p.name = name;
+        p.options = {{"SNES", "Super Nintendo"}, {"Genesis", "Genesis / Mega Drive"},
+                     {"TurboGrafx16", "TurboGrafx-16"}, {"Atari2600", "Atari 2600"}, {"PSX", "PlayStation (CD track)"}};
+        return p;
+    }
+
+    if (ext == ".zip") {
+        std::vector<std::string> inner;
+        if (zip_list(path, inner)) {
+            std::set<std::string> found;
+            bool cd = false;
+            for (const std::string& n : inner) {
+                auto e = by_ext.find(ext_of(n));
+                if (e != by_ext.end() && e->second.size() == 1) found.insert(*e->second.begin());
+                if (ext_of(n) == ".cue") cd = true;
+            }
+            if (found.size() == 1 && !cd) return for_system(root, *found.begin(), name);
+            if (found.empty()) {
+                // No game files we know inside: likely an arcade or Neo Geo ROM set.
+                Placement p;
+                p.name = name;
+                p.options = {{"mame", "Arcade ROM set (games/mame)"}, {"NeoGeo", "Neo Geo"}};
+                for (auto& o : all_options())
+                    if (o.first != "mame" && o.first != "NeoGeo") p.options.push_back(o);
+                return p;
+            }
+        }
+    }
+
+    Placement p;
+    p.name = name;
+    p.options = all_options();
+    return p;
+}
+
+std::vector<BiosCheck> check_bios(const std::string& root) {
+    std::vector<BiosCheck> out;
+    auto folder = [&](const char* id) {
+        int si = system_index(id);
+        return si < 0 ? std::string("games/") + id : games_folder(root, Library::systems()[si]);
+    };
+    auto add = [&](const char* sys, const char* file, bool required, const char* note) {
+        BiosCheck c;
+        c.system = Library::systems()[system_index(sys)].name;
+        c.file = file;
+        c.folder = folder(sys);
+        c.present = exists(root + "/" + c.folder + "/" + file);
+        c.required = required;
+        c.note = note;
+        out.push_back(c);
+    };
+    add("PSX", "boot.rom", true, "PlayStation BIOS (e.g. scph1001.bin, renamed)");
+    add("GBA", "boot.rom", false, "Optional: the core has a free BIOS built in");
+    add("NeoGeo", "000-lo.lo", true, "");
+    add("NeoGeo", "sfix.sfix", true, "");
+    add("NeoGeo", "sm1.sm1", true, "");
+    BiosCheck c;
+    c.system = "Neo Geo";
+    c.file = "System BIOS";
+    c.folder = folder("NeoGeo");
+    c.note = "sp-s2.sp1, uni-bios.rom or another .sp1";
+    for (const std::string& n : list_dir(root + "/" + c.folder))
+        if (is_neogeo_system_bios(lower(n))) c.present = true;
+    out.push_back(c);
+    return out;
+}
+
+std::string local_address() {
+    ifaddrs* list = nullptr;
+    if (getifaddrs(&list) != 0) return "";
+    std::string best;
+    int best_rank = 99;
+    for (ifaddrs* a = list; a; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || !(a->ifa_flags & 1 /*IFF_UP*/)) continue;
+        std::string name = a->ifa_name ? a->ifa_name : "";
+        if (name == "lo") continue;
+        char buf[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr, buf, sizeof buf);
+        int rank = name.rfind("eth", 0) == 0 ? 0 : name.rfind("wlan", 0) == 0 ? 1 : 2;
+        if (rank < best_rank) {
+            best_rank = rank;
+            best = buf;
+        }
+    }
+    freeifaddrs(list);
+    return best;
+}
+
+// ---- server ---------------------------------------------------------------
+
+WebServer::WebServer(std::string root, std::string spark_dir)
+    : root_(std::move(root)), spark_dir_(std::move(spark_dir)), upload_dir_(spark_dir_ + "/uploads") {
+    load_pin();
+}
+
+WebServer::~WebServer() { stop(); }
+
+void WebServer::load_pin() {
+    std::string path = spark_dir_ + "/web.ini";
+    std::ifstream f(path);
+    std::string line;
+    while (std::getline(f, line))
+        if (line.rfind("pin=", 0) == 0) pin_ = line.substr(4);
+    while (!pin_.empty() && std::isspace(static_cast<unsigned char>(pin_.back()))) pin_.pop_back();
+    if (pin_.size() >= 4) return;
+    std::random_device rd;
+    pin_ = std::to_string(1000 + rd() % 9000);
+    std::ofstream(path) << "# PIN for Spark's upload page. Delete this file for a new one.\npin=" << pin_ << "\n";
+}
+
+bool WebServer::start(int port) {
+    stop();
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(uint16_t(port));
+    if (bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(fd, 8) != 0) {
+        close(fd);
+        return false;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    // Leftovers of uploads cut off last time.
+    for (const std::string& n : list_dir(upload_dir_)) std::remove((upload_dir_ + "/" + n).c_str());
+    listen_fd_ = fd;
+    port_ = port;
+    stop_ = false;
+    thread_ = std::thread([this] { accept_loop(); });
+    std::fprintf(stderr, "spark: upload page on port %d\n", port);
+    return true;
+}
+
+void WebServer::stop() {
+    if (listen_fd_ < 0) return;
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+    close(listen_fd_);
+    listen_fd_ = -1;
+    std::unique_lock<std::mutex> l(mu_);
+    conn_cv_.wait_for(l, std::chrono::seconds(5), [&] { return connections_ == 0; });
+}
+
+void WebServer::set_status(const std::string& json) {
+    std::lock_guard<std::mutex> l(mu_);
+    status_ = json;
+}
+
+std::string WebServer::last_added() const {
+    std::lock_guard<std::mutex> l(mu_);
+    return last_added_;
+}
+
+void WebServer::accept_loop() {
+    while (!stop_) {
+        pollfd p{listen_fd_, POLLIN, 0};
+        if (poll(&p, 1, 300) <= 0) continue;
+        int fd = accept(listen_fd_, nullptr, nullptr);
+        if (fd < 0) continue;
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        if (connections_ >= 8) {
+            close(fd);
+            continue;
+        }
+        ++connections_;
+        std::thread([this, fd] {
+            serve(fd);
+            close(fd);
+            std::lock_guard<std::mutex> l(mu_);
+            --connections_;
+            conn_cv_.notify_all();
+        }).detach();
+    }
+}
+
+namespace {
+
+void send_all(int fd, const std::string& s) {
+    size_t off = 0;
+    while (off < s.size()) {
+        ssize_t n = send(fd, s.data() + off, s.size() - off, MSG_NOSIGNAL);
+        if (n <= 0) return;
+        off += size_t(n);
+    }
+}
+
+void reply(int fd, int code, const std::string& body, const char* type = "application/json") {
+    const char* text = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized"
+                     : code == 404 ? "Not Found" : code == 413 ? "Payload Too Large" : code == 429 ? "Too Many Requests"
+                     : code == 503 ? "Service Unavailable" : code == 507 ? "Insufficient Storage" : "Error";
+    std::string h = "HTTP/1.1 " + std::to_string(code) + " " + text + "\r\nContent-Type: " + type +
+                    "\r\nContent-Length: " + std::to_string(body.size()) +
+                    "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    send_all(fd, h + body);
+}
+
+void reply_error(int fd, int code, const std::string& message) {
+    reply(fd, code, "{\"ok\":false,\"error\":" + json_str(message) + "}");
+}
+
+long long now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+}  // namespace
+
+bool WebServer::read_request(int fd, Request& r, std::string& rest) {
+    std::string buf;
+    char chunk[4096];
+    size_t end;
+    while ((end = buf.find("\r\n\r\n")) == std::string::npos) {
+        if (buf.size() > 16384) return false;
+        ssize_t n = recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) return false;
+        buf.append(chunk, size_t(n));
+    }
+    rest = buf.substr(end + 4);
+    std::istringstream in(buf.substr(0, end));
+    std::string line, target, version;
+    std::getline(in, line);
+    std::istringstream first(line);
+    first >> r.method >> target >> version;
+    size_t q = target.find('?');
+    r.path = target.substr(0, q);
+    r.query = q == std::string::npos ? "" : target.substr(q + 1);
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t c = line.find(':');
+        if (c == std::string::npos) continue;
+        std::string v = line.substr(c + 1);
+        while (!v.empty() && v.front() == ' ') v.erase(0, 1);
+        r.headers[lower(line.substr(0, c))] = v;
+    }
+    auto cl = r.headers.find("content-length");
+    r.length = cl == r.headers.end() ? 0 : std::atoll(cl->second.c_str());
+    return !r.method.empty();
+}
+
+void WebServer::serve(int fd) {
+    timeval tv{30, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    Request r;
+    std::string rest;
+    if (!read_request(fd, r, rest)) return;
+
+    if (r.method == "GET" && (r.path == "/" || r.path == "/index.html")) {
+        reply(fd, 200, std::string(reinterpret_cast<const char*>(web_index_html), web_index_html_size),
+              "text/html; charset=utf-8");
+        return;
+    }
+    if (r.path.rfind("/api/", 0) != 0) {
+        reply_error(fd, 404, "Not found");
+        return;
+    }
+
+    // The PIN, from a header (or ?pin= for a quick test in a browser).
+    std::string pin;
+    auto h = r.headers.find("x-spark-pin");
+    if (h != r.headers.end()) pin = h->second;
+    else if (r.query.rfind("pin=", 0) == 0) pin = url_decode(r.query.substr(4));
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (now_ms() < locked_until_) {
+            reply_error(fd, 429, "Too many wrong PINs. Wait a minute and try again.");
+            return;
+        }
+        if (pin != pin_) {
+            if (++bad_pins_ >= 10) {
+                bad_pins_ = 0;
+                locked_until_ = now_ms() + 60000;
+            }
+            reply_error(fd, 401, "Wrong PIN. Spark shows it in Settings > Upload page.");
+            return;
+        }
+        bad_pins_ = 0;
+    }
+
+    if (r.method == "GET" && r.path == "/api/status") {
+        reply(fd, 200, status_json());
+        return;
+    }
+    if (r.method == "POST" && r.path == "/api/upload") {
+        handle_upload(fd, r, rest);
+        return;
+    }
+    // Small JSON bodies.
+    if (r.length > 65536) {
+        reply_error(fd, 413, "Too big");
+        return;
+    }
+    std::string body = rest;
+    char chunk[4096];
+    while ((long long)body.size() < r.length) {
+        ssize_t n = recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) return;
+        body.append(chunk, size_t(n));
+    }
+    if (r.method == "POST" && r.path == "/api/place") handle_place(fd, body);
+    else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
+    else reply_error(fd, 404, "Not found");
+}
+
+std::string WebServer::status_json() const {
+    struct statvfs vs{};
+    long long free_bytes = statvfs(root_.c_str(), &vs) == 0 ? (long long)vs.f_bavail * (long long)vs.f_frsize : -1;
+    std::string bios = "[";
+    for (const BiosCheck& b : check_bios(root_)) {
+        if (bios.size() > 1) bios += ",";
+        bios += "{\"system\":" + json_str(b.system) + ",\"file\":" + json_str(b.file) +
+                ",\"folder\":" + json_str(b.folder) + ",\"note\":" + json_str(b.note) +
+                ",\"present\":" + (b.present ? "true" : "false") + ",\"required\":" + (b.required ? "true" : "false") +
+                "}";
+    }
+    bios += "]";
+    std::lock_guard<std::mutex> l(mu_);
+    return std::string("{\"ok\":true,\"version\":\"" SPARK_VERSION "\",\"free_bytes\":") + std::to_string(free_bytes) +
+           ",\"busy\":" + (busy_ ? "true" : "false") + ",\"bios\":" + bios + ",\"spark\":" + status_ + "}";
+}
+
+void WebServer::handle_upload(int fd, const Request& r, std::string& rest) {
+    auto h = r.headers.find("x-spark-name");
+    std::string name = safe_name(url_decode(h == r.headers.end() ? "" : h->second));
+    if (name.empty() || r.length <= 0) {
+        reply_error(fd, 400, "No file name or file is empty");
+        return;
+    }
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    struct statvfs vs{};
+    if (statvfs(root_.c_str(), &vs) == 0 &&
+        (long long)vs.f_bavail * (long long)vs.f_frsize < r.length + 16LL * 1024 * 1024) {
+        reply_error(fd, 507, "Not enough space on the SD card");
+        return;
+    }
+    mkdirs(upload_dir_);
+    std::string token;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        token = std::to_string(next_token_++);
+    }
+    std::string tmp = upload_dir_ + "/" + token + ".part";
+    int out = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out < 0) {
+        reply_error(fd, 500, "Can't write to the SD card");
+        return;
+    }
+    long long got = 0;
+    bool ok = true;
+    auto write_all = [&](const char* p, size_t n) {
+        while (n) {
+            ssize_t w = write(out, p, n);
+            if (w <= 0) return false;
+            p += w;
+            n -= size_t(w);
+        }
+        return true;
+    };
+    if (!rest.empty()) {
+        size_t n = size_t(std::min<long long>((long long)rest.size(), r.length));
+        ok = write_all(rest.data(), n);
+        got = (long long)n;
+    }
+    std::vector<char> buf(256 * 1024);
+    while (ok && got < r.length && !stop_) {
+        ssize_t n = recv(fd, buf.data(), size_t(std::min<long long>((long long)buf.size(), r.length - got)), 0);
+        if (n <= 0) {
+            ok = false;
+            break;
+        }
+        ok = write_all(buf.data(), size_t(n));
+        got += n;
+    }
+    fsync(out);
+    close(out);
+    if (!ok || got != r.length) {
+        std::remove(tmp.c_str());
+        std::fprintf(stderr, "spark: upload of %s cut off (%lld of %lld bytes)\n", name.c_str(), got, r.length);
+        if (got == r.length) reply_error(fd, 500, "Couldn't save it on the SD card");
+        return;
+    }
+
+    Placement p = place_upload(root_, tmp, name);
+    if (p.folder.empty()) {
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            pending_[token] = name;
+        }
+        std::string opts = "[";
+        for (auto& o : p.options) {
+            if (opts.size() > 1) opts += ",";
+            opts += "{\"id\":" + json_str(o.first) + ",\"label\":" + json_str(o.second) + "}";
+        }
+        opts += "]";
+        reply(fd, 200, "{\"ok\":true,\"ask\":true,\"token\":" + json_str(token) + ",\"options\":" + opts + "}");
+        return;
+    }
+    std::string dir = root_ + "/" + p.folder;
+    mkdirs(dir);
+    std::string dest = dir + "/" + p.name;
+    bool replaced = exists(dest);
+    if (std::rename(tmp.c_str(), dest.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        reply_error(fd, 500, "Couldn't move it into " + p.folder);
+        return;
+    }
+    std::fprintf(stderr, "spark: upload: %s -> %s\n", name.c_str(), (p.folder + "/" + p.name).c_str());
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        last_added_ = p.name;
+    }
+    ++added_;
+    library_changed_ = true;
+    reply(fd, 200, "{\"ok\":true,\"placed\":" + json_str(p.folder + "/" + p.name) + ",\"label\":" + json_str(p.label) +
+                       ",\"replaced\":" + (replaced ? "true" : "false") + "}");
+}
+
+void WebServer::handle_place(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string token = j["token"].text(), option = j["system"].text(), name;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = pending_.find(token);
+        if (it == pending_.end()) {
+            reply_error(fd, 404, "That upload is gone. Upload the file again.");
+            return;
+        }
+        name = it->second;
+        if (option != "cancel") pending_.erase(it);
+    }
+    std::string tmp = upload_dir_ + "/" + token + ".part";
+    if (option == "cancel") {
+        std::lock_guard<std::mutex> l(mu_);
+        pending_.erase(token);
+        std::remove(tmp.c_str());
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
+    Placement p = place_as(root_, name, option);
+    if (p.folder.empty()) {
+        std::remove(tmp.c_str());
+        reply_error(fd, 400, "Unknown system");
+        return;
+    }
+    std::string dir = root_ + "/" + p.folder;
+    mkdirs(dir);
+    std::string dest = dir + "/" + p.name;
+    bool replaced = exists(dest);
+    if (std::rename(tmp.c_str(), dest.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        reply_error(fd, 500, "Couldn't move it into " + p.folder);
+        return;
+    }
+    std::fprintf(stderr, "spark: upload: %s -> %s (chosen)\n", name.c_str(), (p.folder + "/" + p.name).c_str());
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        last_added_ = p.name;
+    }
+    ++added_;
+    library_changed_ = true;
+    reply(fd, 200, "{\"ok\":true,\"placed\":" + json_str(p.folder + "/" + p.name) + ",\"label\":" + json_str(p.label) +
+                       ",\"replaced\":" + (replaced ? "true" : "false") + "}");
+}
+
+void WebServer::handle_account(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string user = j["user"].text(), password = j["password"].text();
+    for (const std::string* s : {&user, &password})
+        if (s->find_first_of("\r\n") != std::string::npos) {
+            reply_error(fd, 400, "No line breaks, please");
+            return;
+        }
+    // Keep any developer key lines; replace the account.
+    std::string path = spark_dir_ + "/screenscraper.ini", keep;
+    {
+        std::ifstream f(path);
+        std::string line;
+        while (std::getline(f, line))
+            if (line.rfind("devid", 0) == 0 || line.rfind("devpassword", 0) == 0) keep += line + "\n";
+    }
+    std::ofstream out(path, std::ios::trunc);
+    out << "# ScreenScraper account, for box art the libretro collection doesn't have.\n"
+           "# Set from Spark's upload page.\n"
+        << "user=" << user << "\npassword=" << password << "\n" << keep;
+    out.close();
+    if (!out) {
+        reply_error(fd, 500, "Couldn't save it on the SD card");
+        return;
+    }
+    std::fprintf(stderr, "spark: upload page: ScreenScraper account set (%s)\n", user.empty() ? "removed" : user.c_str());
+    account_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+}  // namespace spark

@@ -47,6 +47,8 @@ void Settings::load(const std::string& spark_dir) {
             theme = v;
         } else if (k == "box_art") {
             box_art = v != "0" && v != "off";
+        } else if (k == "web") {
+            web = v != "0" && v != "off";
         } else {
             extra_ += line + "\n";
         }
@@ -59,6 +61,7 @@ void Settings::save(const std::string& spark_dir) const {
     s << "start_with=" << start_with << "\n"
       << "theme=" << theme << "\n"
       << "box_art=" << (box_art ? 1 : 0) << "\n"
+      << "web=" << (web ? 1 : 0) << "\n"
       << extra_;
     write_atomic(spark_dir + "/settings.ini", s.str());
 }
