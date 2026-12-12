@@ -61,7 +61,14 @@ constexpr int kParkVt = 3;     // switched to first, so the move to tty1 proves 
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
-// Start-up steps go to stderr (/tmp/spark.log) with seconds since start, so a
+// The log is on the SD card, and people switch the MiSTer off to read it on a
+// PC: push each line all the way to the card.
+void flush_log() {
+    std::fflush(stderr);
+    fsync(fileno(stderr));
+}
+
+// Start-up steps go to stderr (spark/spark.log on the SD card) with seconds since start, so a
 // hang shows where it stopped.
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void log(const char* fmt, ...) {
@@ -73,7 +80,7 @@ void log(const char* fmt, ...) {
     std::vfprintf(stderr, fmt, ap);
     va_end(ap);
     std::fputc('\n', stderr);
-    std::fflush(stderr);
+    flush_log();
 }
 
 std::string read_line(const char* path) {
@@ -98,6 +105,7 @@ bool send_main_command(const std::string& cmd) {
     bool ok = write(fd, line.data(), line.size()) == ssize_t(line.size());
     close(fd);
     std::fprintf(stderr, "spark: -> Main: %s%s\n", cmd.c_str(), ok ? "" : " (write failed)");
+    flush_log();
     return ok;
 }
 
@@ -238,6 +246,7 @@ public:
                 if (ev[i].value == 1)
                     std::fprintf(stderr, "spark: key %d from \"%s\" -> %s\n", ev[i].code,
                                  names_[it->first].c_str(), b == Button::None ? "ignored" : "used");
+                if (ev[i].value == 1) flush_log();
                 if (b != Button::None) out.push_back({b, ev[i].value != 0, ev[i].value == 2});
             }
             ++it;

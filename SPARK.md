@@ -30,7 +30,7 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 - Later: a ready-to-flash `.img` (Ms. Fusion + Spark), built by a GitHub Action.
 - Built-in "Uninstall Spark" option.
 - Rough size: app ~3 MB (static SDL2 build), game fingerprint DB 20–50 MB, box art ~15–25 KB per cover at 480p.
-- Current install layout: `/media/fat/spark/` (spark, spark_boot.sh, licenses), `/media/fat/Scripts/spark.sh` (run now), `/media/fat/Scripts/spark_autostart.sh` (toggles a line in `/media/fat/linux/user-startup.sh`). Log: `/tmp/spark.log`.
+- Current install layout: `/media/fat/spark/` (spark, spark_boot.sh, licenses), `/media/fat/Scripts/spark.sh` (run now), `/media/fat/Scripts/spark_autostart.sh` (toggles a line in `/media/fat/linux/user-startup.sh`). Log: `/media/fat/spark/spark.log` (previous run: `spark.log.old`), on the card so it can be read on a PC.
 
 ## Stages
 1. **Minimum version:** boot into Spark, 480p home screen (Continue playing row + All games / Systems / Favorites / Settings), game list per system from `/media/fat/games/<SYSTEM>`, launch a game with A, safe mode, loading screen.

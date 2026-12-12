@@ -26,7 +26,7 @@ Try it:      F12 > Scripts > spark
 At boot:     F12 > Scripts > spark_autostart (run again to turn off)
 Skip once:   press B while the Spark logo shows
 Safe mode:   put a file named safe_mode in this folder
-Log:         /tmp/spark.log
+Log:         spark.log in this folder (spark.log.old = the run before)
 TXT
 chmod +x "$STAGE/spark/spark" "$STAGE/spark/spark_boot.sh" "$STAGE/Scripts/"*.sh
 
