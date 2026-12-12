@@ -304,6 +304,10 @@ public:
 
     HostState host_state() override {
         std::string core = read_line(kCoreName);
+        if (core != last_core_) {
+            log("running core: \"%s\"", core.c_str());
+            last_core_ = core;
+        }
         if (core.empty()) return HostState::Unknown;
         return core == "MENU" ? HostState::Menu : HostState::Game;
     }
@@ -316,6 +320,7 @@ public:
     }
 
     void exit_to_mister_menu() override {
+        log("leaving for the MiSTer menu; Spark closes");
         release_screen();
         // Started from the Scripts menu: just end, and Main shows its usual
         // "Press any key to continue". Otherwise F12 hands the screen back to
@@ -447,6 +452,7 @@ private:
     }
 
     void hidden() override {
+        log("hidden; waiting in the background for a game to start");
         release_screen();
         raw_presses_.clear();
     }
@@ -527,6 +533,7 @@ private:
     int uinput_ = -1;
     int self_fd_ = -1;  // read side of our own virtual keyboard
     int vt_ = -1;
+    std::string last_core_;
     std::chrono::steady_clock::time_point claimed_at_{};
     bool script_session_ = false;
     int fb_fd_ = -1, mem_fd_ = -1;
