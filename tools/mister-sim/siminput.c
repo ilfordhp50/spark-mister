@@ -7,6 +7,7 @@
 //   key N       tap keyboard key N (linux/input-event-codes.h)
 //   pad N       tap gamepad button N (BTN_SOUTH = 304, BTN_EAST = 305, BTN_MODE = 316)
 //   hat X Y     D-pad: -1/0/1 for each axis, held then centred
+//   abs N V     move gamepad axis N to V (sticks 0..255, 128 = centre)
 //   down/up key|pad N   press or release only
 // Usage: siminput FIFO
 #include <fcntl.h>
@@ -77,7 +78,9 @@ int main(int argc, char** argv) {
         while (fgets(line, sizeof line, f)) {
             char what[16] = "", dev[16] = "";
             int a = 0, b = 0;
-            if (sscanf(line, "hat %d %d", &a, &b) == 2) {
+            if (sscanf(line, "abs %d %d", &a, &b) == 2) {
+                emit(pad, EV_ABS, a, b); syn(pad);
+            } else if (sscanf(line, "hat %d %d", &a, &b) == 2) {
                 emit(pad, EV_ABS, ABS_HAT0X, a); emit(pad, EV_ABS, ABS_HAT0Y, b); syn(pad);
                 usleep(120000);
                 emit(pad, EV_ABS, ABS_HAT0X, 0); emit(pad, EV_ABS, ABS_HAT0Y, 0); syn(pad);

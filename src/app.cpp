@@ -870,6 +870,7 @@ void App::draw_art(const Game& g, int x, int y, int w, int h) {
 void App::open_pad_setup() {
     pad_id_.clear();
     pad_sticks_ = true;
+    pad_stick_ = {};
     pad_name_.clear();
     pad_map_.clear();
     pad_step_ = 0;
@@ -909,6 +910,13 @@ void App::pad_setup_save() {
 
 void App::pad_setup_tick() {
     for (const PadInput& in : p_.take_pad_inputs()) pad_setup_input(in);
+    if (!pad_id_.empty()) {
+        PadSticks st = p_.pad_sticks(pad_id_);
+        if (st != pad_stick_) {
+            pad_stick_ = st;
+            dirty_ = true;
+        }
+    }
     // Held long enough: skip this step, or start over.
     if (pad_held_ >= 0 && !pad_held_used_ && since(pad_held_since_) >= kPadSkipHold) {
         pad_held_used_ = true;
@@ -1098,9 +1106,16 @@ void App::draw_pad_setup() {
         g_->text("SELECT", Font::Semi, 9, ox + 173, oy + 143, theme::text_faint, Align::Center);
         g_->text("START", Font::Semi, 9, ox + 217, oy + 143, theme::text_dim, Align::Center);
         g_->spark_icon(ox + 195, oy + 106, 20, theme::text_faint);
-        for (int cx : {150, 240}) {
-            disc(cx, 206, 24, well);
-            disc(cx, 206, 15, todo);
+        // The sticks follow the real ones; a moved or clicked stick lights up.
+        const PadSticks& st = pad_stick_;
+        struct S { int cx; float x, y; bool click; } sticks[2] = {{150, st.lx, st.ly, st.l3}, {240, st.rx, st.ry, st.r3}};
+        for (const S& s : sticks) {
+            disc(s.cx, 206, 24, well);
+            int dx = int(std::lround(s.x * 8)), dy = int(std::lround(s.y * 8));
+            bool active = s.click || dx || dy;
+            if (s.click) disc(s.cx + dx, 206 + dy, 18, white);
+            disc(s.cx + dx, 206 + dy, 15, s.click ? theme::accent : active ? green : todo);
+            disc(s.cx + dx, 206 + dy, 9, mix(s.click ? theme::accent : active ? green : todo, theme::bg, 0.25));
         }
     } else {
         // ---- Retro pad ----
@@ -1160,7 +1175,7 @@ void App::draw_pad_setup() {
                  Font::Body, 14, y, theme::text_faint);
     } else {
         y = wrap("All buttons set", Font::Heavy, 26, y, green) + 8;
-        y = wrap(mapped(Button::Start) ? "Press anything and it lights up. Start saves; hold B to start over."
+        y = wrap(mapped(Button::Start) ? "Press anything or move a stick and it lights up. Start saves; hold B to start over."
                                        : "Press anything and it lights up. Keyboard Enter saves.",
                  Font::Body, 14, y, theme::text_dim);
     }

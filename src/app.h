@@ -157,6 +157,7 @@ private:
     bool pad_held_used_ = false;
     Clock::time_point pad_held_since_;
     std::vector<int> pad_lit_;  // inputs held while trying it out
+    PadSticks pad_stick_;       // where the controller's sticks are, as drawn
     std::string pad_note_;      // "That's already A" etc.
     bool pad_sticks_ = true;           // draw the modern pad (else the retro one)
     SDL_Texture* pad_body_ = nullptr;  // the controller drawing's outline

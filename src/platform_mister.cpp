@@ -44,6 +44,7 @@
 #include <cstdarg>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -265,6 +266,11 @@ public:
                     continue;
                 }
                 if (from_main && (capture_ || raw_mode())) continue;
+                // Main doesn't turn the right stick into keys: Spark reads it.
+                if (dev.pad && ev[i].type == EV_ABS && right_stick_axis(dev, ev[i].code)) {
+                    pad_event(dev, ev[i], out);
+                    continue;
+                }
                 if (ev[i].type != EV_KEY) continue;
                 double t = double(ev[i].input_event_sec) + ev[i].input_event_usec / 1e6;
                 if (ev[i].value == 1) {
@@ -337,6 +343,12 @@ public:
         held_.clear();
         for (auto& kv : devices_) kv.second.axis_dir.clear();
         log("controller setup %s", on ? "started" : "ended");
+    }
+
+    PadSticks pad_sticks(const std::string& pad) override {
+        for (const auto& kv : devices_)
+            if (kv.second.pad && kv.second.id == pad) return kv.second.stick;
+        return {};
     }
 
     std::string take_pad_reset() override {
@@ -588,6 +600,7 @@ private:
         bool sticks = false;               // has a right stick
         std::map<int, int> axis_dir;       // axis -> -1/0/1, last reported
         bool select_down = false, start_down = false;
+        PadSticks stick;                   // where the sticks are, for the setup drawing
         double combo_since = 0;            // Select + Start both held since (0: not held, -1: used)
     };
 
@@ -625,7 +638,37 @@ private:
     }
 
     // One raw input from a controller: a key, or an axis crossing half way.
+    // The right stick: RX/RY on Xbox-style pads, Z/RZ (resting in the
+    // middle) on D-input pads.
+    static bool right_stick_axis(const Device& dev, int code) {
+        return code == ABS_RX || code == ABS_RY || dev.stick_axes.count(code) > 0;
+    }
+    static bool right_stick_vertical(const Device& dev, int code) {
+        return code == ABS_RY || (code == ABS_RZ && dev.stick_axes.count(ABS_RZ));
+    }
+
+    // Keep the stick positions and clicks for the setup drawing.
+    static void track_stick(Device& dev, const input_event& e) {
+        if (e.type == EV_KEY && (e.code == BTN_THUMBL || e.code == BTN_THUMBR) && e.value != 2) {
+            (e.code == BTN_THUMBL ? dev.stick.l3 : dev.stick.r3) = e.value != 0;
+            return;
+        }
+        if (e.type != EV_ABS) return;
+        float* f = nullptr;
+        if (e.code == ABS_X) f = &dev.stick.lx;
+        else if (e.code == ABS_Y) f = &dev.stick.ly;
+        else if (right_stick_axis(dev, e.code)) f = right_stick_vertical(dev, e.code) ? &dev.stick.ry : &dev.stick.rx;
+        auto a = dev.abs.find(e.code);
+        if (!f || a == dev.abs.end() || a->second.maximum <= a->second.minimum) return;
+        float half = (a->second.maximum - a->second.minimum) / 2.0f;
+        float v = (e.value - (a->second.minimum + half)) / half;
+        if (std::fabs(v) < 0.15f) v = 0;  // dead zone
+        // Steps of a tenth, so tiny jitter doesn't redraw the screen.
+        *f = std::max(-1.0f, std::min(1.0f, std::round(v * 10) / 10));
+    }
+
     void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
+        track_stick(dev, e);
         // The emergency reset reads the physical Select and Start, whatever
         // the saved layout says they are.
         if (e.type == EV_KEY && (e.code == BTN_SELECT || e.code == BTN_START) && e.value != 2) {
@@ -637,7 +680,9 @@ private:
             }
         }
         auto emit = [&](int code, bool down) {
+            const bool rstick = code >= kPadAxis && right_stick_axis(dev, (code - kPadAxis) / 2);
             if (capture_) {
+                if (rstick) return;  // only drawn, never asked for
                 pad_queue_.push_back({dev.id, dev.name, code, down, dev.sticks});
                 if (down) std::fprintf(stderr, "spark: setup: %s input %d\n", dev.id.c_str(), code);
                 return;
@@ -650,6 +695,9 @@ private:
             } else {
                 b = default_button(code);
             }
+            // The right stick, up or down: a page up or down (L1/R1).
+            if (b == Button::None && rstick && right_stick_vertical(dev, (code - kPadAxis) / 2))
+                b = (code & 1) ? Button::R : Button::L;
             if (b == Button::None) return;
             out.push_back({b, down, false});
             if (down) {
