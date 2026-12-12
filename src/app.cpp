@@ -54,6 +54,7 @@ int App::run() {
     }
 
     lib_.load_recent(p_.spark_dir());
+    lib_.load_favorites(p_.spark_dir());
     have_cache_ = lib_.load_cache(p_.spark_dir());
     if (have_cache_)
         std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
@@ -123,6 +124,36 @@ void App::open_games(int system) {
     push(v);
 }
 
+void App::open_favorites() {
+    View v{Screen::Games};
+    v.system = kFavoritesList;
+    v.items = lib_.favorites();
+    if (v.items.empty()) {
+        show_message("No favorites yet", "Press X on any game in a list to add it here.\nPress X again to remove it.");
+        return;
+    }
+    push(v);
+}
+
+void App::toggle_favorite() {
+    View& v = top();
+    if (v.screen != Screen::Games || v.items.empty()) return;
+    const Game& g = lib_.games()[v.items[v.sel]];
+    bool now = lib_.toggle_favorite(g, p_.spark_dir());
+    std::fprintf(stderr, "spark: %s %s\n", now ? "favorite:" : "no longer a favorite:", g.title.c_str());
+    if (!now && v.system == kFavoritesList) {
+        // Gone from the Favorites list straight away.
+        v.items.erase(v.items.begin() + v.sel);
+        if (v.items.empty()) {
+            pop();
+            return;
+        }
+        v.sel = std::min(v.sel, int(v.items.size()) - 1);
+        v.top = std::max(0, std::min(v.top, int(v.items.size()) - kListRows));
+    }
+    dirty_ = true;
+}
+
 void App::open_systems() {
     View v{Screen::Systems};
     for (int i = 0; i < int(Library::systems().size()); ++i)
@@ -179,7 +210,7 @@ void App::tick() {
     // (lists hold indexes into games()).
     Screen s = v.screen;
     if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings ||
-                             s == Screen::Message || s == Screen::Favorites)) {
+                             s == Screen::Message)) {
         bool first = !scan_logged_;
         bool changed = lib_.apply_scan();
         if (first) {
@@ -291,7 +322,6 @@ void App::handle(Button b) {
         case Screen::Systems:
         case Screen::Games: handle_list(b); break;
         case Screen::Settings: handle_settings(b); break;
-        case Screen::Favorites:
         case Screen::Message:
             if (b == Button::A || b == Button::B) pop();
             break;
@@ -327,7 +357,7 @@ void App::handle_home(Button b) {
             switch (home_tile_) {
                 case 0: open_games(-1); break;
                 case 1: open_systems(); break;
-                case 2: push(View{Screen::Favorites}); break;
+                case 2: open_favorites(); break;
                 case 3: push(View{Screen::Settings}); break;
             }
             break;
@@ -346,6 +376,10 @@ void App::handle_list(Button b) {
         case Button::Right:
         case Button::R: v.sel = std::min(n - 1, v.sel + kListRows); break;
         case Button::B: pop(); return;
+        case Button::X:
+        case Button::Y:  // pads differ in which top button Main sends as Space or Tab
+            if (v.screen == Screen::Games) toggle_favorite();
+            return;
         case Button::A:
             if (v.screen == Screen::Systems) open_games(v.items[v.sel]);
             else launch(v.items[v.sel]);
@@ -393,10 +427,6 @@ void App::draw() {
         case Screen::Games: draw_list(); break;
         case Screen::Settings: draw_settings(); break;
         case Screen::Message: draw_message(); break;
-        case Screen::Favorites:
-            draw_center_status("FAVORITES", "Coming soon", "Press X on a game to favorite it (next update).");
-            draw_help({{"B", "Back"}});
-            break;
         case Screen::Launching:
         case Screen::InGame: {
             if (launching_game_ < 0) break;
@@ -499,6 +529,7 @@ void App::draw_home() {
             for (int s = 0; s < int(Library::systems().size()); ++s) n += lib_.count_for(s) > 0;
             right = std::to_string(n);
         }
+        if (i == 2 && lib_.favorite_count() > 0) right = std::to_string(lib_.favorite_count());
         if (!right.empty())
             g_->text(right, Font::Semi, 17, x + tw - 18, y + (th - g_->line_height(Font::Semi, 17)) / 2,
                      theme::text_faint, Align::Right);
@@ -512,7 +543,10 @@ void App::draw_list() {
     View& v = top();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
-    std::string title = sys_list ? "Systems" : (v.system < 0 ? "All games" : systems[v.system].name);
+    std::string title = sys_list                       ? "Systems"
+                        : v.system == kFavoritesList ? "Favorites"
+                        : v.system < 0               ? "All games"
+                                                     : systems[v.system].name;
     draw_header(title, sys_list ? plural(int(v.items.size()), "system", "systems")
                                 : plural(int(v.items.size()), "game", "games"));
 
@@ -543,11 +577,20 @@ void App::draw_list() {
                          y + 9 + (20 - g_->line_height(Font::Heavy, 14)) / 2, theme::bg, Align::Center);
                 right_edge -= bw + 12;
             }
+            // Favorites get a small spark after the title (not in the Favorites list itself).
+            bool star = v.system != kFavoritesList && lib_.is_favorite(gm);
+            int title_max = right_edge - 38 - (star ? 26 : 0);
             int w = g_->text(gm.title, Font::Semi, 19, 38, ty, sel ? theme::text : theme::text_dim, Align::Left,
-                             right_edge - 38);
-            if (!gm.tags.empty() && 38 + w + 10 < right_edge - 40)
-                g_->text(gm.tags, Font::Body, 16, 38 + w + 10, ty + 2, theme::text_faint, Align::Left,
-                         right_edge - (38 + w + 10));
+                             title_max);
+            int x = 38 + w;
+            if (star) {
+                g_->spark_icon(x + 13, y + (kRowH - 4) / 2, 16, theme::accent);
+                x += 26;
+            } else {
+                x += 10;
+            }
+            if (!gm.tags.empty() && x < right_edge - 40)
+                g_->text(gm.tags, Font::Body, 16, x, ty + 2, theme::text_faint, Align::Left, right_edge - x);
         }
     }
 
@@ -562,7 +605,10 @@ void App::draw_list() {
     }
 
     if (sys_list) draw_help({{"A", "Open"}, {"B", "Back"}});
-    else draw_help({{"A", "Play"}, {"B", "Back"}, {"R", "Page"}});
+    else {
+        bool fav = !v.items.empty() && lib_.is_favorite(lib_.games()[v.items[v.sel]]);
+        draw_help({{"A", "Play"}, {"B", "Back"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"R", "Page"}});
+    }
 }
 
 void App::draw_settings() {

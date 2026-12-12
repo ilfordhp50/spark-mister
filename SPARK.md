@@ -37,6 +37,9 @@ Design principle (from Hans / 1FPGA): an appliance. Turn it on, press A, you're 
 2. **Basics:** favorites, box art, themes, settings, controller setup, startup options.
 3. **Extras, one at a time:** 1Retro, web upload page, RetroAchievements, setup wizard, and the rest of the list.
 
+### Stage 2 status (Dec 2026)
+- Favorites: X (or Y: Main sends a pad's top button as Tab on some pads) on a game toggles it; a small spark marks it in lists; Favorites tile shows the count and opens the list; `spark/favorites.txt` (system id, path).
+
 ### Stage 1 status (Dec 2026)
 Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan: `docs/testing-stage1.md`.
 - Works on hardware: drawing (4:3, colors correct), launch and return (PSX, SNES, Arcade), Continue playing, B (Main sends no Esc for the 8BitDo's B: Spark reads the pad and falls back after 150 ms), start at boot, Home → game from MiSTer's menu → back to Spark, Home when started from Scripts (Spark reloads menu.rbf first, since Main ignores OSD keys while a script holds tty2).
