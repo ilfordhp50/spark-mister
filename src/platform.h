@@ -38,6 +38,7 @@ struct PadInput {
     std::string name;
     int code = 0;
     bool down = true;
+    bool sticks = true;  // the controller has a right stick (else: a retro, SNES-style pad)
 };
 
 // Per controller (by "vendor:product"): which raw input is which button.

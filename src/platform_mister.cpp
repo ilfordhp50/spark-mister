@@ -599,7 +599,7 @@ private:
     void pad_event(Device& dev, const input_event& e, std::vector<ButtonEvent>& out) {
         auto emit = [&](int code, bool down) {
             if (capture_) {
-                pad_queue_.push_back({dev.id, dev.name, code, down});
+                pad_queue_.push_back({dev.id, dev.name, code, down, dev.abs.count(ABS_RX) > 0 || dev.abs.count(ABS_RY) > 0});
                 if (down) std::fprintf(stderr, "spark: setup: %s input %d\n", dev.id.c_str(), code);
                 return;
             }
