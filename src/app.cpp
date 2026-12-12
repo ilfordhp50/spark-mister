@@ -31,13 +31,25 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
-const SetRow kSetRows[] = {SetRow::StartWith, SetRow::Theme,     SetRow::BootStart, SetRow::BoxArt, SetRow::ScreenScraper, SetRow::Upload, SetRow::Controller,
-                           SetRow::ResetPads, SetRow::Hotkeys,   SetRow::Rescan,    SetRow::Updates,   SetRow::UpdateAll, SetRow::Uninstall,
-                           SetRow::Exit,      SetRow::About};
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Exit, About };
+// Settings opens on these groups; A goes into one.
+struct SetGroup {
+    const char* name;
+    const char* about;
+    std::vector<SetRow> rows;
+};
+const SetGroup kSetGroups[] = {
+    {"Look", "Theme, how Systems looks, and box art.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt}},
+    {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
+    {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
+    {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
+    {"Library", "Look for new or removed games.", {SetRow::Rescan}},
+    {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
+};
+constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
-    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::BootStart || r == SetRow::BoxArt ||
+    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt ||
            r == SetRow::Upload || r == SetRow::UpdateAll;
 }
 
@@ -48,7 +60,6 @@ const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Righ
 constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
 constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
 const Color kSetGreen = Color::hex(0x7BD88F);
-constexpr int kSetRowCount = int(sizeof kSetRows / sizeof kSetRows[0]);
 
 const char* kStartOptions[][2] = {
     {"home", "Home screen"}, {"library", "All games"}, {"favorites", "Favorites"}, {"resume", "Last game played"}};
@@ -489,7 +500,7 @@ void App::handle_home(Button b) {
 void App::handle_list(Button b) {
     View& v = top();
     int n = int(v.items.size());
-    if (v.screen == Screen::Systems) {
+    if (v.screen == Screen::Systems && settings_.systems_view != "list") {
         // A grid of cards, kSysCols across.
         switch (b) {
             case Button::Left: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
@@ -547,7 +558,24 @@ void App::start_screen() {
 
 void App::handle_settings(Button b) {
     View& v = top();
-    SetRow row = kSetRows[v.sel];
+    if (v.system < 0) {  // the groups
+        switch (b) {
+            case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kSetGroupCount - 1; return;
+            case Button::Down: v.sel = v.sel < kSetGroupCount - 1 ? v.sel + 1 : 0; return;
+            case Button::B: pop(); return;
+            case Button::A:
+            case Button::Right: {
+                View g{Screen::Settings};
+                g.system = v.sel;
+                push(g);
+                return;
+            }
+            default: return;
+        }
+    }
+    const std::vector<SetRow>& rows = kSetGroups[v.system].rows;
+    const int kSetRowCount = int(rows.size());
+    SetRow row = rows[v.sel];
     switch (b) {
         case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : kSetRowCount - 1; return;
         case Button::Down: v.sel = v.sel < kSetRowCount - 1 ? v.sel + 1 : 0; return;
@@ -578,6 +606,10 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::SystemsView:
+            settings_.systems_view = settings_.systems_view == "list" ? "icons" : "list";
+            settings_.save(p_.spark_dir());
+            break;
         case SetRow::BootStart: {
             bool on = !boot_start_enabled(p_.root);
             if (!set_boot_start(p_.root, on))
@@ -1588,7 +1620,7 @@ void App::draw_systems() {
 
 void App::draw_list() {
     View& v = top();
-    if (v.screen == Screen::Systems) return draw_systems();
+    if (v.screen == Screen::Systems && settings_.systems_view != "list") return draw_systems();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
     std::string title = sys_list                       ? "Systems"
@@ -1699,8 +1731,40 @@ void App::draw_list() {
 
 void App::draw_settings() {
     View& v = top();
-    draw_header("Settings", "");
     constexpr int kRowStep = 52, kRows = 6;
+    if (v.system < 0) {  // the groups, each with a short summary
+        draw_header("Settings", "");
+        for (int g = 0; g < kSetGroupCount; ++g) {
+            int y = kListTop + 4 + g * kRowStep;
+            bool sel = v.sel == g;
+            std::string value;
+            switch (g) {
+                case 0:
+                    for (auto& t : theme::all())
+                        if (settings_.theme == t.id) value = t.name;
+                    break;
+                case 1:
+                    for (auto& o : kStartOptions)
+                        if (settings_.start_with == o[0]) value = o[1];
+                    break;
+                case 2: value = settings_.hotkeys ? "Hotkeys on" : "Hotkeys off"; break;
+                case 3: value = !settings_.web ? "Upload page off" : web_->running() && !web_address_.empty() ? web_address_ : ""; break;
+                case 4: value = plural(int(lib_.games().size()), "game", "games"); break;
+                case 5: value = "Version " SPARK_VERSION; break;
+            }
+            g_->round_rect(20, y, 600, 44, 12, sel ? theme::panel_hi : theme::panel);
+            if (sel) g_->round_frame(20, y, 600, 44, 12, 2, theme::accent);
+            int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
+            g_->text(kSetGroups[g].name, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
+            g_->text(value + "  \xE2\x80\xBA", Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right, 360);
+        }
+        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+        draw_help({{"A", "Open"}, {"B", "Back"}});
+        return;
+    }
+    const std::vector<SetRow>& rows = kSetGroups[v.system].rows;
+    const int kSetRowCount = int(rows.size());
+    draw_header(std::string("Settings \xC2\xB7 ") + kSetGroups[v.system].name, "");
     if (v.sel < v.top) v.top = v.sel;
     if (v.sel >= v.top + kRows) v.top = v.sel - kRows + 1;
     bool boot_on = boot_start_enabled(p_.root);
@@ -1710,7 +1774,7 @@ void App::draw_settings() {
         int y = kListTop + 4 + r * kRowStep;
         bool sel = v.sel == i;
         std::string label, value, about;
-        switch (kSetRows[i]) {
+        switch (rows[i]) {
             case SetRow::StartWith:
                 label = "When Spark starts";
                 for (auto& o : kStartOptions)
@@ -1723,6 +1787,12 @@ void App::draw_settings() {
                 for (auto& t : theme::all())
                     if (settings_.theme == t.id) value = t.name;
                 about = "Colours for every screen. Left and Right to try them.";
+                break;
+            case SetRow::SystemsView:
+                label = "Systems view";
+                value = settings_.systems_view == "list" ? "List" : "Icons";
+                about = settings_.systems_view == "list" ? "Systems as a plain list with game counts."
+                                                         : "Systems as console pictures.";
                 break;
             case SetRow::BootStart:
                 label = "Start Spark at boot";
@@ -1868,15 +1938,15 @@ void App::draw_settings() {
         int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
         g_->text(label, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
         if (!value.empty()) {
-            bool cycles = row_cycles(kSetRows[i]) || kSetRows[i] == SetRow::Hotkeys;
+            bool cycles = row_cycles(rows[i]) || rows[i] == SetRow::Hotkeys;
             std::string shown = sel && cycles ? "\xE2\x80\xB9  " + value + "  \xE2\x80\xBA" : value;  // ‹ value ›
             g_->text(shown, Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right);
         }
         if (sel) hint = about;
     }
     g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
-    bool has_value = row_cycles(kSetRows[v.sel]);
-    if (kSetRows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
+    bool has_value = row_cycles(rows[v.sel]);
+    if (rows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
     else if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
     else draw_help({{"A", "Select"}, {"B", "Back"}});
 }

@@ -16,7 +16,7 @@ tools/make-fake-sd.sh "$T/sd" >/dev/null
 printf '<misterromdescription>\n  <setname>galaga</setname>\n</misterromdescription>\n' > "$T/sd/_Arcade/Galaga (Namco rev. B).mra"
 mkdir -p "$T/sd/spark"
 export SPARK_ART_BASE="http://127.0.0.1:$PORT/libretro" SPARK_SS_BASE="http://127.0.0.1:$PORT/api2"
-keys="wait,wait,wait,wait,wait,right,down,a,down,down,down,down"
+keys="wait,wait,wait,wait,wait,right,down,a,down,down,down,a,down"   # Settings > Network > ScreenScraper
 fail() { echo "FAIL: $*"; exit 1; }
 
 printf 'user=player\npassword=wrong\ndevid=dev\ndevpassword=devsecret\n' > "$T/sd/spark/screenscraper.ini"
