@@ -51,6 +51,15 @@ public:
     // Call before starting scan() on another thread, so scanning() is true at once.
     void scan_started() { scanning_ = true; found_ = 0; }
     bool scanning() const { return scanning_; }
+    // A finished scan() is held back until apply_scan() (UI thread) takes it,
+    // so lists on screen never change under the player. Returns true if
+    // games() changed.
+    bool apply_scan();
+
+    // The game list from the last scan, kept in <spark_dir>/games.cache so
+    // Spark can show its home screen at once after power-on.
+    bool load_cache(const std::string& spark_dir);
+    void save_cache(const std::string& spark_dir) const;
     int progress() const { return found_; }
 
     const std::vector<Game>& games() const { return games_; }
@@ -77,6 +86,8 @@ private:
 
     std::string root_;
     std::vector<Game> games_;
+    std::vector<Game> pending_;          // written by scan(), taken by apply_scan()
+    std::atomic<bool> has_pending_{false};
     std::vector<std::pair<std::string, std::string>> recent_;  // system id, path
     std::atomic<bool> scanning_{false};
     std::atomic<int> found_{0};
