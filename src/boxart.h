@@ -74,6 +74,15 @@ public:
     // "Best guess": after the normal downloads, games still without art get
     // the collection's closest name when it's a sure match.
     void set_guessing(bool on) { guessing_ = on; }
+    // Composed art: box, region flag and a cartridge or disc (artcompose.h).
+    // Changing it reloads every picture.
+    void set_composed(bool on) {
+        if (on != composed_) {
+            composed_ = on;
+            clear_cache();
+        }
+    }
+    bool composed() const { return composed_; }
     int guessed() const { return guessed_; }
     bool guessing_now() const { return guessing_now_; }
 
@@ -127,15 +136,22 @@ private:
         Game game;
         bool skip_libretro = false;  // libretro is known not to have it: ScreenScraper only
     };
+    struct DecReq {
+        std::string key, file;
+        std::string support, region;  // composed art only
+        bool composed = false;
+    };
     struct Decoded {
         std::string key;
         std::vector<uint32_t> pixels;  // ARGB8888, empty = no art
         int w = 0, h = 0;
+        bool composed = false;
     };
 
     std::string key_for(const Game& g) const;
     static std::string key_of(const std::string& system_id, const std::string& path);
     const ArtImage* get_file(const std::string& key, const std::string& file);
+    const ArtImage* get_req(DecReq req);
     // Fetches one name into dest (following GitHub's links). 0 = done,
     // 22 = not in the collection, else curl's error.
     int download_name(const std::string& system_id, const std::string& name, const std::string& dest,
@@ -204,7 +220,8 @@ private:
     std::thread dec_thread_;
     std::mutex dec_mu_;
     std::condition_variable dec_cv_;
-    std::deque<std::pair<std::string, std::string>> dec_queue_;  // key, file
+    std::deque<DecReq> dec_queue_;
+    bool composed_ = false;
     std::vector<Decoded> decoded_;
     bool dec_stop_ = false;
     std::atomic<bool> changed_{false};

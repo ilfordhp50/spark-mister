@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boxart.h"
 
+#include "artcompose.h"
+
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -34,6 +36,7 @@ namespace {
 
 constexpr int kMaxW = 200, kMaxH = 260;  // art is shrunk to fit this
 constexpr size_t kMaxTextures = 48;
+constexpr int kComposedW = 256, kComposedH = 192;  // composed art (4:3)
 
 std::string stem_of(const std::string& path) {
     size_t slash = path.find_last_of('/');
@@ -518,7 +521,7 @@ void BoxArt::download_loop() {
 
 void BoxArt::decode_loop() {
     for (;;) {
-        std::pair<std::string, std::string> req;
+        DecReq req;
         {
             std::unique_lock<std::mutex> l(dec_mu_);
             dec_cv_.wait(l, [&] { return dec_stop_ || !dec_queue_.empty(); });
@@ -527,10 +530,34 @@ void BoxArt::decode_loop() {
             dec_queue_.pop_back();
         }
         Decoded d;
-        d.key = req.first;
+        d.key = req.key;
+        d.composed = req.composed;
         int w = 0, h = 0, n = 0;
-        unsigned char* px = is_file(req.second) ? stbi_load(req.second.c_str(), &w, &h, &n, 4) : nullptr;
-        if (px && w > 0 && h > 0) {
+        unsigned char* px = is_file(req.file) ? stbi_load(req.file.c_str(), &w, &h, &n, 4) : nullptr;
+        if (px && w > 0 && h > 0 && req.composed) {
+            // Shrink big covers first (averaging), then lay out the pieces.
+            double s = std::min(1.0, 480.0 / std::max(w, h));
+            int sw = std::max(1, int(w * s + 0.5)), sh = std::max(1, int(h * s + 0.5));
+            std::vector<uint8_t> small(size_t(sw) * sh * 4);
+            for (int y = 0; y < sh; ++y) {
+                int y0 = y * h / sh, y1 = std::max(y0 + 1, (y + 1) * h / sh);
+                for (int x = 0; x < sw; ++x) {
+                    int x0 = x * w / sw, x1 = std::max(x0 + 1, (x + 1) * w / sw);
+                    unsigned acc[4] = {0, 0, 0, 0}, c = 0;
+                    for (int yy = y0; yy < y1; ++yy)
+                        for (int xx = x0; xx < x1; ++xx, ++c)
+                            for (int k = 0; k < 4; ++k) acc[k] += px[(size_t(yy) * w + xx) * 4 + k];
+                    for (int k = 0; k < 4; ++k) small[(size_t(y) * sw + x) * 4 + k] = uint8_t(acc[k] / c);
+                }
+            }
+            artcompose::Picture pic = artcompose::compose(small.data(), sw, sh, req.support, req.region, kComposedW, kComposedH);
+            d.w = pic.w;
+            d.h = pic.h;
+            d.pixels.resize(size_t(pic.w) * pic.h);
+            for (size_t i = 0; i < d.pixels.size(); ++i)
+                d.pixels[i] = uint32_t(pic.rgba[i * 4 + 3]) << 24 | uint32_t(pic.rgba[i * 4]) << 16 |
+                              uint32_t(pic.rgba[i * 4 + 1]) << 8 | pic.rgba[i * 4 + 2];
+        } else if (px && w > 0 && h > 0) {
             // Shrink to fit kMaxW x kMaxH, averaging the pixels each one covers.
             double s = std::min(1.0, std::min(double(kMaxW) / w, double(kMaxH) / h));
             int dw = std::max(1, int(w * s + 0.5)), dh = std::max(1, int(h * s + 0.5));
@@ -560,10 +587,26 @@ void BoxArt::decode_loop() {
 
 const ArtImage* BoxArt::get(SDL_Renderer* ren, const Game& g) {
     (void)ren;
-    return get_file(key_for(g), file_for(g));
+    if (!composed_) return get_file(key_for(g), file_for(g));
+    const std::string& id = Library::systems()[g.system].id;
+    DecReq r;
+    r.key = key_for(g);
+    r.file = file_for(g);
+    r.composed = true;
+    r.support = artcompose::support_for(id);
+    r.region = artcompose::region_for(id, stem_of(g.path));
+    return get_req(std::move(r));
 }
 
 const ArtImage* BoxArt::get_file(const std::string& key, const std::string& file) {
+    DecReq r;
+    r.key = key;
+    r.file = file;
+    return get_req(std::move(r));
+}
+
+const ArtImage* BoxArt::get_req(DecReq req) {
+    const std::string key = req.key;
     auto it = cache_.find(key);
     if (it != cache_.end()) {
         lru_.remove(key);
@@ -572,7 +615,7 @@ const ArtImage* BoxArt::get_file(const std::string& key, const std::string& file
     }
     if (pending_.insert(key).second) {
         std::lock_guard<std::mutex> l(dec_mu_);
-        dec_queue_.emplace_back(key, file);
+        dec_queue_.push_back(std::move(req));
         if (dec_queue_.size() > 24) dec_queue_.pop_front();  // scrolled past: forget the oldest
         dec_cv_.notify_one();
     }
@@ -587,12 +630,13 @@ bool BoxArt::take_changes(SDL_Renderer* ren) {
         done.swap(decoded_);
         // Requests dropped from the queue can be asked for again.
         std::set<std::string> queued;
-        for (auto& q : dec_queue_) queued.insert(q.first);
+        for (auto& q : dec_queue_) queued.insert(q.key);
         for (auto p = pending_.begin(); p != pending_.end();)
             p = queued.count(*p) ? std::next(p) : pending_.erase(p);
     }
     for (Decoded& d : done) {
         pending_.erase(d.key);
+        if (d.composed != composed_) continue;  // made before the style changed
         ArtImage img;
         if (!d.pixels.empty()) {
             img.tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, d.w, d.h);

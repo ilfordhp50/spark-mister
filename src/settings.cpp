@@ -51,6 +51,8 @@ void Settings::load(const std::string& spark_dir) {
             systems_view = v == "list" ? "list" : "icons";
         } else if (k == "box_art") {
             box_art = v != "0" && v != "off";
+        } else if (k == "art_style") {
+            art_composed = v != "plain";
         } else if (k == "art_guess") {
             art_guess = v == "1" || v == "on";
         } else if (k == "web") {
@@ -68,6 +70,7 @@ void Settings::save(const std::string& spark_dir) const {
       << "theme=" << theme << "\n"
       << "box_art=" << (box_art ? 1 : 0) << "\n"
       << "art_guess=" << (art_guess ? 1 : 0) << "\n"
+      << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "systems_view=" << systems_view << "\n"
       << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
