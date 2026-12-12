@@ -10,8 +10,11 @@ games. The MiSTer's own menu (F12) is still there in every game.
 
 > Stage 1 (tested on a MiSTer): home screen, Continue playing, game lists per
 > system, launching, coming back after a game, safe mode.
-> Stage 2 (in testing): favorites, settings and startup options, controller
-> setup, box art and themes. See [SPARK.md](SPARK.md) for the plan.
+> Stage 2 (tested on a MiSTer): favorites, settings and startup options,
+> controller setup and themes; box art is still being checked.
+> Stage 3 (in testing): the upload page (add and remove games, BIOS files,
+> saves download, network activity), updates, and play-time activity.
+> See [SPARK.md](SPARK.md) for the plan.
 
 ## Screenshots
 
@@ -23,17 +26,31 @@ for their system; once art is downloaded it shows in the same places.
 
 | Home | All games |
 | --- | --- |
-| ![Home screen with Continue playing and the four tiles](docs/screenshots/home.png) | ![All games, with a system badge on each game and a preview of the selected one](docs/screenshots/all-games.png) |
+| ![Home screen with Continue playing and five tiles: All games, Systems, Activity, Favorites, Settings](docs/screenshots/home.png) | ![All games, with a system badge on each game and a preview of the selected one](docs/screenshots/all-games.png) |
 | **Systems** | **One system** |
 | ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
-| **Favorites** | **Settings** |
-| ![The Favorites list](docs/screenshots/favorites.png) | ![Settings: start screen, theme, start at boot, box art, controllers](docs/screenshots/settings.png) |
+| **Activity** | **Favorites** |
+| ![Activity: play time this week and all time, most played games, the last 7 days and time per system](docs/screenshots/activity.png) | ![The Favorites list](docs/screenshots/favorites.png) |
+| **Settings** | |
+| ![Settings: start screen, theme, start at boot, box art, ScreenScraper, upload page](docs/screenshots/settings.png) | |
 | **Controller setup** | **Try it out** |
 | ![Controller setup: front and back views of a controller, with the B button lit](docs/screenshots/controller-setup.png) | ![Trying out the new layout, with the pressed button lit](docs/screenshots/controller-try.png) |
 
 **Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
 
 ![The home screen in four other themes](docs/screenshots/themes.png)
+
+### The upload page
+
+Open the MiSTer's address in a browser on your phone or PC (Settings → Upload
+page shows it, with a PIN). Screenshots from a pretend SD card with made-up
+saves and play history.
+
+| Your games | Network |
+| --- | --- |
+| ![Your games: search, tick several and remove them together](docs/screenshots/web-games.png) | ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) |
+| **Saves and save states** | **Activity** |
+| ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
 
 ## Try it
 
