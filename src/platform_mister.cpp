@@ -151,7 +151,8 @@ Button map_key(int code) {
 class MisterPlatform : public Platform {
 public:
     ~MisterPlatform() override {
-        unmap_fb();
+        release_screen();
+        if (self_fd_ >= 0) close(self_fd_);
         for (auto& kv : inputs_) close(kv.second);
         if (uinput_ >= 0) {
             ioctl(uinput_, UI_DEV_DESTROY);
@@ -399,6 +400,7 @@ private:
             }
         }
         vt_ = active_vt() > 0 ? active_vt() : kConsoleVt;
+        claimed_at_ = std::chrono::steady_clock::now();
         set_vt_mode(vt_, KD_GRAPHICS);
 
         // 640x480, 32-bit; Main scales it to the output and centres it.
@@ -418,9 +420,41 @@ private:
         return true;
     }
 
+    bool on_screen() override {
+        if (!fb_) return false;
+        // Main needs a moment to let go of the inputs after F9.
+        if (std::chrono::steady_clock::now() - claimed_at_ < std::chrono::seconds(3)) return true;
+        // Main switched the console to another VT (a script runs on tty2).
+        int vt = active_vt();
+        if (vt > 0 && vt != vt_) {
+            log("tty%d is active, not tty%d: Main has the screen", vt, vt_);
+            return false;
+        }
+        // Main grabs every input device whenever it shows its own menu or
+        // anything but the Linux framebuffer. Try to grab our own virtual
+        // keyboard (nobody else reads it): if Main holds it, Spark is hidden.
+        if (self_fd_ >= 0) {
+            if (ioctl(self_fd_, EVIOCGRAB, 1) != 0) {
+                if (errno == EBUSY) {
+                    log("Main grabbed the input devices: its menu is open");
+                    return false;
+                }
+            } else {
+                ioctl(self_fd_, EVIOCGRAB, 0);
+            }
+        }
+        return true;
+    }
+
+    void hidden() override {
+        release_screen();
+        raw_presses_.clear();
+    }
+
     void release_screen() {
         unmap_fb();
         if (vt_ > 0) set_vt_mode(vt_, KD_TEXT);
+        vt_ = -1;
     }
 
     bool map_fb() {
@@ -475,7 +509,9 @@ private:
             char name[256] = {};
             ioctl(fd, EVIOCGNAME(sizeof(name)), name);
             if (std::strcmp(name, kUinputName) == 0) {  // our own F9/F12 keyboard
-                close(fd);
+                // Kept open only to see whether Main has grabbed it (on_screen()).
+                if (self_fd_ < 0) self_fd_ = fd;
+                else close(fd);
                 ignored_[path] = true;
                 continue;
             }
@@ -489,7 +525,9 @@ private:
     SDL_Surface* surf_ = nullptr;
     SDL_Renderer* ren_ = nullptr;
     int uinput_ = -1;
+    int self_fd_ = -1;  // read side of our own virtual keyboard
     int vt_ = -1;
+    std::chrono::steady_clock::time_point claimed_at_{};
     bool script_session_ = false;
     int fb_fd_ = -1, mem_fd_ = -1;
     uint8_t* map_base_ = nullptr;

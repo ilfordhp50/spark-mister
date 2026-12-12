@@ -59,6 +59,13 @@ public:
     // Leave Spark and show the stock MiSTer menu.
     virtual void exit_to_mister_menu() = 0;
 
+    // False once MiSTer Main has taken the screen while Spark thought it had
+    // it (the player opened Main's menu with the controller's menu button or
+    // F12, or Main started a script). Spark then calls hidden() and waits.
+    virtual bool on_screen() { return true; }
+    // Give the screen back without asking Main for anything.
+    virtual void hidden() {}
+
     // Paths. root is /media/fat on a MiSTer.
     std::string root = "/media/fat";
     std::string games_dir() const { return root + "/games"; }

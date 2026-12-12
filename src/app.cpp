@@ -8,6 +8,8 @@
 
 namespace spark {
 
+volatile std::sig_atomic_t g_stop_requested = 0;
+
 namespace {
 
 constexpr int kRowH = 42;
@@ -57,6 +59,10 @@ int App::run() {
     start_scan();
 
     while (running_) {
+        if (g_stop_requested) {
+            std::fprintf(stderr, "spark: asked to stop\n");
+            break;
+        }
         for (const ButtonEvent& e : p_.poll()) {
             if (e.button == Button::Quit) running_ = false;
             else if (e.down) handle(e.button);
@@ -188,7 +194,7 @@ void App::tick() {
             if (game_phase_ == 0) {
                 if (h == HostState::Game) {
                     game_phase_ = 1;
-                } else if (since(state_since_) > kCoreStartTimeout) {
+                } else if (launching_game_ >= 0 && since(state_since_) > kCoreStartTimeout) {
                     // Main never left the menu: the load failed.
                     std::string err;
                     p_.reclaim_screen(err);
@@ -196,7 +202,7 @@ void App::tick() {
                     show_message("The game didn't start",
                                  "MiSTer didn't load the core. Check that the core and any BIOS files are installed.");
                 }
-            } else if (h == HostState::Menu) {
+            } else if (h == HostState::Menu && game_phase_ == 1) {
                 std::string err;
                 if (!p_.reclaim_screen(err)) {
                     std::fprintf(stderr, "spark: couldn't take the screen back: %s\n", err.c_str());
@@ -222,10 +228,25 @@ void App::tick() {
             break;
 
         default: {
-            // The player can start a core from MiSTer's own menu (F12) while
-            // Spark is hidden. Notice, and come back when they quit it.
             if (Clock::now() < next_host_check_) break;
-            next_host_check_ = Clock::now() + std::chrono::seconds(1);
+            next_host_check_ = Clock::now() + std::chrono::milliseconds(500);
+            // The player opened MiSTer's own menu (the controller's menu
+            // button, F12) or Main started a script: Main has the screen.
+            // Hand it over cleanly and wait. If they play a game from there,
+            // Spark comes back when they quit it.
+            if (p_.on_screen()) {
+                offscreen_checks_ = 0;
+            } else if (++offscreen_checks_ >= 2) {
+                offscreen_checks_ = 0;
+                p_.hidden();
+                launching_game_ = -1;
+                push(View{Screen::InGame});
+                game_phase_ = 0;  // waiting for a game to start; no time limit
+                state_since_ = Clock::now();
+                std::fprintf(stderr, "spark: hidden; waiting for a game to start\n");
+                break;
+            }
+            // A core was started some other way while Spark was up.
             if (p_.host_state() == HostState::Game) {
                 launching_game_ = -1;
                 push(View{Screen::InGame});
