@@ -1470,22 +1470,34 @@ void App::draw_list() {
     if (preview) {
         const Game& gm = lib_.games()[v.items[v.sel]];
         const System& s = systems[gm.system];
-        const int px = 446, pw = 174, py = kListTop, ph = kListRows * kRowH - 4;
-        g_->round_rect(px, py, pw, ph, 14, theme::panel);
+        const int px = 446, pw = 174, py = kListTop, max_h = kListRows * kRowH - 4;
         // Neighbours load too, so scrolling shows them at once (newest
         // request is decoded first, so ask for the selected game last).
         for (int d : {2, -1, 1})
             if (v.sel + d >= 0 && v.sel + d < int(v.items.size())) art_->get(p_.renderer(), lib_.games()[v.items[v.sel + d]]);
-        if (art_->get(p_.renderer(), gm)) {
-            draw_art(gm, px + 10, py + 10, pw - 20, ph - 64);
-        } else {
-            g_->round_rect(px + 37, py + 70, 100, 130, 10, Color::hex(s.color));
-            g_->text(s.short_name, Font::Pixel, 26, px + pw / 2, py + 120, Color::hex(0x0D0E1A, 200), Align::Center);
-        }
         long long played = activity_.seconds_for(gm.path);
-        g_->text(s.name, Font::Semi, 15, px + pw / 2, py + ph - (played ? 50 : 42), theme::text_dim, Align::Center, pw - 16);
+        const int text_h = played ? 52 : 34;
+        // The panel hugs the picture: no empty band above or below it.
+        const ArtImage* art = art_->get(p_.renderer(), gm);
+        int aw = 100, ah = 130;
+        if (art) {
+            double sc = std::min(double(pw - 20) / art->w, double(max_h - 20 - text_h) / art->h);
+            aw = std::max(1, int(art->w * sc));
+            ah = std::max(1, int(art->h * sc));
+        }
+        const int ph = 10 + ah + 10 + text_h;
+        g_->round_rect(px, py, pw, ph, 14, theme::panel);
+        if (art) {
+            draw_art(gm, px + (pw - aw) / 2, py + 10, aw, ah);
+        } else {
+            g_->round_rect(px + (pw - aw) / 2, py + 10, aw, ah, 10, Color::hex(s.color));
+            g_->text(s.short_name, Font::Pixel, 26, px + pw / 2, py + 10 + ah / 2 - 14, Color::hex(0x0D0E1A, 200),
+                     Align::Center);
+        }
+        int ty = py + 10 + ah + 10;
+        g_->text(s.name, Font::Semi, 15, px + pw / 2, ty, theme::text_dim, Align::Center, pw - 16);
         if (played)
-            g_->text(Activity::duration(played) + " played", Font::Body, 14, px + pw / 2, py + ph - 28, theme::text_faint,
+            g_->text(Activity::duration(played) + " played", Font::Body, 14, px + pw / 2, ty + 20, theme::text_faint,
                      Align::Center, pw - 16);
     }
 
