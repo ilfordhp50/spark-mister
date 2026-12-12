@@ -15,6 +15,8 @@ extern const uint8_t console_GBA_png[];
 extern const size_t console_GBA_png_size;
 extern const uint8_t console_Gameboy_png[];
 extern const size_t console_Gameboy_png_size;
+extern const uint8_t console_GameboyColor_png[];
+extern const size_t console_GameboyColor_png_size;
 extern const uint8_t console_Genesis_png[];
 extern const size_t console_Genesis_png_size;
 extern const uint8_t console_MasterSystem_png[];
@@ -39,6 +41,7 @@ const std::map<std::string, Blob>& blobs() {
         {"Atari2600", {console_Atari2600_png, console_Atari2600_png_size}},
         {"GBA", {console_GBA_png, console_GBA_png_size}},
         {"Gameboy", {console_Gameboy_png, console_Gameboy_png_size}},
+        {"GameboyColor", {console_GameboyColor_png, console_GameboyColor_png_size}},
         {"Genesis", {console_Genesis_png, console_Genesis_png_size}},
         {"MasterSystem", {console_MasterSystem_png, console_MasterSystem_png_size}},
         {"NES", {console_NES_png, console_NES_png_size}},
@@ -46,7 +49,6 @@ const std::map<std::string, Blob>& blobs() {
         {"PSX", {console_PSX_png, console_PSX_png_size}},
         {"SNES", {console_SNES_png, console_SNES_png_size}},
         {"TurboGrafx16", {console_TurboGrafx16_png, console_TurboGrafx16_png_size}},
-        {"GameboyColor", {console_Gameboy_png, console_Gameboy_png_size}},  // same handheld family
     };
     return m;
 }
