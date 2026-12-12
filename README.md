@@ -102,6 +102,15 @@ virtual keyboard so MiSTer Main shows the Linux framebuffer, draws into
 writing an `.mgl` file and sending `load_core` to `/dev/MiSTer_cmd`. When
 `/tmp/CORENAME` says `MENU` again, the game is over and Spark comes back.
 
+## Credits
+
+- The "With cartridge" box art layout (box, region flag, and the cartridge or
+  disc in front) follows the box mix layout from
+  [antiKk's muOS-Artwork](https://github.com/antiKk/muOS-Artwork). Spark draws
+  its own cartridges, discs and flags; no files from that project are included.
+- Box art comes from the [libretro-thumbnails](https://github.com/libretro-thumbnails)
+  collection, downloaded on your MiSTer.
+
 ## License
 
 GPL-3.0-or-later. Fonts: Inter and Silkscreen (SIL Open Font License). Built

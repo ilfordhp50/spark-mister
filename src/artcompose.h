@@ -6,6 +6,9 @@
 // left, a round region flag at the top right, and the game's cartridge (or
 // disc) in front at the bottom right. Spark draws the cartridge itself, one
 // shape per system, with the game's own cover as its label.
+//
+// The layout follows the box mix XML from antiKk's muOS-Artwork
+// (https://github.com/antiKk/muOS-Artwork); nothing from it is copied here.
 #pragma once
 
 #include <cstdint>
