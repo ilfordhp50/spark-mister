@@ -266,6 +266,18 @@ std::string BoxArt::url_for(const std::string& system_id, const std::string& nam
 
 std::string BoxArt::file_for(const Game& g) const { return art_dir_ + "/" + key_for(g) + ".png"; }
 
+std::string BoxArt::public_url(const Game& g) const {
+    struct stat st;
+    if (stat(file_for(g).c_str(), &st) != 0) return "";
+    const char* sys = libretro_system(Library::systems()[g.system].id);
+    if (!sys || !*sys) return "";
+    std::string repo = sys;
+    for (char& c : repo)
+        if (c == ' ') c = '_';
+    return "https://raw.githubusercontent.com/libretro-thumbnails/" + url_encode(repo) + "/master/Named_Boxarts/" +
+           url_encode(libretro_name(stem_of(g.path))) + ".png";
+}
+
 void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     stop_downloads();
     ss_->load_account();

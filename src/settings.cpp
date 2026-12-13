@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "settings.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 #include <sys/stat.h>
@@ -49,6 +50,10 @@ void Settings::load(const std::string& spark_dir) {
             theme = v;
         } else if (k == "hotkeys") {
             hotkeys = v != "0" && v != "off";
+        } else if (k == "home_layout") {
+            home_layout = v == "hero" ? "hero" : "classic";
+        } else if (k == "list_view") {
+            list_view = v == "covers" ? "covers" : "names";
         } else if (k == "systems_view") {
             systems_view = v == "list" ? "list" : "icons";
         } else if (k == "box_art") {
@@ -62,6 +67,14 @@ void Settings::load(const std::string& spark_dir) {
             if (!v.empty()) saver_games = v;
         } else if (k == "wiki") {
             wiki = v != "off";
+        } else if (k == "tgdb") {
+            tgdb = v != "off";
+        } else if (k == "discord") {
+            discord = v == "on";
+        } else if (k == "radio_volume") {
+            radio_volume = std::max(0, std::min(100, std::atoi(v.c_str())));
+        } else if (k == "radio_in_games") {
+            radio_in_games = v == "on";
         } else if (k == "art_style") {
             art_composed = v != "plain";
         } else if (k == "art_guess") {
@@ -83,10 +96,16 @@ void Settings::save(const std::string& spark_dir) const {
       << "art_guess=" << (art_guess ? 1 : 0) << "\n"
       << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "wiki=" << (wiki ? "on" : "off") << "\n"
+      << "tgdb=" << (tgdb ? "on" : "off") << "\n"
+      << "discord=" << (discord ? "on" : "off") << "\n"
+      << "radio_volume=" << radio_volume << "\n"
+      << "radio_in_games=" << (radio_in_games ? "on" : "off") << "\n"
       << "screensaver=" << screensaver_min << "\n"
       << "saver_style=" << saver_style << "\n"
       << "saver_games=" << saver_games << "\n"
       << "systems_view=" << systems_view << "\n"
+      << "home_layout=" << home_layout << "\n"
+      << "list_view=" << list_view << "\n"
       << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
       << extra_;

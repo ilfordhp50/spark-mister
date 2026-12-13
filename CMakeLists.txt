@@ -59,7 +59,7 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/settings.cpp
-  src/boxart.cpp src/artmatch.cpp src/artcompose.cpp src/metadata.cpp src/wiki.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp
+  src/boxart.cpp src/artmatch.cpp src/artcompose.cpp src/metadata.cpp src/wiki.cpp src/tgdb.cpp src/radio.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp
     src/hotkeys.cpp
   src/consoles.cpp
   src/platform_headless.cpp
@@ -138,6 +138,11 @@ set(SPARK_SS_DEVID "" CACHE STRING "ScreenScraper developer id")
 set(SPARK_SS_DEVPASSWORD "" CACHE STRING "ScreenScraper developer password")
 if(SPARK_SS_DEVID)
   target_compile_definitions(spark PRIVATE SPARK_SS_DEVID="${SPARK_SS_DEVID}" SPARK_SS_DEVPASSWORD="${SPARK_SS_DEVPASSWORD}")
+endif()
+# TheGamesDB API key (game details). Also from repository secrets in CI.
+set(SPARK_TGDB_APIKEY "" CACHE STRING "TheGamesDB API key")
+if(SPARK_TGDB_APIKEY)
+  target_compile_definitions(spark PRIVATE SPARK_TGDB_APIKEY="${SPARK_TGDB_APIKEY}")
 endif()
 target_compile_options(spark PRIVATE -Wall -Wextra)
 find_package(Threads REQUIRED)
