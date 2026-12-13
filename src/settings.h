@@ -19,7 +19,9 @@ struct Settings {
     std::string theme = "midnight";
     bool wiki = true;
     bool tgdb = true;
-    bool discord = false;  // the now-playing address for the Discord helper  // TheGamesDB, when Spark has a key
+    bool discord = false;  // the now-playing address for the Discord helper
+    int radio_volume = 70;        // 0-100
+    bool radio_in_games = false;  // keep the radio playing while a game runs
     int screensaver_min = 5;   // box art after this many minutes without a button; 0 = never
     std::string saver_style = "slideshow";  // slideshow, wall, clock or mix
     std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id

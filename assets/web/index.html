@@ -347,6 +347,22 @@
     </section>
 
     <section>
+      <h2>Radio stations</h2>
+      <p class="sub">Open <b>Radio</b> on Spark's Home screen to listen. Add your own stations here: the address of an
+        <b>MP3 stream</b> (often ending in .mp3, or with "mp3" in it). AAC streams and web players don't work.</p>
+      <div class="grid">
+        <div><label for="r-name">Name</label><input id="r-name" type="text" maxlength="60" placeholder="My station"></div>
+        <div><label for="r-about">Description (optional)</label><input id="r-about" type="text" maxlength="80" placeholder="Synthwave"></div>
+      </div>
+      <div class="grid" style="margin-top:10px">
+        <div><label for="r-url">Stream address</label><input id="r-url" type="text" inputmode="url" maxlength="500" spellcheck="false" placeholder="https://example.com/stream.mp3"></div>
+      </div>
+      <p style="margin:14px 0 0"><button id="r-add">Add station</button></p>
+      <div class="msg" id="r-msg"></div>
+      <table id="r-list"></table>
+    </section>
+
+    <section>
       <h2>BIOS files</h2>
       <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
       <table id="bios"></table>
@@ -627,6 +643,7 @@ function loadGames() {
     games = j.games;
     fillDetailSystems();
     loadDetails();
+    loadRadio();
     if (gSys && gSys !== "*" && !games.some((g) => g.i === gSys)) gSys = "";
     showGames();
   }).catch(() => {});
@@ -895,6 +912,48 @@ $("tg-save").onclick = () => {
       setTimeout(refresh, 3000);
     })
     .catch((e) => { $("tg-msg").textContent = e.message; $("tg-msg").className = "msg missing"; });
+};
+
+// ---- radio ----
+function loadRadio() {
+  return api("/api/radio").then((j) => {
+    const t = $("r-list");
+    t.innerHTML = "";
+    for (const st of j.stations) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td><b></b><br><small></small></td><td class='state'></td>";
+      tr.querySelector("b").textContent = st.name;
+      tr.querySelector("small").textContent = (st.about ? st.about + " · " : "") + st.url;
+      if (st.own) {
+        const b = document.createElement("button");
+        b.className = "ghost";
+        b.textContent = "Remove";
+        b.onclick = () => api("/api/radio", {method: "POST", body: JSON.stringify({action: "remove", url: st.url})})
+          .then(loadRadio).catch((e) => { $("r-msg").textContent = e.message; });
+        tr.children[1].appendChild(b);
+      } else {
+        tr.children[1].textContent = "Built in";
+      }
+      t.appendChild(tr);
+    }
+  }).catch(() => {});
+}
+
+$("r-add").onclick = () => {
+  const name = $("r-name").value.trim(), url = $("r-url").value.trim(), about = $("r-about").value.trim();
+  const msg = $("r-msg");
+  if (!name) { msg.textContent = "Give the station a name."; msg.className = "msg missing"; return; }
+  if (!/^https?:\/\//.test(url)) { msg.textContent = "The address starts with http:// or https://"; msg.className = "msg missing"; return; }
+  msg.textContent = "Adding…";
+  msg.className = "msg";
+  api("/api/radio", {method: "POST", body: JSON.stringify({action: "add", name, url, about})})
+    .then(() => {
+      $("r-name").value = $("r-url").value = $("r-about").value = "";
+      msg.textContent = "Added. It's in Spark's Radio list now.";
+      msg.className = "msg have";
+      loadRadio();
+    })
+    .catch((e) => { msg.textContent = e.message; msg.className = "msg missing"; });
 };
 
 // ---- network ----

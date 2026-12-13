@@ -9,6 +9,7 @@
 
 #include "library.h"
 #include "metadata.h"
+#include "radio.h"
 #include "screenscraper.h"
 #include "zip.h"
 
@@ -726,6 +727,19 @@ void WebServer::serve(int fd) {
         handle_art_missing(fd);
         return;
     }
+    if (r.method == "GET" && r.path == "/api/radio") {
+        std::string out = "{\"ok\":true,\"stations\":[";
+        bool first = true;
+        auto add = [&](const Station& s) {
+            out += std::string(first ? "" : ",") + "{\"name\":" + json_str(s.name) + ",\"url\":" + json_str(s.url) +
+                   ",\"about\":" + json_str(s.about) + ",\"own\":" + (s.own ? "true" : "false") + "}";
+            first = false;
+        };
+        for (const Station& s : Radio::builtin()) add(s);
+        for (const Station& s : Radio::load_own(spark_dir_)) add(s);
+        reply(fd, 200, out + "]}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/details") {
         handle_details(fd);
         return;
@@ -787,6 +801,7 @@ void WebServer::serve(int fd) {
     if (r.method == "POST" && r.path == "/api/place") handle_place(fd, body);
     else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
     else if (r.method == "POST" && r.path == "/api/thegamesdb") handle_tgdb_key(fd, body);
+    else if (r.method == "POST" && r.path == "/api/radio") handle_radio(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
@@ -1124,6 +1139,73 @@ void WebServer::handle_tgdb_key(int fd, const std::string& body) {
     }
     std::fprintf(stderr, "spark: upload page: TheGamesDB key %s\n", key.empty() ? "removed" : "set");
     tgdb_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+// ---- radio stations ---------------------------------------------------------
+
+// {"action":"add","name":..,"url":..,"about":..} or {"action":"remove","url":..}
+void WebServer::handle_radio(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    auto clean = [](std::string s) {
+        for (char& c : s)
+            if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        while (!s.empty() && s[0] == ' ') s.erase(0, 1);
+        return s;
+    };
+    std::string action = j["action"].text(), url = clean(j["url"].text());
+    std::vector<Station> own = Radio::load_own(spark_dir_);
+    if (action == "add") {
+        std::string name = clean(j["name"].text()), about = clean(j["about"].text());
+        if (name.empty()) {
+            reply_error(fd, 400, "Give the station a name");
+            return;
+        }
+        if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+            reply_error(fd, 400, "The address starts with http:// or https://");
+            return;
+        }
+        if (name.size() > 60 || url.size() > 500 || about.size() > 80) {
+            reply_error(fd, 400, "That\xE2\x80\x99s too long");
+            return;
+        }
+        for (const Station& s : Radio::builtin())
+            if (s.url == url) {
+                reply_error(fd, 400, "Spark already has that station");
+                return;
+            }
+        for (const Station& s : own)
+            if (s.url == url) {
+                reply_error(fd, 400, "You already added that station");
+                return;
+            }
+        Station s;
+        s.name = name;
+        s.url = url;
+        s.about = about;
+        own.push_back(s);
+    } else if (action == "remove") {
+        size_t before = own.size();
+        own.erase(std::remove_if(own.begin(), own.end(), [&](const Station& s) { return s.url == url; }), own.end());
+        if (own.size() == before) {
+            reply_error(fd, 404, "No such station");
+            return;
+        }
+    } else {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    if (!Radio::save_own(spark_dir_, own)) {
+        reply_error(fd, 500, "Couldn't save it on the SD card");
+        return;
+    }
+    std::fprintf(stderr, "spark: upload page: radio station %s\n", action == "add" ? "added" : "removed");
+    radio_changed_ = true;
     reply(fd, 200, "{\"ok\":true}");
 }
 

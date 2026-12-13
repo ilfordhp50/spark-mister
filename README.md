@@ -115,6 +115,15 @@ attaches the zip to releases (push a `v*` tag).
 
 Screenshots without a screen: `spark --headless --root DIR --keys "a,down,shot:list.bmp"`.
 
+## Radio
+
+The **Radio** tile on Home plays internet radio while you browse: game music
+stations from Rainwave, a few SomaFM stations, and your own, added on the
+upload page. Spark downloads the stream and plays it with `mpg123`, which comes
+with MiSTer's Linux, so nothing needs installing. Only MP3 streams play.
+The radio stops while a game runs and comes back after; Settings → Network →
+Radio during games keeps it playing instead.
+
 ## Discord status
 
 Spark can show what you're playing in your Discord status, like
