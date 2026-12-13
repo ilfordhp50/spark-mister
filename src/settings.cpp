@@ -66,6 +66,8 @@ void Settings::load(const std::string& spark_dir) {
             if (!v.empty()) saver_games = v;
         } else if (k == "wiki") {
             wiki = v != "off";
+        } else if (k == "tgdb") {
+            tgdb = v != "off";
         } else if (k == "art_style") {
             art_composed = v != "plain";
         } else if (k == "art_guess") {
@@ -87,6 +89,7 @@ void Settings::save(const std::string& spark_dir) const {
       << "art_guess=" << (art_guess ? 1 : 0) << "\n"
       << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "wiki=" << (wiki ? "on" : "off") << "\n"
+      << "tgdb=" << (tgdb ? "on" : "off") << "\n"
       << "screensaver=" << screensaver_min << "\n"
       << "saver_style=" << saver_style << "\n"
       << "saver_games=" << saver_games << "\n"

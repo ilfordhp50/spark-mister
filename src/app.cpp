@@ -35,7 +35,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -47,14 +47,14 @@ const SetGroup kSetGroups[] = {
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
-    {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::Wiki}},
+    {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::TheGamesDB, SetRow::Wiki}},
     {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::Screensaver ||
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames;
 }
 
@@ -120,6 +120,7 @@ int App::run() {
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     meta_ = std::make_unique<Metadata>(p_.spark_dir());
     wiki_ = std::make_unique<Wiki>(p_.spark_dir());
+    tgdb_ = std::make_unique<TheGamesDB>(p_.spark_dir());
     if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
@@ -192,7 +193,10 @@ int App::run() {
             art_->set_paused(busy);  // the core may be reading the SD card
             meta_->set_paused(busy);
             wiki_->set_paused(busy);
-            if (!busy && wiki_->take_changes()) {
+            tgdb_->set_paused(busy);
+            bool tgdb_news = !busy && tgdb_->take_changes();
+            if (tgdb_news) count_details();
+            if ((!busy && wiki_->take_changes()) || tgdb_news) {
                 info_lines_game_ = -1;
                 dirty_ = true;
             }
@@ -984,6 +988,13 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::TheGamesDB:
+            if (!tgdb_->has_key()) return;
+            settings_.tgdb = !settings_.tgdb;
+            settings_.save(p_.spark_dir());
+            info_lines_game_ = -1;
+            count_details();
+            break;
         case SetRow::Wiki:
             settings_.wiki = !settings_.wiki;
             settings_.save(p_.spark_dir());
@@ -998,11 +1009,12 @@ void App::handle_settings(Button b) {
             for (const Game& g : lib_.games()) w.push_back({Library::systems()[g.system].id, g.path});
             meta_->start(std::move(w), true);
             wiki_->retry_missing();
+            tgdb_->retry_missing();
             info_lines_game_ = -1;
             std::fprintf(stderr, "spark: refreshing game details\n");
             show_message("Refreshing game details",
-                         "Downloading the details for all your systems again.\nWikipedia descriptions missing before are "
-                         "looked up again when you open a game.");
+                         "Downloading the details for all your systems again.\nGames TheGamesDB or Wikipedia had nothing for "
+                         "are looked up again when you open them.");
             break;
         }
         case SetRow::ArtRefresh: {
@@ -1218,7 +1230,10 @@ void App::open_info(int game) {
     info_lines_game_ = -1;
     const Game& g = lib_.games()[game];
     const std::string& id = Library::systems()[g.system].id;
-    if (settings_.wiki && meta_->get(id, g.path).desc.empty()) wiki_->want(id, g.path, g.title);
+    if (meta_->get(id, g.path).desc.empty()) {
+        if (settings_.tgdb) tgdb_->want(id, g.path, g.title);
+        if (settings_.wiki) wiki_->want(id, g.path, g.title);
+    }
     push(v);
 }
 
@@ -1267,12 +1282,19 @@ void App::draw_info() {
     View& v = top();
     const Game& gm = lib_.games()[v.system];
     const System& s = Library::systems()[gm.system];
-    GameInfo info = meta_->get(s.id, gm.path);
-    bool from_wiki = false, wiki_pending = false;
+    const bool own_desc = !meta_->get(s.id, gm.path).desc.empty();
+    bool tgdb_found = false, tgdb_pending = false;
+    GameInfo info = details(s.id, gm.path, &tgdb_found, &tgdb_pending);
+    // Where the description came from: a gamelist.xml, TheGamesDB, or Wikipedia.
+    std::string credit;
+    if (!own_desc && !info.desc.empty()) credit = "From TheGamesDB";
+    bool wiki_pending = false;
     if (info.desc.empty() && settings_.wiki) {
         info.desc = wiki_->get(s.id, gm.path, &wiki_pending);
-        from_wiki = !info.desc.empty();
+        if (!info.desc.empty()) credit = "From Wikipedia \xC2\xB7 CC BY-SA";
     }
+    wiki_pending = wiki_pending || tgdb_pending;
+    const bool from_wiki = !credit.empty();
     draw_header(gm.title, s.name);
 
     // The description, wrapped once per game.
@@ -1363,7 +1385,7 @@ void App::draw_info() {
         }
     }
     if (info.empty()) {
-        g_->text(meta_->busy() ? "Looking up this game\xE2\x80\xA6" : "No details for this game yet.", Font::Semi, 16,
+        g_->text(meta_->busy() || tgdb_pending ? "Looking up this game\xE2\x80\xA6" : "No details for this game yet.", Font::Semi, 16,
                  fx, fy, theme::text_dim, Align::Left, fw);
         fy += 26;
         if (!meta_->busy()) {
@@ -1395,7 +1417,7 @@ void App::draw_info() {
             g_->text(info_lines_[v.top + i], Font::Body, 16, 36, 318 + i * 24,
                      last_shown ? theme::text_faint : theme::text_dim);
         }
-        if (from_wiki) g_->text("From Wikipedia \xC2\xB7 CC BY-SA", Font::Body, 13, 36, 393, theme::text_faint);
+        if (from_wiki) g_->text(credit, Font::Body, 13, 36, 393, theme::text_faint);
         if (n > rows) {
             const int track = from_wiki ? 70 : 100;
             int h = std::max(16, track * rows / n);
@@ -1412,6 +1434,27 @@ void App::draw_info() {
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"B", "Back"}});
 }
 
+GameInfo App::details(const std::string& id, const std::string& path, bool* tgdb_found, bool* tgdb_pending) {
+    GameInfo gi = meta_->get(id, path);
+    if (tgdb_found) *tgdb_found = false;
+    if (tgdb_pending) *tgdb_pending = false;
+    if (!settings_.tgdb || !tgdb_->has_key()) return gi;
+    bool found = false;
+    GameInfo t = tgdb_->get(id, path, &found, tgdb_pending);
+    if (tgdb_found) *tgdb_found = found;
+    if (!found) return gi;
+    auto fill = [](std::string& a, const std::string& b) {
+        if (a.empty()) a = b;
+    };
+    fill(gi.desc, t.desc);
+    fill(gi.genre, t.genre);
+    fill(gi.year, t.year);
+    fill(gi.developer, t.developer);
+    fill(gi.publisher, t.publisher);
+    fill(gi.players, t.players);
+    return gi;
+}
+
 // How many games have details, overall and per system (for Settings and
 // the upload page). Run when new details arrive.
 void App::count_details() {
@@ -1421,7 +1464,7 @@ void App::count_details() {
         const std::string& id = Library::systems()[g.system].id;
         auto& c = details_by_system_[id];
         ++c.second;
-        if (!meta_->get(id, g.path).empty()) {
+        if (!details(id, g.path).empty()) {
             ++c.first;
             ++details_have_;
         }
@@ -2265,7 +2308,7 @@ void App::draw_home_hero() {
         if (played) sub += " \xC2\xB7 " + Activity::duration(played) + " played";
         if (!when.empty()) sub += " \xC2\xB7 " + when;
         g_->text(sub, Font::Body, 15, tx, 142, theme::text_dim, Align::Left, tw);
-        std::string facts = meta_->get(sys.id, gm.path).summary();
+        std::string facts = details(sys.id, gm.path).summary();
         if (!facts.empty()) g_->text(facts, Font::Body, 14, tx, 164, theme::text_faint, Align::Left, tw);
         // The two things A and Y do, as buttons.
         bool lit = home_area_ == 0;
@@ -2542,7 +2585,7 @@ void App::draw_list_covers() {
         const int sy = y0 + kCoverRows * rowh + 2;
         g_->text(gm.title, Font::Heavy, 19, x0, sy, theme::text, Align::Left, 580);
         std::string sub = s.name;
-        std::string facts = meta_->get(s.id, gm.path).summary();
+        std::string facts = details(s.id, gm.path).summary();
         if (!facts.empty()) sub += " \xC2\xB7 " + facts;
         long long played = activity_.seconds_for(gm.path);
         if (played) sub += " \xC2\xB7 " + Activity::duration(played) + " played";
@@ -2592,7 +2635,7 @@ void App::draw_list() {
         for (int d : {2, -1, 1})
             if (v.sel + d >= 0 && v.sel + d < int(v.items.size())) art_->get(p_.renderer(), lib_.games()[v.items[v.sel + d]]);
         long long played = activity_.seconds_for(gm.path);
-        const std::string facts = meta_->get(s.id, gm.path).summary();
+        const std::string facts = details(s.id, gm.path).summary();
         const int text_h = 34 + (played ? 18 : 0) + (facts.empty() ? 0 : 20);
         // The panel hugs the picture: no empty band above or below it.
         const ArtImage* art = art_->get(p_.renderer(), gm);
@@ -3385,6 +3428,22 @@ void App::draw_settings() {
                         if (s.id == sg) value = s.name;
                 if (value.empty()) value = "Mixed";
                 about = "Whose box art it shows. Mixed: recent and favorites first.";
+                break;
+            }
+            case SetRow::TheGamesDB: {
+                label = "Details from TheGamesDB";
+                if (!tgdb_->has_key()) {
+                    value = "No key";
+                    about = "Spark wasn\xE2\x80\x99t built with a TheGamesDB key.";
+                    break;
+                }
+                value = settings_.tgdb ? "On" : "Off";
+                std::string why = tgdb_->problem();
+                int left = tgdb_->remaining();
+                if (!settings_.tgdb) about = "Off: TheGamesDB isn\xE2\x80\x99t asked about any games.";
+                else if (!why.empty()) about = why;
+                else if (left >= 0) about = "Looked up when you open a game. " + group_digits(left) + " lookups left this month.";
+                else about = "Descriptions and details, looked up when you open a game.";
                 break;
             }
             case SetRow::Wiki:

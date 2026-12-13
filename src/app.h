@@ -9,6 +9,7 @@
 #include "hotkeys.h"
 #include "boxart.h"
 #include "metadata.h"
+#include "tgdb.h"
 #include "wiki.h"
 #include "consoles.h"
 #include "gfx.h"
@@ -146,6 +147,10 @@ private:
     std::unique_ptr<BoxArt> art_;
     std::unique_ptr<Metadata> meta_;
     std::unique_ptr<Wiki> wiki_;
+    std::unique_ptr<TheGamesDB> tgdb_;
+    // A game's details: the gamelist.xml and libretro's, gaps filled from TheGamesDB.
+    GameInfo details(const std::string& system_id, const std::string& path, bool* tgdb_found = nullptr,
+                     bool* tgdb_pending = nullptr);
     int info_rows_ = 4;  // description lines on screen right now
     std::unique_ptr<WebServer> web_;
     std::unique_ptr<Updater> updater_;
