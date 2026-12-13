@@ -202,7 +202,45 @@ public:
 
     SDL_Renderer* renderer() override { return ren_; }
 
+    // Main sets the framebuffer back to the output's full size whenever it
+    // sets up the video again (the TV waking up, an HDMI reconnect). Spark
+    // then draws 640-wide rows into a wider screen: three squashed copies at
+    // the top. Check now and then, and ask for 640x480 again when it moved.
+    bool check_fb_mode() {
+        auto now = std::chrono::steady_clock::now();
+        if (now - fb_checked_ < std::chrono::milliseconds(500)) return false;
+        fb_checked_ = now;
+        fb_var_screeninfo v{};
+        fb_fix_screeninfo f{};
+        if (fb_fd_ < 0 || ioctl(fb_fd_, FBIOGET_VSCREENINFO, &v) < 0 || ioctl(fb_fd_, FBIOGET_FSCREENINFO, &f) < 0) return false;
+        if (v.xres == var_.xres && v.yres == var_.yres && v.bits_per_pixel == var_.bits_per_pixel &&
+            f.line_length == fix_.line_length && v.xres == unsigned(kScreenW) && v.yres == unsigned(kScreenH))
+            return false;
+        log("framebuffer changed to %ux%u (stride %u); asking for %dx%d again", v.xres, v.yres, f.line_length, kScreenW,
+            kScreenH);
+        send_main_command("fb_cmd1 8888 1 " + std::to_string(kScreenW) + " " + std::to_string(kScreenH));
+        for (int i = 0; i < 20; ++i) {
+            sleep_ms(50);
+            if (map_fb() && var_.xres == unsigned(kScreenW) && var_.yres == unsigned(kScreenH)) break;
+        }
+        if (fb_) {
+            // Clear the whole screen once: the old, wider picture may still show around ours.
+            for (size_t y = 0; y < var_.yres; ++y) {
+                auto* d = reinterpret_cast<volatile uint32_t*>(fb_ + y * fix_.line_length);
+                for (size_t x = 0; x < fix_.line_length / 4; ++x) d[x] = 0xFF000000u;
+            }
+            log("framebuffer now %ux%u, stride %u", var_.xres, var_.yres, fix_.line_length);
+        }
+        return true;
+    }
+
     void present() override {
+        check_fb_mode();
+        copy_frame();
+    }
+
+    // Copies Spark's last picture to the screen.
+    void copy_frame() {
         if (!fb_) return;
         const auto* src = static_cast<const uint8_t*>(surf_->pixels);
         int w = std::min<int>(kScreenW, int(var_.xres));
@@ -241,6 +279,7 @@ public:
     }
 
     std::vector<ButtonEvent> poll() override {
+        if (fb_ && check_fb_mode()) copy_frame();  // the screen moved under us: show the picture again
         std::vector<ButtonEvent> out;
         auto now = std::chrono::steady_clock::now();
         if (now >= next_scan_) {
@@ -572,6 +611,8 @@ private:
         if (vt_ > 0) set_vt_mode(vt_, KD_TEXT);
         vt_ = -1;
     }
+
+    std::chrono::steady_clock::time_point fb_checked_{};
 
     bool map_fb() {
         unmap_fb();
