@@ -51,7 +51,7 @@ enum class Screen {
     GameInfo,   // a game's details: picture, facts, description (View::system = the game)
     Search,     // an on-screen keyboard; results as you type
     Radio,      // internet radio: stations, and what's playing
-    Apps,       // Applications: Radio, 1Retro
+    Apps,       // Apps: Radio, 1Retro
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
