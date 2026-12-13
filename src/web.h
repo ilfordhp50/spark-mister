@@ -61,6 +61,11 @@ public:
     void set_busy(bool busy) { busy_ = busy; }
     // A JSON object with what the page shows about Spark (games, account...).
     void set_status(const std::string& json);
+    // What's playing, for the Discord helper on a PC ("" = switched off).
+    void set_now_playing(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        now_playing_ = std::move(json);
+    }
 
     // The library, for the page's "Your games" list: a JSON array, and for
     // each game (path relative to the root) its box art file, also relative.
@@ -137,6 +142,7 @@ private:
     std::condition_variable conn_cv_;
     std::string status_ = "{}", last_added_;
     std::string games_json_ = "[]";
+    std::string now_playing_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> game_systems_;  // relative path -> system id

@@ -659,6 +659,19 @@ void WebServer::serve(int fd) {
         return;
     }
 
+    // What's playing, for the Discord helper: no PIN (it only says the game's
+    // name), and only when Settings > Network > Discord status is on.
+    if (r.method == "GET" && r.path == "/api/now-playing") {
+        std::string json;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            json = now_playing_;
+        }
+        if (json.empty()) reply(fd, 200, "{\"ok\":true,\"enabled\":false}");
+        else reply(fd, 200, json);
+        return;
+    }
+
     // The PIN, from a header (or ?pin= for a quick test in a browser).
     std::string pin;
     auto h = r.headers.find("x-spark-pin");
