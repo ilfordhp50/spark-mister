@@ -49,6 +49,10 @@ void Settings::load(const std::string& spark_dir) {
             theme = v;
         } else if (k == "hotkeys") {
             hotkeys = v != "0" && v != "off";
+        } else if (k == "home_layout") {
+            home_layout = v == "hero" ? "hero" : "classic";
+        } else if (k == "list_view") {
+            list_view = v == "covers" ? "covers" : "names";
         } else if (k == "systems_view") {
             systems_view = v == "list" ? "list" : "icons";
         } else if (k == "box_art") {
@@ -87,6 +91,8 @@ void Settings::save(const std::string& spark_dir) const {
       << "saver_style=" << saver_style << "\n"
       << "saver_games=" << saver_games << "\n"
       << "systems_view=" << systems_view << "\n"
+      << "home_layout=" << home_layout << "\n"
+      << "list_view=" << list_view << "\n"
       << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
       << extra_;
