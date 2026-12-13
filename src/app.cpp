@@ -35,7 +35,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -46,7 +46,7 @@ const SetGroup kSetGroups[] = {
     {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
-    {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
+    {"Network", "The upload page, ScreenScraper, and your Discord status.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord}},
     {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::TheGamesDB, SetRow::Wiki}},
     {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
@@ -54,7 +54,7 @@ constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Screensaver ||
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames;
 }
 
@@ -124,6 +124,7 @@ int App::run() {
     if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
+    publish_now_playing();
     art_->set_composed(settings_.art_composed);
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
@@ -357,12 +358,48 @@ void App::launch(int game) {
     state_since_ = next_host_check_ = Clock::now();
 }
 
+// Tells the Discord helper what's on: a game (with when it started), or
+// browsing Spark. Called when that changes.
+void App::publish_now_playing(int game, const std::string& system_id, const std::string& title) {
+    if (!settings_.discord) {
+        web_->set_now_playing("");
+        return;
+    }
+    auto q = [](const std::string& s) {
+        std::string o = "\"";
+        for (unsigned char c : s) {
+            if (c == '"' || c == '\\') o += '\\';
+            if (c >= 0x20) o += char(c);
+        }
+        return o + "\"";
+    };
+    std::string j = "{\"ok\":true,\"enabled\":true,\"spark\":\"" SPARK_VERSION "\"";
+    if (title.empty()) {
+        j += ",\"state\":\"browsing\"";
+    } else {
+        std::string sys_name, console;
+        for (const System& s : Library::systems())
+            if (s.id == system_id) {
+                sys_name = s.name;
+                console = "https://raw.githubusercontent.com/ilfordhp50/spark-mister/main/assets/consoles/" + s.id + ".png";
+            }
+        if (system_id == "Arcade") console.clear();  // no picture of its own
+        std::string art = game >= 0 && settings_.box_art ? art_->public_url(lib_.games()[game]) : "";
+        j += ",\"state\":\"playing\",\"game\":" + q(title) + ",\"system\":" + q(sys_name) +
+             ",\"system_id\":" + q(system_id) + ",\"from_menu\":" + (game < 0 ? "true" : "false") +
+             ",\"since\":" + std::to_string((long long)std::time(nullptr)) + ",\"art\":" + q(art) +
+             ",\"console\":" + q(console);
+    }
+    web_->set_now_playing(j + "}");
+}
+
 // A core is running a game: Spark's own launch, or one from MiSTer's menu
 // (then only the core is known).
 void App::begin_session() {
     if (launching_game_ >= 0) {
         const Game& g = lib_.games()[launching_game_];
         activity_.begin(Library::systems()[g.system].id, g.path, g.title);
+        publish_now_playing(launching_game_, Library::systems()[g.system].id, g.title);
         return;
     }
     std::string core = p_.core_name();
@@ -373,11 +410,13 @@ void App::begin_session() {
         for (char c : base) b += char(std::tolower((unsigned char)c));
         if (!b.empty() && b == lower) {
             activity_.begin(s.id, "", s.name + " (from MiSTer's menu)");
+            publish_now_playing(-1, s.id, s.name);
             return;
         }
     }
     activity_.begin(core.empty() ? "core:?" : "core:" + core, "",
                     core.empty() ? "A game from MiSTer's menu" : core + " (from MiSTer's menu)");
+    publish_now_playing(-1, "", core.empty() ? "A MiSTer core" : core);
 }
 
 void App::leave_to_mister() {
@@ -469,6 +508,7 @@ void App::tick() {
                 }
             } else if (h == HostState::Menu && game_phase_ == 1) {
                 activity_.end();
+                publish_now_playing();
                 std::string err;
                 if (!p_.reclaim_screen(err)) {
                     std::fprintf(stderr, "spark: couldn't take the screen back: %s\n", err.c_str());
@@ -989,6 +1029,11 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::Discord:
+            settings_.discord = !settings_.discord;
+            settings_.save(p_.spark_dir());
+            publish_now_playing();
+            break;
         case SetRow::TheGamesDB:
             if (!tgdb_->has_key()) {
                 if (b != Button::A) return;
@@ -3226,9 +3271,10 @@ void App::draw_net_panel(int x, int y, int w, int h) {
     else what = "Nothing running in the background";
     g_->text(what, Font::Body, 14, x + 18, ny + 62, theme::text_dim, Align::Left, 290);
     if (net_rx_ >= 0) {
-        g_->text("Since start-up", Font::Body, 14, x + 18, y + h - 44, theme::text_faint);
-        g_->text(net_bytes(net_rx_) + " in \xC2\xB7 " + net_bytes(net_tx_) + " out", Font::Body, 14, x + 18,
-                 y + h - 26, theme::text_faint, Align::Left, 290);
+        std::string tot = net_bytes(net_rx_) + " in \xC2\xB7 " + net_bytes(net_tx_) + " out";
+        if (h >= 170) g_->text("Since start-up", Font::Body, 14, x + 18, y + h - 44, theme::text_faint);
+        else tot += " since start-up";  // a short panel: one line
+        g_->text(tot, Font::Body, 14, x + 18, y + h - 26, theme::text_faint, Align::Left, 290);
     }
 
     // The last minute: in above the middle line, out below, one bar a second.
@@ -3458,6 +3504,13 @@ void App::draw_settings() {
                 about = "Whose box art it shows. Mixed: recent and favorites first.";
                 break;
             }
+            case SetRow::Discord:
+                label = "Discord status";
+                value = settings_.discord ? "On" : "Off";
+                about = settings_.discord
+                            ? "Run Spark Discord on your PC (from Spark\xE2\x80\x99s GitHub page) to show your game."
+                            : "Off. On: your PC\xE2\x80\x99s Discord shows the game you\xE2\x80\x99re playing.";
+                break;
             case SetRow::TheGamesDB: {
                 label = "Details from TheGamesDB";
                 if (!tgdb_->has_key()) {

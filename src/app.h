@@ -119,7 +119,8 @@ private:
     void draw_help(const std::vector<std::pair<const char*, std::string>>& hints);
     bool art_status_shown();      // something is working in the background, on a screen that shows it
     std::string status_label(std::string* name);  // what: "Box art" / "Game details", and on what
-    void count_details();         // details_have_ / per system, after details arrive
+    void count_details();
+    void publish_now_playing(int game = -1, const std::string& system_id = "", const std::string& title = "");         // details_have_ / per system, after details arrive
     int details_have_ = 0;
     bool meta_was_busy_ = false;
     std::map<std::string, std::pair<int, int>> details_by_system_;  // id -> (with details, games)

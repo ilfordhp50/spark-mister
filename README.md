@@ -115,6 +115,28 @@ attaches the zip to releases (push a `v*` tag).
 
 Screenshots without a screen: `spark --headless --root DIR --keys "a,down,shot:list.bmp"`.
 
+## Discord status
+
+Spark can show what you're playing in your Discord status, like
+"Playing MiSTer FPGA · Super Metroid · Super Nintendo". Discord only lets
+programs on the same computer set your status, so a small helper runs on
+your PC (Windows) and asks Spark what's playing.
+
+1. On [discord.com/developers/applications](https://discord.com/developers/applications),
+   click **New Application** and name it **MiSTer FPGA** (the name shows after
+   "Playing"). Copy its **Application ID**.
+2. Optional: under **Rich Presence → Art Assets**, add a picture named `mister`.
+   It's used when a game has no box art.
+3. On the MiSTer: Spark → Settings → Network → **Discord status** → On.
+4. On your PC: download `spark-discord-windows.zip` from the latest release,
+   unzip it, and fill in `spark-discord.ini`: the MiSTer's address (Settings →
+   Upload page shows it) and the Application ID.
+5. Start `spark-discord.exe` with Discord open. Leave its window open, or put a
+   shortcut to it in your Startup folder.
+
+The source is in [tools/discord](tools/discord). It only reads Spark's
+"now playing" address; it never asks for your Discord login.
+
 ## How it works
 
 See [docs/research.md](docs/research.md). In short: Spark presses F9 on a
@@ -135,6 +157,8 @@ writing an `.mgl` file and sending `load_core` to `/dev/MiSTer_cmd`. When
   [libretro-database](https://github.com/libretro/libretro-database), downloaded
   on your MiSTer. Descriptions come from your own Skraper `gamelist.xml` files,
   from [TheGamesDB](https://thegamesdb.net) (with an API key), or from Wikipedia.
+- Console pictures in the Discord status come from this repository's
+  `assets/consoles` folder.
 
 ## License
 

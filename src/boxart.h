@@ -77,6 +77,9 @@ public:
 
     // Where the game's picture is (or would be) on the card.
     std::string file_for(const Game& g) const;
+    // The game's cover in the public libretro collection on GitHub ("" if
+    // Spark has no picture for it), for showing in Discord.
+    std::string public_url(const Game& g) const;
 
     // ---- Box art finder ----
     // "Best guess": after the normal downloads, games still without art get

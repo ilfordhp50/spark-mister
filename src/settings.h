@@ -18,7 +18,8 @@ struct Settings {
     std::string start_with = "home";
     std::string theme = "midnight";
     bool wiki = true;
-    bool tgdb = true;  // TheGamesDB, when Spark has a key
+    bool tgdb = true;
+    bool discord = false;  // the now-playing address for the Discord helper  // TheGamesDB, when Spark has a key
     int screensaver_min = 5;   // box art after this many minutes without a button; 0 = never
     std::string saver_style = "slideshow";  // slideshow, wall, clock or mix
     std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id
