@@ -695,6 +695,22 @@ void WebServer::serve(int fd) {
         bad_pins_ = 0;
     }
 
+    if (r.method == "GET" && r.path == "/api/live") {
+        struct statvfs vs{};
+        long long free_b = -1, total_b = -1;
+        if (statvfs(root_.c_str(), &vs) == 0) {
+            free_b = (long long)vs.f_bavail * (long long)vs.f_frsize;
+            total_b = (long long)vs.f_blocks * (long long)vs.f_frsize;
+        }
+        std::string live;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            live = live_;
+        }
+        reply(fd, 200, "{\"ok\":true,\"free_bytes\":" + std::to_string(free_b) + ",\"total_bytes\":" +
+                           std::to_string(total_b) + ",\"live\":" + live + "}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/net") {
         reply(fd, 200, net_json());
         return;
@@ -1159,6 +1175,23 @@ void WebServer::handle_radio(int fd, const std::string& body) {
         return s;
     };
     std::string action = j["action"].text(), url = clean(j["url"].text());
+    if (action == "play" || action == "stop" || action == "next" || action == "prev" || action == "favorite" ||
+        action == "volume") {
+        if (busy_ && action != "volume" && action != "favorite") {
+            reply_error(fd, 503, "A game is running. The radio comes back when you quit it.");
+            return;
+        }
+        RadioCmd c;
+        c.action = action;
+        c.url = url;
+        c.value = std::atoi(j["value"].text().c_str());
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (radio_cmds_.size() < 32) radio_cmds_.push_back(c);
+        }
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
     std::vector<Station> own = Radio::load_own(spark_dir_);
     if (action == "add") {
         std::string name = clean(j["name"].text()), about = clean(j["about"].text());

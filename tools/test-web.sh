@@ -20,7 +20,7 @@ fail() { echo "FAIL: $*"; cat "$T/spark.log" | tail -20; exit 1; }
 api() { curl -s -H "X-Spark-Pin: 4321" "$@"; }
 up() { curl -s -H "X-Spark-Pin: 4321" -H "X-Spark-Name: $(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$2")" --data-binary "@$1" "$U/api/upload"; }
 
-curl -s "$U/" | grep -q "<title>Spark</title>" || fail "page not served"
+curl -s "$U/" > "$T/page.html"; grep -q "<title>Spark</title>" "$T/page.html" || fail "page not served"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/status")" = 401 ] || fail "status without PIN"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Spark-Pin: 1111' "$U/api/status")" = 401 ] || fail "wrong PIN accepted"
 api "$U/api/status" | grep -q '"bios":\[' || fail "status"

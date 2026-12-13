@@ -125,6 +125,9 @@ private:
     bool art_status_shown();      // something is working in the background, on a screen that shows it
     std::string status_label(std::string* name);  // what: "Box art" / "Game details", and on what
     void count_details();
+    void push_live();          // the page's Home and Radio: game, radio, last played
+    void handle_web_radio();   // radio buttons pressed on the upload page
+    std::string np_;           // the last now-playing JSON, without its closing brace
     void publish_now_playing(int game = -1, const std::string& system_id = "", const std::string& title = "");         // details_have_ / per system, after details arrive
     int details_have_ = 0;
     bool meta_was_busy_ = false;

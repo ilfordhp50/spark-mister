@@ -13,11 +13,89 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
-  header svg { width: 26px; height: 26px; }
-  header h1 { font-size: 22px; letter-spacing: .18em; margin: 0; font-weight: 800; }
-  header .meta { margin-left: auto; color: var(--dim); font-size: 14px; text-align: right; }
+  main { flex: 1; min-width: 0; max-width: 900px; padding: 20px 20px 48px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; background: var(--bg); z-index: 10; }
+  header svg { width: 24px; height: 24px; flex: none; }
+  header h1 { font-size: 20px; letter-spacing: .18em; margin: 0; font-weight: 800; }
+  header .meta { margin-left: auto; color: var(--dim); font-size: 14px; text-align: right; white-space: nowrap; }
+  .wrap { display: flex; max-width: 1180px; margin: 0 auto; }
+  nav#nav { width: 220px; flex: none; padding: 18px 12px; position: sticky; top: 57px; align-self: flex-start; }
+  nav#nav a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; color: var(--dim);
+              text-decoration: none; font-size: 15px; margin-bottom: 2px; }
+  nav#nav a:hover { color: var(--text); }
+  nav#nav a .ic { width: 20px; text-align: center; }
+  nav#nav a.on { background: var(--panel-hi); color: var(--text); font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
+  nav#nav a .badge { margin-left: auto; font-size: 12px; color: var(--faint); font-weight: 400; }
+  nav#nav .sep { height: 1px; background: var(--line); margin: 10px 8px; }
+  .tabs { display: none; }
+  h2.page { font-size: 24px; margin: 0 0 4px; }
+  p.lead { color: var(--dim); margin: 0 0 18px; font-size: 14px; }
+  .np { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);
+        border-radius: 999px; padding: 4px 5px 4px 12px; font-size: 13px; max-width: 420px; min-width: 0; cursor: pointer; }
+  .np .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .np .t span { color: var(--dim); }
+  .np button { background: var(--panel-hi); color: var(--text); width: 28px; height: 28px; padding: 0; border-radius: 999px; font-size: 11px; flex: none; }
+  .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; flex: none; }
+  .eq i { width: 3px; background: var(--accent); border-radius: 1px; animation: eq 1s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; } .eq i:nth-child(4) { animation-delay: -.15s; }
+  .eq.still i { animation: none; height: 4px; }
+  @keyframes eq { 0%, 100% { height: 4px; } 50% { height: 14px; } }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .cards.three { grid-template-columns: repeat(3, 1fr); }
+  .cards { margin-bottom: 16px; }
+  .cards > section { margin-bottom: 0; }
+  .kick { font-size: 12px; letter-spacing: .12em; color: var(--accent); font-weight: 800; text-transform: uppercase; }
+  .hero { display: flex; gap: 16px; align-items: center; margin-top: 8px; }
+  .hero .pic { width: 92px; flex: none; aspect-ratio: 3 / 4; border-radius: 9px; overflow: hidden; background: var(--panel-hi);
+               display: flex; align-items: center; justify-content: center; color: #0d0e1a; font-weight: 800; font-size: 12px; text-align: center; }
+  .hero .pic img { width: 100%; height: 100%; object-fit: contain; background: #0b0c14; }
+  .hero .disc { width: 92px; height: 92px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+                font-size: 30px; color: #fff; background: radial-gradient(circle at 40% 35%, #ffcf7a, #ff7a45 55%, #7a2a6a); }
+  .hero .disc.off { background: var(--panel-hi); color: var(--faint); }
+  .hero h4 { margin: 2px 0; font-size: 20px; overflow: hidden; text-overflow: ellipsis; }
+  .hero .m { color: var(--dim); font-size: 14px; }
+  .hero .info { flex: 1; min-width: 0; }
+  .ctl { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .ctl button { white-space: nowrap; }
+  .big b { display: block; font-size: 26px; font-weight: 800; }
+  .big span { color: var(--dim); font-size: 13px; }
+  .meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 10px 0 6px; }
+  .meter div { height: 100%; background: var(--accent); }
+  .vol { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  .vol input[type=range] { flex: 1; accent-color: var(--accent); }
+  canvas#home-net { width: 100%; height: 44px; display: block; margin-top: 10px; }
+  li.st { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--line); }
+  li.st .d { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-hi); flex: none; display: flex;
+             align-items: center; justify-content: center; font-size: 14px; color: var(--dim); }
+  li.st.on .d { background: var(--accent); color: #1a1205; }
+  li.st .i { flex: 1; min-width: 0; }
+  li.st .i b { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.st .i small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li.st .fav { background: none; color: var(--faint); padding: 4px 6px; font-size: 18px; }
+  li.st .fav.on { color: var(--accent); }
+  li.st button.p { padding: 6px 12px; font-size: 14px; }
+  li.st button.p:not(.on) { background: var(--panel-hi); color: var(--text); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--panel-hi); color: var(--dim); }
+  @media (max-width: 860px) {
+    nav#nav { display: none; }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px; border-bottom: 1px solid var(--line);
+            position: sticky; top: 53px; background: var(--bg); z-index: 9; scrollbar-width: none; }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tabs a { white-space: nowrap; padding: 7px 13px; border-radius: 999px; background: var(--panel); color: var(--dim);
+              text-decoration: none; font-size: 14px; }
+    .tabs a.on { background: var(--accent); color: #1a1205; font-weight: 700; }
+    header { padding: 10px 14px; }
+    header .np { display: none; }
+    main { padding: 16px 14px 40px; }
+    .cards { grid-template-columns: 1fr; }
+    .cards.three { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .cards.three section { padding: 12px; }
+    .big b { font-size: 19px; }
+    li.st .pill { display: none; }
+    .hero .disc { width: 72px; height: 72px; font-size: 22px; }
+    .hero { align-items: flex-start; }
+  }
   section { background: var(--panel); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
   h2 { font-size: 17px; margin: 0 0 4px; }
   p.sub { color: var(--dim); margin: 0 0 14px; font-size: 14px; }
@@ -192,12 +270,17 @@
 </style>
 </head>
 <body>
-<main>
   <header>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ffb547" d="M12 1.5c.5 5.6 2.4 8.5 9.5 10.5-7.1 2-9 4.9-9.5 10.5-.5-5.6-2.4-8.5-9.5-10.5C9.6 10 11.5 7.1 12 1.5z"/></svg>
     <h1>SPARK</h1>
     <div class="meta" id="meta"></div>
+    <div class="np hidden" id="np" title="Open Radio"><span class="eq" id="np-eq"><i></i><i></i><i></i><i></i></span>
+      <span class="t" id="np-t"></span><button id="np-stop" title="Stop the radio">■</button></div>
   </header>
+  <div class="tabs hidden" id="tabs"></div>
+<div class="wrap">
+  <nav id="nav" class="hidden"></nav>
+<main>
 
   <section id="pin-box" class="pin hidden">
     <h2>Enter the PIN</h2>
@@ -210,7 +293,33 @@
   <div id="app" class="hidden">
     <div id="busy" class="warn hidden">A game is running on the MiSTer. Quit it to add files.</div>
 
-    <section>
+    <div data-tab="home">
+      <h2 class="page">Home</h2>
+      <p class="lead">Your MiSTer at a glance. Everything else is in the menu.</p>
+      <div class="cards">
+        <section>
+          <div class="kick" id="h-game-k">Last played</div>
+          <div class="hero">
+            <div class="pic" id="h-game-pic"></div>
+            <div class="info"><h4 id="h-game-t">Nothing played yet</h4><div class="m" id="h-game-m"></div>
+              <div class="note" id="h-game-n" style="margin-top:6px"></div></div>
+          </div>
+        </section>
+        <section>
+          <div class="kick">Radio</div>
+          <div class="hero">
+            <div class="disc off" id="h-r-disc">♪</div>
+            <div class="info"><h4 id="h-r-t" style="font-size:17px">Off</h4><div class="m" id="h-r-m"></div>
+              <div class="ctl"><button id="h-r-play">▶ Play</button><button class="ghost" data-go="radio">Stations</button></div></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div data-tab="games"><h2 class="page">Games</h2>
+      <p class="lead">Add games and BIOS files, and look through or remove the games on the SD card.</p></div>
+
+    <section data-tab="home games">
       <h2>Add games</h2>
       <p class="sub">Drop games or BIOS files here. Spark puts each one in the right folder,
         and asks only when it can't tell which system a file is for.</p>
@@ -222,7 +331,20 @@
       <ul id="queue"></ul>
     </section>
 
-    <section>
+    <div data-tab="home">
+      <div class="cards three">
+        <section class="big"><b id="h-games">–</b><span id="h-games-s">games</span></section>
+        <section class="big"><b id="h-art">–</b><span id="h-art-s">with box art</span></section>
+        <section class="big"><b id="h-week">–</b><span>played this week</span></section>
+      </div>
+      <div class="cards">
+        <section><h2>SD card</h2><div class="meter"><div id="h-sd-bar" style="width:0"></div></div>
+          <small id="h-sd"></small></section>
+        <section><h2>Network</h2><canvas id="home-net"></canvas><small id="h-net"></small></section>
+      </div>
+    </div>
+
+    <section data-tab="games">
       <h2>Your games</h2>
       <p class="sub">Pick a system to see its games. Tap games to select them, then remove them from the SD card.
         Their saves stay, so they're still there if you add a game back.</p>
@@ -267,7 +389,7 @@
       </div>
     </section>
 
-    <section>
+    <section data-tab="activity">
       <h2>Activity</h2>
       <p class="sub" id="a-sub">Your play time on this MiSTer.</p>
       <div id="a-empty" class="note hidden">Nothing played yet. Play time shows up here after you play a game.</div>
@@ -296,7 +418,7 @@
       </div>
     </section>
 
-    <section>
+    <section data-tab="saves">
       <h2>Saves and save states</h2>
       <p class="sub">Back up your progress. Saves are the games' own saves; save states are the
         snapshots MiSTer makes from its menu.</p>
@@ -312,7 +434,7 @@
       </div>
     </section>
 
-    <section>
+    <section data-tab="network">
       <h2>Network</h2>
       <p class="sub" id="net-sub">The MiSTer's network connection, live.</p>
       <div class="speeds">
@@ -330,7 +452,17 @@
       </div>
     </section>
 
-    <section>
+    <div data-tab="art"><h2 class="page">Box art &amp; details</h2>
+      <p class="lead">Pictures and facts for your games. Spark finds most of them by itself.</p>
+      <section><h2>Box art</h2>
+        <p class="sub" id="b-sub">Spark downloads covers on its own. To pick or upload a picture for one game, tap <b>ART</b>
+          on its cover in Games.</p>
+        <div class="meter"><div id="b-bar" style="width:0"></div></div><small id="b-count"></small>
+        <div class="ctl"><button id="b-missing">Show games without box art</button></div>
+      </section>
+    </div>
+
+    <section data-tab="art">
       <h2>Game details</h2>
       <p class="sub">Year, genre, developer, publisher and players come from libretro's free game database on
         their own. For descriptions too, make a <b>gamelist.xml</b> with Skraper on your PC (EmulationStation
@@ -346,10 +478,29 @@
       <table id="d-cov"></table>
     </section>
 
-    <section>
-      <h2>Radio stations</h2>
-      <p class="sub">Open <b>Radio</b> on Spark's Home screen to listen. Add your own stations here: the address of an
-        <b>MP3 stream</b> (often ending in .mp3, or with "mp3" in it). AAC streams and web players don't work.</p>
+    <div data-tab="radio"><h2 class="page">Radio</h2>
+      <p class="lead">Plays on the MiSTer while you're in Spark. You can also open <b>Radio</b> on Spark's Home screen.</p>
+      <section>
+        <div class="kick" id="r-k">Radio</div>
+        <div class="hero">
+          <div class="disc off" id="r-disc">♪</div>
+          <div class="info"><h4 id="r-t">Off</h4><div class="m" id="r-m">Pick a station below.</div>
+            <div class="note" id="r-n"></div>
+            <div class="ctl"><button id="r-play">▶ Play</button>
+              <button class="ghost" id="r-prev" title="Previous station">◀</button>
+              <button class="ghost" id="r-next" title="Next station">▶</button>
+              <button class="ghost" id="r-fav" title="Favorite">☆</button></div></div>
+        </div>
+        <div class="vol"><small>Volume</small><input type="range" id="r-vol" min="0" max="100" step="10"><small id="r-vol-v"></small></div>
+      </section>
+      <section><h2>Stations</h2><p class="sub">Tap Play to switch the MiSTer to that station. ★ adds a favorite;
+        favorites come first.</p><ul id="r-stations"></ul></section>
+    </div>
+
+    <section data-tab="radio">
+      <h2>Add a station</h2>
+      <p class="sub">The address of an <b>MP3 stream</b> (often ending in .mp3, or with "mp3" in it).
+        AAC streams and web players don't work.</p>
       <div class="grid">
         <div><label for="r-name">Name</label><input id="r-name" type="text" maxlength="60" placeholder="My station"></div>
         <div><label for="r-about">Description (optional)</label><input id="r-about" type="text" maxlength="80" placeholder="Synthwave"></div>
@@ -359,16 +510,15 @@
       </div>
       <p style="margin:14px 0 0"><button id="r-add">Add station</button></p>
       <div class="msg" id="r-msg"></div>
-      <table id="r-list"></table>
     </section>
 
-    <section>
+    <section data-tab="games">
       <h2>BIOS files</h2>
-      <p class="sub">Some systems need a BIOS file you supply. Drop it in the box above.</p>
+      <p class="sub">Some systems need a BIOS file you supply. Drop it in the Add games box.</p>
       <table id="bios"></table>
     </section>
 
-    <section>
+    <section data-tab="accounts">
       <h2>Your accounts</h2>
       <p class="sub">Spark uses these services under your own account. Sign in here: your login and key are
         saved only on the MiSTer's SD card, and are used only to ask these services about your games.</p>
@@ -397,6 +547,7 @@
     <p class="note" id="foot"></p>
   </div>
 </main>
+</div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -457,6 +608,10 @@ function refresh() {
     const tg = sp.thegamesdb || {};
     $("tg-state").textContent = tg.text || "";
     $("foot").textContent = "Spark " + s.version;
+    if (!$("nav").innerHTML) { buildNav(); go(location.hash.slice(1) || "home"); }
+    $("badge-games").textContent = (sp.games || 0).toLocaleString();
+    $("h-games").textContent = (sp.games || 0).toLocaleString();
+    loadLive();
     if (s.spark && s.spark.games !== shownCount) { shownCount = s.spark.games; loadGames(); }
     if (!savesLoaded) { savesLoaded = true; loadSaves(); }
     loadActivity();
@@ -646,6 +801,9 @@ function loadGames() {
     loadRadio();
     if (gSys && gSys !== "*" && !games.some((g) => g.i === gSys)) gSys = "";
     showGames();
+    showArtCount();
+    const nsys = new Set(games.map((g) => g.i)).size;
+    $("h-games-s").textContent = "games on " + nsys + (nsys === 1 ? " system" : " systems");
   }).catch(() => {});
 }
 
@@ -915,29 +1073,187 @@ $("tg-save").onclick = () => {
 };
 
 // ---- radio ----
+let stations = [];
 function loadRadio() {
-  return api("/api/radio").then((j) => {
-    const t = $("r-list");
-    t.innerHTML = "";
-    for (const st of j.stations) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = "<td><b></b><br><small></small></td><td class='state'></td>";
-      tr.querySelector("b").textContent = st.name;
-      tr.querySelector("small").textContent = (st.about ? st.about + " · " : "") + st.url;
-      if (st.own) {
-        const b = document.createElement("button");
-        b.className = "ghost";
-        b.textContent = "Remove";
-        b.onclick = () => api("/api/radio", {method: "POST", body: JSON.stringify({action: "remove", url: st.url})})
-          .then(loadRadio).catch((e) => { $("r-msg").textContent = e.message; });
-        tr.children[1].appendChild(b);
-      } else {
-        tr.children[1].textContent = "Built in";
-      }
-      t.appendChild(tr);
-    }
-  }).catch(() => {});
+  return api("/api/radio").then((j) => { stations = j.stations; showStations(); }).catch(() => {});
 }
+function radioCmd(action, extra = {}) {
+  return api("/api/radio", {method: "POST", body: JSON.stringify(Object.assign({action}, extra))})
+    .then(() => setTimeout(loadLive, 400))
+    .catch((e) => { $("r-n").textContent = e.message; });
+}
+function showStations() {
+  const p = (live && live.player) || {}, favs = new Set(p.favorites || []);
+  const on = p.state === "playing" || p.state === "connecting" ? p.url : "";
+  const list = [...stations].sort((a, b) => favs.has(b.url) - favs.has(a.url));
+  const ul = $("r-stations");
+  ul.innerHTML = "";
+  for (const st of list) {
+    const li = document.createElement("li");
+    li.className = "st" + (st.url === on ? " on" : "");
+    li.innerHTML = '<div class="d"></div><div class="i"><b></b><small></small></div>';
+    li.querySelector(".d").textContent = st.url === on ? "▶" : "♪";
+    li.querySelector("b").textContent = st.name;
+    li.querySelector("small").textContent = st.about || (st.own ? "Added by you" : "");
+    const fav = document.createElement("button");
+    fav.className = "fav" + (favs.has(st.url) ? " on" : "");
+    fav.textContent = favs.has(st.url) ? "★" : "☆";
+    fav.title = favs.has(st.url) ? "Remove from favorites" : "Add to favorites";
+    fav.onclick = () => radioCmd("favorite", {url: st.url});
+    li.appendChild(fav);
+    if (st.own) {
+      const pill = document.createElement("span");
+      pill.className = "pill"; pill.textContent = "Yours";
+      li.appendChild(pill);
+      const rm = document.createElement("button");
+      rm.className = "ghost p rm"; rm.textContent = "✕"; rm.title = "Remove this station";
+      rm.onclick = () => api("/api/radio", {method: "POST", body: JSON.stringify({action: "remove", url: st.url})})
+        .then(loadRadio).catch((e) => { $("r-msg").textContent = e.message; });
+      li.appendChild(rm);
+    }
+    const play = document.createElement("button");
+    play.className = "p" + (st.url === on ? " on" : "");
+    play.textContent = st.url === on ? "Stop" : "Play";
+    play.onclick = () => st.url === on ? radioCmd("stop") : radioCmd("play", {url: st.url});
+    li.appendChild(play);
+    ul.appendChild(li);
+  }
+}
+
+// ---- what the TV is doing: the header, Home and Radio ----
+let live = null;
+function since(t) {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+  return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
+}
+function loadLive() {
+  if ($("app").classList.contains("hidden") || document.hidden) return;
+  api("/api/live").then((j) => { live = j.live || {}; showLive(j); }).catch(() => {});
+}
+function showLive(j) {
+  const p = live.player || {}, playing = p.state === "playing" || p.state === "connecting";
+  const st = p.station || "";
+  // Header pill
+  $("np").classList.toggle("hidden", !playing);
+  $("np-eq").classList.toggle("still", p.state !== "playing");
+  $("np-t").innerHTML = "<b></b> <span></span>";
+  $("np-t").querySelector("b").textContent = st;
+  $("np-t").querySelector("span").textContent = p.state === "connecting" ? "— connecting…" : p.song ? "— " + p.song : "";
+  // Radio card, on Home and on Radio
+  const title = p.state === "playing" ? (p.song || st) : p.state === "connecting" ? st : p.state === "paused" ? st : "Off";
+  const sub = p.state === "playing" ? (p.song ? st : p.about) : p.state === "connecting" ? "Connecting…"
+            : p.state === "paused" ? "Paused while a game runs. It comes back when you quit."
+            : p.state === "error" ? (p.error || "This station didn't play.") : "Pick a station below.";
+  for (const pre of ["h-r", "r"]) {
+    $(pre + "-disc").classList.toggle("off", !playing);
+    $(pre + "-t").textContent = title;
+    $(pre + "-m").textContent = pre === "h-r" && !playing && p.state !== "paused" && p.state !== "error" ? "Not playing" : sub;
+    $(pre + "-play").textContent = playing ? "■ Stop" : "▶ Play";
+  }
+  $("r-k").textContent = playing ? "Now playing on the TV" : "Radio";
+  $("r-n").textContent = p.state === "playing" && p.since ? "Listening for " + since(p.since) : "";
+  const fav = (p.favorites || []).includes(p.url);
+  $("r-fav").textContent = fav ? "★" : "☆";
+  $("r-fav").disabled = !p.url;
+  if (document.activeElement !== $("r-vol")) $("r-vol").value = p.volume ?? 70;
+  $("r-vol-v").textContent = (p.volume ?? 70) + "%";
+  // Home: the game on the TV, or the last one played
+  const gm = live.state === "playing";
+  const L = live.last || {};
+  $("h-game-k").textContent = gm ? "Now on the TV" : "Last played";
+  const name = gm ? live.game : L.title, sys = gm ? live.system : L.system, path = gm ? "" : L.path;
+  $("h-game-t").textContent = name || "Nothing played yet";
+  $("h-game-m").textContent = gm ? (sys || "") + (live.since ? " · playing for " + since(live.since) : "")
+                            : name ? sys + (L.seconds ? " · " + hm(L.seconds) + " played" : "") : "Play a game and it shows up here.";
+  $("h-game-n").textContent = gm ? "Uploads and box art wait until you quit." : "";
+  const pic = $("h-game-pic");
+  const key = path || "";
+  if (pic.dataset.k !== key) {
+    pic.dataset.k = key;
+    pic.innerHTML = "";
+    if (path) {
+      const img = new Image();
+      img.onerror = () => { pic.textContent = L.system_id || ""; };
+      img.src = "/api/art?" + pinQ() + "&path=" + encodeURIComponent(path);
+      pic.appendChild(img);
+    } else pic.textContent = gm ? (live.system_id || "") : "";
+  }
+  // SD card
+  if (j.total_bytes > 0) {
+    const used = j.total_bytes - j.free_bytes;
+    $("h-sd-bar").style.width = Math.round(100 * used / j.total_bytes) + "%";
+    $("h-sd").textContent = gb(used) + " used of " + gb(j.total_bytes) + " · " + gb(j.free_bytes) + " free";
+  }
+  showStations();
+}
+const playOrStop = () => {
+  const p = (live && live.player) || {};
+  if (p.state === "playing" || p.state === "connecting") return radioCmd("stop");
+  if (p.url) return radioCmd("play", {url: p.url});
+  const favs = p.favorites || [];
+  const pick = stations.find((s) => favs.includes(s.url)) || stations[0];
+  if (pick) radioCmd("play", {url: pick.url});
+};
+$("r-play").onclick = playOrStop;
+$("h-r-play").onclick = playOrStop;
+$("np-stop").onclick = (e) => { e.stopPropagation(); radioCmd("stop"); };
+$("np").onclick = () => go("radio");
+$("r-next").onclick = () => radioCmd("next");
+$("r-prev").onclick = () => radioCmd("prev");
+$("r-fav").onclick = () => { const p = (live && live.player) || {}; if (p.url) radioCmd("favorite", {url: p.url}); };
+$("r-vol").oninput = () => { $("r-vol-v").textContent = $("r-vol").value + "%"; };
+$("r-vol").onchange = () => radioCmd("volume", {value: Number($("r-vol").value)});
+
+// ---- sections ----
+const TABS = [["home", "⌂", "Home"], ["games", "▦", "Games"], ["art", "▣", "Box art & details"], ["saves", "⬒", "Saves"],
+              ["radio", "♪", "Radio"], ["activity", "◷", "Activity"], ["-"], ["network", "⇅", "Network"],
+              ["accounts", "⚿", "Accounts"]];
+let tab = "home";
+function go(t) {
+  if (!TABS.some((x) => x[0] === t)) t = "home";
+  tab = t;
+  if (location.hash.slice(1) !== t) history.replaceState(null, "", "#" + t);
+  for (const el of document.querySelectorAll("[data-tab]"))
+    el.classList.toggle("hidden", !el.dataset.tab.split(" ").includes(t));
+  for (const a of document.querySelectorAll("#nav a, #tabs a")) a.classList.toggle("on", a.dataset.t === t);
+  const on = document.querySelector("#tabs a.on");
+  if (on) on.scrollIntoView({block: "nearest", inline: "nearest"});
+  if (t === "art" || t === "home") loadNoArt().then(showArtCount);
+  window.scrollTo(0, 0);
+  setTimeout(netTick, 0);
+}
+function buildNav() {
+  const badge = {games: status && status.spark ? (status.spark.games || 0).toLocaleString() : ""};
+  $("nav").innerHTML = TABS.map((x) => x[0] === "-" ? '<div class="sep"></div>'
+    : '<a href="#' + x[0] + '" data-t="' + x[0] + '"><span class="ic">' + x[1] + "</span>" + x[2] +
+      '<span class="badge" id="badge-' + x[0] + '">' + (badge[x[0]] || "") + "</span></a>").join("");
+  $("tabs").innerHTML = TABS.filter((x) => x[0] !== "-")
+    .map((x) => '<a href="#' + x[0] + '" data-t="' + x[0] + '">' + x[2] + "</a>").join("");
+  for (const a of document.querySelectorAll("#nav a, #tabs a"))
+    a.onclick = (e) => { e.preventDefault(); go(a.dataset.t); };
+  $("nav").classList.remove("hidden");
+  $("tabs").classList.remove("hidden");
+}
+for (const b of document.querySelectorAll("[data-go]")) b.onclick = () => go(b.dataset.go);
+window.addEventListener("hashchange", () => go(location.hash.slice(1)));
+function showArtCount() {
+  const n = games.length;
+  if (!n) return;
+  const have = Math.max(0, n - noArt.size);
+  $("h-art").textContent = have.toLocaleString();
+  $("h-art-s").textContent = "with box art" + (noArt.size ? " · " + noArt.size.toLocaleString() + " missing" : "");
+  $("b-bar").style.width = Math.round(100 * have / n) + "%";
+  $("b-count").textContent = have.toLocaleString() + " of " + n.toLocaleString() + " games have box art" +
+    (status && status.spark && status.spark.art && status.spark.art.active ? " · downloading now" : "") + ".";
+  $("b-missing").disabled = !noArt.size;
+}
+$("b-missing").onclick = () => {
+  go("games");
+  gSys = "*";
+  $("g-search").value = "";
+  $("g-noart").checked = true;
+  loadNoArt().then(showGames);
+};
 
 $("r-add").onclick = () => {
   const name = $("r-name").value.trim(), url = $("r-url").value.trim(), about = $("r-about").value.trim();
@@ -978,8 +1294,9 @@ function size(n) {
   if (n >= 1e3) return Math.round(n / 1e3) + " KB";
   return n + " B";
 }
-function drawGraph(hist) {
-  const c = $("net-graph"), dpr = window.devicePixelRatio || 1;
+function drawGraph(hist, c = $("net-graph")) {
+  if (!c.clientWidth) return;
+  const dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
   c.width = w * dpr; c.height = h * dpr;
   const g = c.getContext("2d");
@@ -1000,6 +1317,7 @@ function drawGraph(hist) {
   };
   line(0, "#6fc3ff");
   line(1, getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#ffb547");
+  if (c.id !== "net-graph") return;
   g.fillStyle = "#6b7192"; g.font = "11px system-ui";
   g.fillText("peak " + rate(max), 8, 14);
 }
@@ -1010,6 +1328,8 @@ function netTick() {
     $("net-tx").innerHTML = rateHtml(n.tx);
     $("net-sub").textContent = "The MiSTer's network connection, live" + (n.iface ? " (" + n.iface + ")." : ".");
     drawGraph(n.history || []);
+    drawGraph(n.history || [], $("home-net"));
+    $("h-net").textContent = "In " + rate(n.rx) + " · Out " + rate(n.tx) + (n.iface ? " · " + n.iface : "");
     const ul = $("net-now");
     ul.innerHTML = "";
     const add = (name, state) => {
@@ -1177,6 +1497,8 @@ function showActivity() {
     games.set(key, g);
     systems.set(s[2], (systems.get(s[2]) || 0) + s[1]);
   }
+  const week = all.filter((s) => known(s[0]) && s[0] >= now - 7 * 86400).reduce((a, s) => a + s[1], 0);
+  $("h-week").textContent = week ? hm(week) : "None yet";
   $("a-time").textContent = hm(total);
   $("a-sessions").textContent = ss.length.toLocaleString();
   $("a-games").textContent = games.size.toLocaleString();
@@ -1296,6 +1618,7 @@ $("d-send").onclick = () => {
 
 setInterval(() => { if (!uploading && !$("app").classList.contains("hidden")) refresh(); }, 10000);
 setInterval(netTick, 1000);
+setInterval(loadLive, 2000);
 setInterval(() => { if (!$("app").classList.contains("hidden")) loadSaves(); }, 30000);
 </script>
 </body>

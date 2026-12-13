@@ -62,23 +62,28 @@ mix of the three. A plays the game shown.
 ### The upload page
 
 Open the MiSTer's address in a browser on your phone or PC (Settings → Upload
-page shows it, with a PIN). Screenshots from a pretend SD card with made-up
-saves, play history and radio songs.
+page shows it, with a PIN). It's split into sections: Home, Games, Box art &
+details, Saves, Radio, Activity, Network and Accounts, in a menu on a computer
+and as tabs on a phone. Home shows the last game played (or the one running),
+the radio, the box for adding games, and the SD card. The Radio section shows
+the station and song playing on the TV, with play, stop, next, favorite and
+volume. Screenshots from a pretend SD card with made-up saves, play history and
+radio songs.
 
 **Your accounts:** ScreenScraper (more box art) and TheGamesDB (descriptions and
 details) are used under your own free accounts. Sign in to ScreenScraper and
 paste your TheGamesDB API key in the upload page's "Your accounts" section; they
 stay on the MiSTer's SD card.
 
-| Your games | One system |
+| Home | Radio |
 | --- | --- |
+| ![Home: the last game played, the radio playing with Stop, the box for adding games, totals and the SD card](docs/screenshots/web-home.png) | ![Radio: the song and station playing on the TV with stop, previous, next, favorite and volume; the stations, each with Play and a star](docs/screenshots/web-radio.png) |
+| **Your games** | **One system** |
 | ![Your games: a card for each system, with its console picture and game count](docs/screenshots/web-systems.png) | ![A system's games as covers with an A–Z bar; tick several and remove them together](docs/screenshots/web-games.png) |
 | **Game details** | **Network** |
 | ![Game details: add a Skraper gamelist.xml for a system, and see how many games have details](docs/screenshots/web-details.png) | ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) |
 | **Saves and save states** | **Activity** |
 | ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
-| **Radio stations** | |
-| ![Radio stations: add your own MP3 stream with a name and description; the built-in stations listed](docs/screenshots/web-radio.png) | |
 
 ## Try it
 

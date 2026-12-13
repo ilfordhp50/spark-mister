@@ -225,6 +225,7 @@ int App::run() {
             if (radio_->take_changes()) {
                 dirty_ = true;
                 if (!busy && top().screen != Screen::Returning) publish_now_playing();  // the station or song changed
+                else push_live();
             }
             web_->set_busy(busy);
             if (!busy) update_web();
@@ -381,10 +382,6 @@ void App::launch(int game) {
 // Tells the Discord helper what's on: a game (with when it started), or
 // browsing Spark. Called when that changes.
 void App::publish_now_playing(int game, const std::string& system_id, const std::string& title) {
-    if (!settings_.discord) {
-        web_->set_now_playing("");
-        return;
-    }
     auto q = [](const std::string& s) {
         std::string o = "\"";
         for (unsigned char c : s) {
@@ -413,7 +410,95 @@ void App::publish_now_playing(int game, const std::string& system_id, const std:
              ",\"since\":" + std::to_string((long long)std::time(nullptr)) + ",\"art\":" + q(art) +
              ",\"console\":" + q(console);
     }
-    web_->set_now_playing(j + "}");
+    np_ = j;
+    push_live();
+}
+
+void App::push_live() {
+    if (!web_) return;
+    web_->set_now_playing(settings_.discord && !np_.empty() ? np_ + "}" : "");
+    auto q = [](const std::string& s) {
+        std::string o = "\"";
+        for (unsigned char c : s) {
+            if (c == '"' || c == '\\') o += '\\';
+            if (c >= 0x20) o += char(c);
+        }
+        return o + "\"";
+    };
+    std::string j = np_.empty() ? "{\"state\":\"browsing\"" : np_;
+    // The radio, in full: the page shows it and its buttons.
+    const char* st = "off";
+    switch (radio_->state()) {
+        case Radio::State::Connecting: st = "connecting"; break;
+        case Radio::State::Playing: st = "playing"; break;
+        case Radio::State::Error: st = "error"; break;
+        default: break;
+    }
+    std::string url = radio_->playing_url();
+    if (radio_->state() == Radio::State::Off && !radio_resume_.empty()) {
+        st = "paused";  // stopped for a game, back after it
+        url = radio_resume_;
+    }
+    std::string name = radio_->playing_name(), about;
+    for (const Station& s : radio_->stations())
+        if (s.url == url) {
+            name = s.name;
+            about = s.about;
+        }
+    j += std::string(",\"player\":{\"state\":\"") + st + "\",\"url\":" + q(url) + ",\"station\":" + q(name) +
+         ",\"about\":" + q(about) + ",\"song\":" + q(radio_->state() == Radio::State::Playing ? radio_->title() : "") +
+         ",\"since\":" + std::to_string(radio_->since()) + ",\"error\":" +
+         q(radio_->state() == Radio::State::Error ? radio_->error() : "") + ",\"volume\":" +
+         std::to_string(settings_.radio_volume) + ",\"in_games\":" + (settings_.radio_in_games ? "true" : "false") +
+         ",\"favorites\":[";
+    bool first = true;
+    for (const Station& s : radio_->stations())
+        if (radio_->favorite(s.url)) {
+            j += std::string(first ? "" : ",") + q(s.url);
+            first = false;
+        }
+    j += "]}";
+    // The last game played, for Home.
+    std::vector<int> rec = lib_.scanning() ? std::vector<int>() : lib_.recent();
+    if (!rec.empty()) {
+        const Game& g = lib_.games()[rec[0]];
+        std::string prefix = p_.root + "/";
+        std::string rel = g.path.compare(0, prefix.size(), prefix) == 0 ? g.path.substr(prefix.size()) : g.path;
+        j += ",\"last\":{\"title\":" + q(g.title) + ",\"system\":" + q(Library::systems()[g.system].name) +
+             ",\"system_id\":" + q(Library::systems()[g.system].id) + ",\"path\":" + q(rel) + ",\"seconds\":" +
+             std::to_string(activity_.seconds_for(g.path)) + "}";
+    }
+    web_->set_live(j + "}");
+}
+
+// The page's radio buttons: the same as on the TV's Radio screen.
+void App::handle_web_radio() {
+    std::vector<WebServer::RadioCmd> cmds = web_->take_radio_cmds();
+    if (cmds.empty()) return;
+    const auto& list = radio_->stations();
+    for (const WebServer::RadioCmd& c : cmds) {
+        if (c.action == "play") {
+            for (const Station& s : list)
+                if (s.url == c.url) radio_->play(s);
+        } else if (c.action == "stop") {
+            radio_->stop();
+            radio_resume_.clear();
+        } else if ((c.action == "next" || c.action == "prev") && !list.empty()) {
+            int cur = -1, n = int(list.size());
+            for (int i = 0; i < n; ++i)
+                if (list[i].url == radio_->playing_url()) cur = i;
+            int next = cur < 0 ? 0 : (cur + (c.action == "next" ? 1 : n - 1)) % n;
+            radio_->play(list[next]);
+        } else if (c.action == "favorite" && !c.url.empty()) {
+            radio_->toggle_favorite(c.url);
+        } else if (c.action == "volume") {
+            settings_.radio_volume = std::max(0, std::min(100, c.value));
+            radio_->set_volume(settings_.radio_volume);
+            settings_.save(p_.spark_dir());
+        }
+    }
+    dirty_ = true;
+    push_live();
 }
 
 // A core is running a game: Spark's own launch, or one from MiSTer's menu
@@ -1220,7 +1305,9 @@ void App::update_web() {
     if (web_->take_radio_changed()) {
         radio_->reload();
         dirty_ = true;
+        push_live();
     }
+    handle_web_radio();
     if (web_->take_details_changed()) start_metadata();  // a gamelist.xml was added or removed
     if (web_->take_library_changed()) rescan_wanted_ = true;
     if (rescan_wanted_ && !lib_.scanning()) {
@@ -1229,6 +1316,7 @@ void App::update_web() {
     }
     if (since(started_) - web_status_at_ < 1.0) return;
     web_status_at_ = since(started_);
+    if (web_->running()) push_live();  // last played, play time
     // The page's "Your games" list, made again when the library changes.
     if (web_->running() && !lib_.scanning() &&
         (lib_.games().data() != web_games_data_ || lib_.games().size() != web_games_n_)) {
@@ -2476,6 +2564,7 @@ void App::handle_radio(Button b) {
     if (v.sel < v.top) v.top = v.sel;
     if (v.sel >= v.top + rows) v.top = v.sel - rows + 1;
     dirty_ = true;
+    push_live();
 }
 
 void App::draw_radio() {
