@@ -30,7 +30,7 @@ game details are made up too.
 
 | Home | All games |
 | --- | --- |
-| ![Home screen: Continue playing with box art, play time and when, then five tiles: All games, Systems, Activity, Favorites, Settings](docs/screenshots/home.png) | ![All games, with a system badge on each game, the selected game's box art with its cartridge, and an A–Z strip](docs/screenshots/all-games.png) |
+| ![Home screen: Continue playing with box art, play time and when, then six tiles: All games, Systems, Activity, Favorites, Settings, Radio; the radio playing in the bottom bar](docs/screenshots/home.png) | ![All games, with a system badge on each game, the selected game's box art with its cartridge, and an A–Z strip](docs/screenshots/all-games.png) |
 | **Systems** | **One system** |
 | ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
 | **Game details** (Y on a game) | **Game details without a description** |
@@ -41,8 +41,10 @@ game details are made up too.
 | ![Activity: play time this week and all time, most played games, the last 7 days and time per system](docs/screenshots/activity.png) | ![The Favorites list](docs/screenshots/favorites.png) |
 | **Settings** (in groups) | **Settings → Appearance** |
 | ![Settings in six groups: Appearance, Start-up, Controllers, Network, Library, System](docs/screenshots/settings.png) | ![Appearance: theme, Systems view, box art, box art style, Find missing box art and the screensaver](docs/screenshots/appearance.png) |
-| **Settings → Network** | **Systems as a list** |
-| ![Network: the upload page's PIN and live network activity, with in and out speeds and a one-minute graph](docs/screenshots/network.png) | ![Systems shown as a plain list with game counts](docs/screenshots/systems-list.png) |
+| **Systems as a list** | |
+| ![Systems shown as a plain list with game counts](docs/screenshots/systems-list.png) | |
+| **Radio** | **Settings → Network** (radio during games) |
+| ![Radio: a list of stations, and the one playing with a LIVE tag, the song, moving bars and the volume](docs/screenshots/radio.png) | ![Network: the upload page, ScreenScraper, Discord status and Radio during games, with live network activity](docs/screenshots/network.png) |
 | **Controller setup** (pad with sticks) | **Try it out** (SNES-style pad) |
 | ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad (no sticks), with the pressed button lit](docs/screenshots/controller-try.png) |
 
@@ -61,7 +63,7 @@ mix of the three. A plays the game shown.
 
 Open the MiSTer's address in a browser on your phone or PC (Settings → Upload
 page shows it, with a PIN). Screenshots from a pretend SD card with made-up
-saves and play history.
+saves, play history and radio songs.
 
 **Your accounts:** ScreenScraper (more box art) and TheGamesDB (descriptions and
 details) are used under your own free accounts. Sign in to ScreenScraper and
@@ -75,6 +77,8 @@ stay on the MiSTer's SD card.
 | ![Game details: add a Skraper gamelist.xml for a system, and see how many games have details](docs/screenshots/web-details.png) | ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) |
 | **Saves and save states** | **Activity** |
 | ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
+| **Radio stations** | |
+| ![Radio stations: add your own MP3 stream with a name and description; the built-in stations listed](docs/screenshots/web-radio.png) | |
 
 ## Try it
 
