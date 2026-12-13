@@ -184,7 +184,8 @@ int App::run() {
                     }
                     if (t >= saver_frame_) {  // slow movement: a few frames a second is enough
                         std::string st = saver_style_now();
-                        saver_frame_ = t + std::chrono::milliseconds(st == "clock" ? 1000 : st == "wall" ? 66 : 100);
+                        bool radio_on = radio_->state() == Radio::State::Playing || radio_->state() == Radio::State::Connecting;
+                        saver_frame_ = t + std::chrono::milliseconds(st == "clock" && !radio_on ? 1000 : st == "wall" ? 66 : 100);
                         dirty_ = true;
                     }
                 }
@@ -3339,9 +3340,11 @@ void App::draw_saver() {
     else if (saver_games_.empty()) {
         g_->spark_icon(kScreenW / 2, 210, 48, theme::accent);
         g_->text("Press any button", Font::Semi, 13, kScreenW / 2, 452, theme::text_faint, Align::Center);
+        draw_saver_radio(16, 14, 300);
         return;
     } else if (st == "wall") draw_saver_wall();
     else draw_saver_slideshow();
+    if (st != "clock") draw_saver_radio(16, 14, 300);
     g_->text(saver_shown_ >= 0 ? "A Play  \xC2\xB7  any other button wakes Spark" : "Press any button", Font::Semi, 13,
              kScreenW / 2, 452, theme::text_faint, Align::Center);
 }
@@ -3492,6 +3495,29 @@ void App::draw_saver_clock() {
     g_->text(sub, Font::Body, 14, 50, y + 52, theme::text_dim, Align::Left, 290);
     if (!art_->get(p_.renderer(), gm)) dirty_ = true;
     draw_art(gm, 360, 60, 250, 320, false);
+    draw_saver_radio(44, 372, 290);
+}
+
+// While the radio plays: moving bars, the station, the song and how long.
+void App::draw_saver_radio(int x, int y, int w) {
+    Radio::State st = radio_->state();
+    if (st != Radio::State::Playing && st != Radio::State::Connecting) return;
+    const int h = 48;
+    g_->round_rect(x, y, w, h, 12, theme::panel.with_alpha(225));
+    draw_eq(x + 14, y + 15, 18, 4, 3, 2, theme::accent, st != Radio::State::Playing);
+    int tx = x + 40, tw = w - 52;
+    std::string line2;
+    if (st == Radio::State::Connecting) line2 = "Connecting\xE2\x80\xA6";
+    else {
+        line2 = radio_->title();
+        long long secs = (long long)std::time(nullptr) - radio_->since();
+        if (radio_->since() > 0 && secs >= 60) {
+            std::string d = Activity::duration(secs);
+            line2 += (line2.empty() ? "Listening for " : " \xC2\xB7 ") + d;
+        }
+    }
+    g_->text(radio_->playing_name(), Font::Semi, 15, tx, y + 6, theme::text, Align::Left, tw);
+    g_->text(line2, Font::Body, 13, tx, y + 26, theme::text_dim, Align::Left, tw);
 }
 
 void App::draw_search() {
