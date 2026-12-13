@@ -61,6 +61,11 @@ public:
     void set_busy(bool busy) { busy_ = busy; }
     // A JSON object with what the page shows about Spark (games, account...).
     void set_status(const std::string& json);
+    // What's playing, for the Discord helper on a PC ("" = switched off).
+    void set_now_playing(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        now_playing_ = std::move(json);
+    }
 
     // The library, for the page's "Your games" list: a JSON array, and for
     // each game (path relative to the root) its box art file, also relative.
@@ -82,6 +87,26 @@ public:
     // True once after files were added / the account was changed.
     bool take_library_changed() { return library_changed_.exchange(false); }
     bool take_account_changed() { return account_changed_.exchange(false); }
+    bool take_tgdb_changed() { return tgdb_changed_.exchange(false); }
+    bool take_radio_changed() { return radio_changed_.exchange(false); }
+    // What the TV is doing (game, radio, last played), for the page's Home and
+    // Radio sections: a JSON object.
+    void set_live(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        live_ = std::move(json);
+    }
+    // Radio buttons pressed on the page: play (url), stop, next, prev,
+    // favorite (url), volume (value 0-100).
+    struct RadioCmd {
+        std::string action, url;
+        int value = 0;
+    };
+    std::vector<RadioCmd> take_radio_cmds() {
+        std::lock_guard<std::mutex> l(mu_);
+        std::vector<RadioCmd> out;
+        out.swap(radio_cmds_);
+        return out;
+    }
     // A gamelist.xml was added or removed: game details need reading again.
     bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
@@ -99,6 +124,8 @@ private:
     void handle_upload(int fd, const Request& r, std::string& body_start);
     void handle_place(int fd, const std::string& body);
     void handle_account(int fd, const std::string& body);
+    void handle_tgdb_key(int fd, const std::string& body);
+    void handle_radio(int fd, const std::string& body);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
@@ -126,8 +153,8 @@ private:
     std::string pin_;
     int listen_fd_ = -1, port_ = 0;
     std::thread thread_;
-    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false},
-        details_changed_{false};
+    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false}, tgdb_changed_{false},
+        details_changed_{false}, radio_changed_{false};
     std::atomic<int> added_{0};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below
@@ -135,6 +162,9 @@ private:
     std::condition_variable conn_cv_;
     std::string status_ = "{}", last_added_;
     std::string games_json_ = "[]";
+    std::string now_playing_;
+    std::string live_ = "{}";
+    std::vector<RadioCmd> radio_cmds_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> game_systems_;  // relative path -> system id

@@ -18,11 +18,17 @@ struct Settings {
     std::string start_with = "home";
     std::string theme = "midnight";
     bool wiki = true;
+    bool tgdb = true;
+    bool discord = false;  // the now-playing address for the Discord helper
+    int radio_volume = 70;        // 0-100
+    bool radio_in_games = false;  // keep the radio playing while a game runs
     int screensaver_min = 5;   // box art after this many minutes without a button; 0 = never
     std::string saver_style = "slideshow";  // slideshow, wall, clock or mix
     std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id
     bool art_composed = true;  // box art with a region flag and a cartridge or disc, or the plain box
     std::string systems_view = "icons";  // Systems screen: "icons" (console grid) or "list"
+    std::string home_layout = "classic";  // Home: "classic" or "hero"
+    std::string list_view = "names";      // game lists: "names" or "covers"
     bool box_art = true;  // show box art where it's been downloaded
     bool art_guess = false;  // ...and download the closest name for games the collection doesn't have exactly
     bool web = true;      // the upload page (a web server on the network)

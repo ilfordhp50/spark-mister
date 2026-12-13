@@ -9,6 +9,8 @@
 #include "hotkeys.h"
 #include "boxart.h"
 #include "metadata.h"
+#include "tgdb.h"
+#include "radio.h"
 #include "wiki.h"
 #include "consoles.h"
 #include "gfx.h"
@@ -48,6 +50,7 @@ enum class Screen {
     ArtFinder,  // pick a game's box art from names like it in the collection
     GameInfo,   // a game's details: picture, facts, description (View::system = the game)
     Search,     // an on-screen keyboard; results as you type
+    Radio,      // internet radio: stations, and what's playing
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -112,13 +115,20 @@ private:
     void draw_systems();
     void draw_settings();
     void draw_activity();
+    void draw_radio();
+    void draw_radio_icon(int cx, int cy, int size, Color c);
+    void draw_eq(int x, int y, int h, int bars, int bw, int gap, Color c, bool still);
     void draw_message();
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
     void draw_header(const std::string& title, const std::string& right);
     void draw_help(const std::vector<std::pair<const char*, std::string>>& hints);
     bool art_status_shown();      // something is working in the background, on a screen that shows it
     std::string status_label(std::string* name);  // what: "Box art" / "Game details", and on what
-    void count_details();         // details_have_ / per system, after details arrive
+    void count_details();
+    void push_live();          // the page's Home and Radio: game, radio, last played
+    void handle_web_radio();   // radio buttons pressed on the upload page
+    std::string np_;           // the last now-playing JSON, without its closing brace
+    void publish_now_playing(int game = -1, const std::string& system_id = "", const std::string& title = "");         // details_have_ / per system, after details arrive
     int details_have_ = 0;
     bool meta_was_busy_ = false;
     std::map<std::string, std::pair<int, int>> details_by_system_;  // id -> (with details, games)
@@ -146,6 +156,14 @@ private:
     std::unique_ptr<BoxArt> art_;
     std::unique_ptr<Metadata> meta_;
     std::unique_ptr<Wiki> wiki_;
+    std::unique_ptr<TheGamesDB> tgdb_;
+    std::unique_ptr<Radio> radio_;
+    std::string radio_resume_;  // the station a game stopped, to start again after
+    bool radio_status_ = false;  // the bottom-right status is the radio's
+    Clock::time_point next_radio_frame_{};
+    // A game's details: the gamelist.xml and libretro's, gaps filled from TheGamesDB.
+    GameInfo details(const std::string& system_id, const std::string& path, bool* tgdb_found = nullptr,
+                     bool* tgdb_pending = nullptr);
     int info_rows_ = 4;  // description lines on screen right now
     std::unique_ptr<WebServer> web_;
     std::unique_ptr<Updater> updater_;
@@ -211,6 +229,7 @@ private:
     void sync_hotkeys();
     void hotkeys_tick();
     void handle_hotkeys(Button b);
+    void handle_radio(Button b);
     void draw_hotkeys();
     // Box art finder (View::system = the game).
     void open_art_finder(int game);
@@ -234,9 +253,14 @@ private:
     std::string saver_style_now() const;
     void saver_start();
     void draw_saver();
+    void draw_home_hero();
+    void handle_home_hero(Button b);
+    void draw_tile_icon(int i, int ix, int iy, Color ic);
+    void draw_list_covers();
     void draw_saver_slideshow();
     void draw_saver_wall();
     void draw_saver_clock();
+    void draw_saver_radio(int x, int y, int w);  // the station and song, while the radio plays
     void open_search();
     void handle_search(Button b);
     void draw_search();

@@ -9,6 +9,7 @@
 
 #include "library.h"
 #include "metadata.h"
+#include "radio.h"
 #include "screenscraper.h"
 #include "zip.h"
 
@@ -659,6 +660,19 @@ void WebServer::serve(int fd) {
         return;
     }
 
+    // What's playing, for the Discord helper: no PIN (it only says the game's
+    // name), and only when Settings > Network > Discord status is on.
+    if (r.method == "GET" && r.path == "/api/now-playing") {
+        std::string json;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            json = now_playing_;
+        }
+        if (json.empty()) reply(fd, 200, "{\"ok\":true,\"enabled\":false}");
+        else reply(fd, 200, json);
+        return;
+    }
+
     // The PIN, from a header (or ?pin= for a quick test in a browser).
     std::string pin;
     auto h = r.headers.find("x-spark-pin");
@@ -681,6 +695,22 @@ void WebServer::serve(int fd) {
         bad_pins_ = 0;
     }
 
+    if (r.method == "GET" && r.path == "/api/live") {
+        struct statvfs vs{};
+        long long free_b = -1, total_b = -1;
+        if (statvfs(root_.c_str(), &vs) == 0) {
+            free_b = (long long)vs.f_bavail * (long long)vs.f_frsize;
+            total_b = (long long)vs.f_blocks * (long long)vs.f_frsize;
+        }
+        std::string live;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            live = live_;
+        }
+        reply(fd, 200, "{\"ok\":true,\"free_bytes\":" + std::to_string(free_b) + ",\"total_bytes\":" +
+                           std::to_string(total_b) + ",\"live\":" + live + "}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/net") {
         reply(fd, 200, net_json());
         return;
@@ -711,6 +741,19 @@ void WebServer::serve(int fd) {
     }
     if (r.method == "GET" && r.path == "/api/art/missing") {
         handle_art_missing(fd);
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/radio") {
+        std::string out = "{\"ok\":true,\"stations\":[";
+        bool first = true;
+        auto add = [&](const Station& s) {
+            out += std::string(first ? "" : ",") + "{\"name\":" + json_str(s.name) + ",\"url\":" + json_str(s.url) +
+                   ",\"about\":" + json_str(s.about) + ",\"own\":" + (s.own ? "true" : "false") + "}";
+            first = false;
+        };
+        for (const Station& s : Radio::builtin()) add(s);
+        for (const Station& s : Radio::load_own(spark_dir_)) add(s);
+        reply(fd, 200, out + "]}");
         return;
     }
     if (r.method == "GET" && r.path == "/api/details") {
@@ -773,6 +816,8 @@ void WebServer::serve(int fd) {
     }
     if (r.method == "POST" && r.path == "/api/place") handle_place(fd, body);
     else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
+    else if (r.method == "POST" && r.path == "/api/thegamesdb") handle_tgdb_key(fd, body);
+    else if (r.method == "POST" && r.path == "/api/radio") handle_radio(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
@@ -1079,6 +1124,121 @@ void WebServer::handle_account(int fd, const std::string& body) {
     }
     std::fprintf(stderr, "spark: upload page: ScreenScraper account set (%s)\n", user.empty() ? "removed" : user.c_str());
     account_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+// The user's own TheGamesDB API key (empty: use Spark's built-in one).
+void WebServer::handle_tgdb_key(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string key = j["apikey"].text();
+    for (char c : key)
+        if (!std::isalnum(static_cast<unsigned char>(c))) {
+            reply_error(fd, 400, "An API key is only letters and numbers");
+            return;
+        }
+    std::string path = spark_dir_ + "/thegamesdb.ini";
+    if (key.empty()) {
+        std::remove(path.c_str());
+    } else {
+        std::ofstream out(path, std::ios::trunc);
+        out << "# Your own TheGamesDB API key, for game details. Set from Spark's upload page.\n"
+            << "apikey=" << key << "\n";
+        out.close();
+        if (!out) {
+            reply_error(fd, 500, "Couldn't save it on the SD card");
+            return;
+        }
+    }
+    std::fprintf(stderr, "spark: upload page: TheGamesDB key %s\n", key.empty() ? "removed" : "set");
+    tgdb_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+// ---- radio stations ---------------------------------------------------------
+
+// {"action":"add","name":..,"url":..,"about":..} or {"action":"remove","url":..}
+void WebServer::handle_radio(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    auto clean = [](std::string s) {
+        for (char& c : s)
+            if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        while (!s.empty() && s[0] == ' ') s.erase(0, 1);
+        return s;
+    };
+    std::string action = j["action"].text(), url = clean(j["url"].text());
+    if (action == "play" || action == "stop" || action == "next" || action == "prev" || action == "favorite" ||
+        action == "volume") {
+        if (busy_ && action != "volume" && action != "favorite") {
+            reply_error(fd, 503, "A game is running. The radio comes back when you quit it.");
+            return;
+        }
+        RadioCmd c;
+        c.action = action;
+        c.url = url;
+        c.value = std::atoi(j["value"].text().c_str());
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (radio_cmds_.size() < 32) radio_cmds_.push_back(c);
+        }
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
+    std::vector<Station> own = Radio::load_own(spark_dir_);
+    if (action == "add") {
+        std::string name = clean(j["name"].text()), about = clean(j["about"].text());
+        if (name.empty()) {
+            reply_error(fd, 400, "Give the station a name");
+            return;
+        }
+        if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+            reply_error(fd, 400, "The address starts with http:// or https://");
+            return;
+        }
+        if (name.size() > 60 || url.size() > 500 || about.size() > 80) {
+            reply_error(fd, 400, "That\xE2\x80\x99s too long");
+            return;
+        }
+        for (const Station& s : Radio::builtin())
+            if (s.url == url) {
+                reply_error(fd, 400, "Spark already has that station");
+                return;
+            }
+        for (const Station& s : own)
+            if (s.url == url) {
+                reply_error(fd, 400, "You already added that station");
+                return;
+            }
+        Station s;
+        s.name = name;
+        s.url = url;
+        s.about = about;
+        own.push_back(s);
+    } else if (action == "remove") {
+        size_t before = own.size();
+        own.erase(std::remove_if(own.begin(), own.end(), [&](const Station& s) { return s.url == url; }), own.end());
+        if (own.size() == before) {
+            reply_error(fd, 404, "No such station");
+            return;
+        }
+    } else {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    if (!Radio::save_own(spark_dir_, own)) {
+        reply_error(fd, 500, "Couldn't save it on the SD card");
+        return;
+    }
+    std::fprintf(stderr, "spark: upload page: radio station %s\n", action == "add" ? "added" : "removed");
+    radio_changed_ = true;
     reply(fd, 200, "{\"ok\":true}");
 }
 
