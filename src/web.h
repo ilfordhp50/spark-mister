@@ -89,6 +89,24 @@ public:
     bool take_account_changed() { return account_changed_.exchange(false); }
     bool take_tgdb_changed() { return tgdb_changed_.exchange(false); }
     bool take_radio_changed() { return radio_changed_.exchange(false); }
+    // What the TV is doing (game, radio, last played), for the page's Home and
+    // Radio sections: a JSON object.
+    void set_live(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        live_ = std::move(json);
+    }
+    // Radio buttons pressed on the page: play (url), stop, next, prev,
+    // favorite (url), volume (value 0-100).
+    struct RadioCmd {
+        std::string action, url;
+        int value = 0;
+    };
+    std::vector<RadioCmd> take_radio_cmds() {
+        std::lock_guard<std::mutex> l(mu_);
+        std::vector<RadioCmd> out;
+        out.swap(radio_cmds_);
+        return out;
+    }
     // A gamelist.xml was added or removed: game details need reading again.
     bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
@@ -145,6 +163,8 @@ private:
     std::string status_ = "{}", last_added_;
     std::string games_json_ = "[]";
     std::string now_playing_;
+    std::string live_ = "{}";
+    std::vector<RadioCmd> radio_cmds_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> game_systems_;  // relative path -> system id

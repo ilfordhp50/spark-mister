@@ -61,3 +61,32 @@ if grep -q StreamTitle "$out/played.mp3"; then echo "radio: metadata got into th
 [ -z "$(tr -d A < "$out/played.mp3")" ] || { echo "radio: the audio was changed"; exit 1; }
 grep -q "an MP3 stream" "$out/log" || { echo "radio: the AAC station wasn't refused"; exit 1; }
 echo "radio: playing a pretend station passed ($(wc -c < "$out/played.mp3") bytes played)"
+
+# The upload page's buttons: Play a station, see it and its song, then Stop.
+printf 'pin=4321\n' > "$out/sd/spark/web.ini"
+SPARK_RADIO_PLAYER="cat > /dev/null" SPARK_ART_BASE=http://127.0.0.1:1 SPARK_META_BASE=http://127.0.0.1:1 \
+SPARK_WIKI_BASE=http://127.0.0.1:1 SPARK_TGDB_BASE=http://127.0.0.1:1 SPARK_WEB_PORT=28994 \
+    "$spark" --headless --root "$out/sd" --keys "$(printf 'wait,%.0s' $(seq 14))wait" > "$out/log2" 2>&1 &
+sp=$!
+U=http://127.0.0.1:28994
+api() { curl -s -H "X-Spark-Pin: 4321" "$@"; }
+for _ in $(seq 50); do curl -s -o /dev/null "$U/" && break; sleep 0.2; done
+api -X POST -d "{\"action\":\"play\",\"url\":\"http://127.0.0.1:$port/redirect\"}" "$U/api/radio" | grep -q '"ok":true' ||
+    { kill $sp; echo "radio: the page's Play was refused"; exit 1; }
+ok=
+for _ in $(seq 30); do
+    api "$U/api/live" | grep -q '"state":"playing","url":"http://127.0.0.1:'$port'/redirect","station":"Pretend station".*"song":"Pretend Band - Test Song"' && { ok=1; break; }
+    sleep 0.3
+done
+[ -n "$ok" ] || { kill $sp; echo "radio: the page didn't see the station playing"; api "$U/api/live"; exit 1; }
+api -X POST -d '{"action":"volume","value":40}' "$U/api/radio" > /dev/null
+api -X POST -d '{"action":"stop"}' "$U/api/radio" > /dev/null
+ok=
+for _ in $(seq 20); do
+    api "$U/api/live" | grep -q '"player":{"state":"off".*"volume":40' && { ok=1; break; }
+    sleep 0.3
+done
+kill $sp 2>/dev/null || true
+[ -n "$ok" ] || { echo "radio: the page's Stop or volume didn't work"; exit 1; }
+grep -q "radio_volume=40" "$out/sd/spark/settings.ini" || { echo "radio: the page's volume wasn't saved"; exit 1; }
+echo "radio: the upload page's play, volume and stop passed"
