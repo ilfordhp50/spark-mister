@@ -49,6 +49,7 @@ public:
     std::string playing_name() const;
     std::string title() const;  // the song, if the station says
     std::string error() const;
+    long long since() const { return since_; }  // when the station was started (Unix time)
     bool take_changes() { return changed_.exchange(false); }
 
     // ICY metadata: StreamTitle='...'; -> the title.
@@ -79,6 +80,7 @@ private:
     std::atomic<unsigned> gen_{0};
     std::atomic<int> curl_pid_{0}, player_pid_{0};
     std::atomic<int> want_volume_{70};
+    std::atomic<long long> since_{0};
     std::thread thread_;
 };
 

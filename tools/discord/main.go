@@ -40,6 +40,13 @@ type NowPlaying struct {
 	Since    int64  `json:"since"`
 	Art      string `json:"art"`
 	Console  string `json:"console"`
+	Radio    *Radio `json:"radio"` // Spark's radio, while browsing
+}
+
+type Radio struct {
+	Station string `json:"station"`
+	Song    string `json:"song"`
+	Since   int64  `json:"since"`
 }
 
 type Config struct {
@@ -114,6 +121,24 @@ func loadConfig(args []string) (Config, error) {
 // The Discord activity for what Spark says (nil: clear the status).
 func activityFor(n *NowPlaying, boxArt bool) map[string]any {
 	if n == nil || !n.Enabled || n.State != "playing" {
+		if n != nil && n.Enabled && n.State == "browsing" && n.Radio != nil && n.Radio.Station != "" {
+			// "Listening to" rather than "Playing" (Discord's type 2), if this Discord allows it.
+			a := map[string]any{
+				"type":   2,
+				"assets": map[string]any{"large_image": "mister", "large_text": "Spark radio"},
+			}
+			if n.Radio.Song != "" {
+				a["details"] = clip(n.Radio.Song)
+				a["state"] = clip(n.Radio.Station)
+			} else {
+				a["details"] = clip(n.Radio.Station)
+				a["state"] = "Spark radio"
+			}
+			if n.Radio.Since > 0 {
+				a["timestamps"] = map[string]any{"start": n.Radio.Since}
+			}
+			return a
+		}
 		if n != nil && n.Enabled && n.State == "browsing" {
 			return map[string]any{
 				"details": "Browsing games",
@@ -207,6 +232,7 @@ func run(cfg Config, stop <-chan struct{}) {
 	var d *Discord
 	lastKey := "-"
 	lastMsg := ""
+	noType := false         // this Discord refused "Listening to": send it as "Playing"
 	say := func(m string) { // log only changes
 		if m != lastMsg {
 			log.Println(m)
@@ -225,9 +251,14 @@ func run(cfg Config, stop <-chan struct{}) {
 			act = activityFor(n, cfg.BoxArt)
 			if n.State == "playing" {
 				say("Playing: " + n.Game + " (" + n.System + ")")
+			} else if n.Radio != nil && n.Radio.Station != "" {
+				say("Listening: " + n.Radio.Station)
 			} else {
 				say("Browsing in Spark.")
 			}
+		}
+		if noType && act != nil {
+			delete(act, "type")
 		}
 		key, _ := json.Marshal(act)
 		if d == nil {
@@ -240,7 +271,15 @@ func run(cfg Config, stop <-chan struct{}) {
 			}
 		}
 		if d != nil && string(key) != lastKey {
-			if err := d.SetActivity(act); err != nil {
+			err := d.SetActivity(act)
+			if err != nil && act != nil && act["type"] != nil && strings.Contains(err.Error(), "refused") {
+				noType = true
+				delete(act, "type")
+				k, _ := json.Marshal(act)
+				key = k
+				err = d.SetActivity(act)
+			}
+			if err != nil {
 				say("Lost Discord: " + err.Error())
 				d.Close()
 				d = nil

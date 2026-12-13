@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 
 extern char** environ;
@@ -149,6 +150,7 @@ void Radio::play(const Station& s) {
     }
     state_ = State::Connecting;
     changed_ = true;
+    since_ = (long long)std::time(nullptr);
     unsigned gen = ++gen_;
     std::fprintf(stderr, "spark: radio: playing %s\n", s.name.c_str());
     thread_ = std::thread(&Radio::run, this, s, gen);

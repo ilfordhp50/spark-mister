@@ -222,7 +222,10 @@ int App::run() {
                     if (st.url == radio_resume_) radio_->play(st);
                 radio_resume_.clear();
             }
-            if (radio_->take_changes()) dirty_ = true;
+            if (radio_->take_changes()) {
+                dirty_ = true;
+                if (!busy && top().screen != Screen::Returning) publish_now_playing();  // the station or song changed
+            }
             web_->set_busy(busy);
             if (!busy) update_web();
             if (!busy && art_->take_changes(p_.renderer())) dirty_ = true;
@@ -393,6 +396,9 @@ void App::publish_now_playing(int game, const std::string& system_id, const std:
     std::string j = "{\"ok\":true,\"enabled\":true,\"spark\":\"" SPARK_VERSION "\"";
     if (title.empty()) {
         j += ",\"state\":\"browsing\"";
+        if (radio_ && radio_->state() == Radio::State::Playing)
+            j += ",\"radio\":{\"station\":" + q(radio_->playing_name()) + ",\"song\":" + q(radio_->title()) +
+                 ",\"since\":" + std::to_string(radio_->since()) + "}";
     } else {
         std::string sys_name, console;
         for (const System& s : Library::systems())

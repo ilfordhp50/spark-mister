@@ -17,9 +17,10 @@ import (
 
 // A pretend Discord app: accepts the handshake, records each activity set.
 type fakeDiscord struct {
-	mu    sync.Mutex
-	acts  []map[string]any
-	hello map[string]any
+	mu         sync.Mutex
+	acts       []map[string]any
+	hello      map[string]any
+	refuseType bool // like an older Discord: no "Listening to"
 }
 
 func (f *fakeDiscord) serve(t *testing.T, l net.Listener) {
@@ -58,6 +59,12 @@ func (f *fakeDiscord) serve(t *testing.T, l net.Listener) {
 					args, _ := m["args"].(map[string]any)
 					act, _ := args["activity"].(map[string]any)
 					f.mu.Lock()
+					if f.refuseType && act != nil && act["type"] != nil {
+						f.mu.Unlock()
+						send(map[string]any{"cmd": "SET_ACTIVITY", "evt": "ERROR", "nonce": m["nonce"],
+							"data": map[string]any{"code": 4000, "message": "child \"type\" fails"}})
+						continue
+					}
 					f.acts = append(f.acts, act)
 					f.mu.Unlock()
 					send(map[string]any{"cmd": "SET_ACTIVITY", "nonce": m["nonce"], "data": act})
@@ -127,9 +134,20 @@ func TestLoop(t *testing.T) {
 		t.Fatalf("handshake %v", fd.hello)
 	}
 
+	set(`{"ok":true,"enabled":true,"state":"browsing","radio":{"station":"Rainwave · Video Game","song":"Green Greens","since":1765600050}}`)
+	a := wait("radio", func(a map[string]any) bool { return a != nil && a["details"] == "Green Greens" })
+	if a["state"] != "Rainwave · Video Game" || a["type"] != float64(2) {
+		t.Errorf("radio activity %v", a)
+	}
+	set(`{"ok":true,"enabled":true,"state":"browsing","radio":{"station":"Groove Salad","song":"","since":1765600060}}`)
+	a = wait("radio, no song", func(a map[string]any) bool { return a != nil && a["details"] == "Groove Salad" })
+	if a["state"] != "Spark radio" {
+		t.Errorf("radio without a song %v", a)
+	}
+
 	set(`{"ok":true,"enabled":true,"state":"playing","game":"Super Metroid","system":"Super Nintendo","system_id":"SNES",
 	      "from_menu":false,"since":1765600000,"art":"https://example.com/sm.png","console":"https://example.com/SNES.png"}`)
-	a := wait("playing", func(a map[string]any) bool { return a != nil && a["details"] == "Super Metroid" })
+	a = wait("playing", func(a map[string]any) bool { return a != nil && a["details"] == "Super Metroid" })
 	if a["state"] != "Super Nintendo · Spark" {
 		t.Errorf("state %v", a["state"])
 	}
@@ -187,4 +205,46 @@ func TestConfig(t *testing.T) {
 	if clip("x") != "x " || len([]rune(clip(string(make([]rune, 300))))) != 128 {
 		t.Error("clip")
 	}
+}
+
+// A Discord that refuses "Listening to" gets the radio as "Playing".
+func TestRadioWithoutType(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, "discord-ipc-0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	os.Setenv("SPARK_DISCORD_DIR", dir)
+	fd := &fakeDiscord{refuseType: true}
+	go fd.serve(t, l)
+	spark := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"ok":true,"enabled":true,"state":"browsing","radio":{"station":"Groove Salad","song":"A - B","since":5}}`))
+	}))
+	defer spark.Close()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		run(Config{Mister: spark.URL, ClientID: "1234", BoxArt: true, Every: 50 * time.Millisecond}, stop)
+		close(done)
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if a, n := fd.last(); n > 0 {
+			if a["details"] != "A - B" || a["type"] != nil {
+				t.Errorf("activity %v", a)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, n := fd.last(); n == 0 {
+		t.Fatal("nothing was set")
+	}
+	time.Sleep(300 * time.Millisecond) // not sent again and again
+	if _, n := fd.last(); n != 1 {
+		t.Errorf("sent %d times", n)
+	}
+	close(stop)
+	<-done
 }
