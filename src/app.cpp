@@ -35,7 +35,7 @@ constexpr double kReturnPause = 0.8;
 const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Controller, ResetPads, Hotkeys, Rescan, Details, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -43,7 +43,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page for your phone or PC, and ScreenScraper.", {SetRow::Upload, SetRow::ScreenScraper}},
@@ -53,7 +53,7 @@ const SetGroup kSetGroups[] = {
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
-    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
+    return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames;
 }
@@ -572,6 +572,7 @@ void App::handle(Button b) {
 
 void App::handle_home(Button b) {
     if (b == Button::Start) return open_search();
+    if (settings_.home_layout == "hero") return handle_home_hero(b);
     auto recent = lib_.recent();
     int cards = std::min<int>(3, int(recent.size()));
     if (home_area_ == 0 && cards == 0) home_area_ = 1;
@@ -608,6 +609,44 @@ void App::handle_home(Button b) {
     }
 }
 
+// Hero: the focused recent game big at the top; recent games in a row
+// (area 0), the five tiles in a row below (area 1).
+constexpr int kHeroCards = 5;
+void App::handle_home_hero(Button b) {
+    auto recent = lib_.recent();
+    int cards = std::min<int>(kHeroCards, int(recent.size()));
+    if (home_area_ == 0 && cards == 0) home_area_ = 1;
+    if (home_card_ >= cards) home_card_ = std::max(0, cards - 1);
+    if (home_area_ == 0) {
+        switch (b) {
+            case Button::Left: home_card_ = std::max(0, home_card_ - 1); break;
+            case Button::Right: home_card_ = std::min(cards - 1, home_card_ + 1); break;
+            case Button::Down: home_area_ = 1; home_tile_ = std::min(4, home_card_); break;
+            case Button::A: launch(recent[home_card_]); break;
+            case Button::Y: open_info(recent[home_card_]); break;
+            default: break;
+        }
+        return;
+    }
+    switch (b) {
+        case Button::Left: home_tile_ = std::max(0, home_tile_ - 1); break;
+        case Button::Right: home_tile_ = std::min(4, home_tile_ + 1); break;
+        case Button::Up:
+            if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_); }
+            break;
+        case Button::A:
+            switch (home_tile_) {
+                case kTileAll: open_games(-1); break;
+                case kTileSystems: open_systems(); break;
+                case kTileActivity: push(View{Screen::Activity}); break;
+                case kTileFavorites: open_favorites(); break;
+                case kTileSettings: push(View{Screen::Settings}); break;
+            }
+            break;
+        default: break;
+    }
+}
+
 // A game's letter for jumping: A-Z, or '#' for numbers and the rest.
 static char letter_of(const std::string& title) {
     for (unsigned char c : title) {
@@ -616,6 +655,8 @@ static char letter_of(const std::string& title) {
     }
     return '#';
 }
+
+constexpr int kCoverCols = 5, kCoverRows = 2;
 
 void App::handle_list(Button b) {
     if (b == Button::Start && top().screen == Screen::Games && top().title.empty()) return open_search();
@@ -639,6 +680,26 @@ void App::handle_list(Button b) {
         if (row < v.top) v.top = row;
         if (row >= v.top + kSysRows) v.top = row - kSysRows + 1;
         return;
+    }
+    const bool covers = v.screen == Screen::Games && settings_.list_view == "covers" && settings_.box_art;
+    if (covers && n > 0) {
+        int to = -1;
+        switch (b) {
+            case Button::Left: to = std::max(0, v.sel - 1); break;
+            case Button::Right: to = std::min(n - 1, v.sel + 1); break;
+            case Button::Up: to = v.sel >= kCoverCols ? v.sel - kCoverCols : v.sel; break;
+            case Button::Down: to = std::min(n - 1, v.sel + kCoverCols); break;
+            case Button::L: to = std::max(0, v.sel - kCoverCols * kCoverRows); break;
+            case Button::R: to = std::min(n - 1, v.sel + kCoverCols * kCoverRows); break;
+            default: break;
+        }
+        if (to >= 0) {
+            v.sel = to;
+            int row = v.sel / kCoverCols;
+            if (row < v.top) v.top = row;
+            if (row >= v.top + kCoverRows) v.top = row - kCoverRows + 1;
+            return;
+        }
     }
     switch (b) {
         case Button::Up: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
@@ -688,6 +749,11 @@ void App::handle_list(Button b) {
             else launch(v.items[v.sel]);
             return;
         default: break;
+    }
+    if (covers) {  // the top is a row of covers here
+        int row = v.sel / kCoverCols;
+        v.top = std::max(0, std::min(row, (n - 1) / kCoverCols - kCoverRows + 1));
+        return;
     }
     if (v.sel < v.top) v.top = v.sel;
     if (v.sel >= v.top + kListRows) v.top = v.sel - kListRows + 1;
@@ -760,6 +826,15 @@ void App::handle_settings(Button b) {
         }
         case SetRow::SystemsView:
             settings_.systems_view = settings_.systems_view == "list" ? "icons" : "list";
+            settings_.save(p_.spark_dir());
+            break;
+        case SetRow::HomeLayout:
+            settings_.home_layout = settings_.home_layout == "hero" ? "classic" : "hero";
+            home_card_ = 0;
+            settings_.save(p_.spark_dir());
+            break;
+        case SetRow::ListView:
+            settings_.list_view = settings_.list_view == "covers" ? "names" : "covers";
             settings_.save(p_.spark_dir());
             break;
         case SetRow::ArtStyle:
@@ -2128,7 +2203,130 @@ void App::draw_art_status() {
     }
 }
 
+void App::draw_tile_icon(int i, int ix, int iy, Color ic) {
+    switch (i) {
+        case kTileAll:
+            for (int k = 0; k < 3; ++k) g_->round_rect(ix, iy + 3 + k * 9, 28, 5, 2, ic);
+            break;
+        case kTileSystems:
+            for (int k = 0; k < 4; ++k) g_->round_rect(ix + (k % 2) * 15, iy + (k / 2) * 15, 12, 12, 3, ic);
+            break;
+        case kTileActivity:
+            for (int k = 0; k < 4; ++k) {
+                int h = 8 + ((k * 7 + 3) % 4) * 6;
+                g_->round_rect(ix + k * 7 + 1, iy + 28 - h, 5, h, 2, ic);
+            }
+            break;
+        case kTileFavorites: g_->spark_icon(ix + 14, iy + 14, 30, ic); break;
+        case kTileSettings:
+            g_->round_frame(ix + 3, iy + 3, 22, 22, 11, 5, ic);
+            g_->round_rect(ix + 11, iy + 11, 6, 6, 3, ic);
+            break;
+    }
+}
+
+void App::draw_home_hero() {
+    marquee_ = false;
+    auto recent = lib_.recent();
+    int cards = std::min<int>(kHeroCards, int(recent.size()));
+    int hero = cards ? recent[std::min(home_card_, cards - 1)] : -1;
+    // A soft glow of the hero game's colours behind everything.
+    if (hero >= 0 && settings_.box_art) {
+        if (const ArtImage* bg = art_->backdrop(lib_.games()[hero])) {
+            SDL_Rect full{0, 0, kScreenW, kScreenH};
+            SDL_SetTextureAlphaMod(bg->tex, settings_.theme == "daylight" ? 70 : 255);
+            SDL_RenderCopy(p_.renderer(), bg->tex, nullptr, &full);
+            SDL_SetTextureAlphaMod(bg->tex, 255);
+        } else {
+            dirty_ = true;
+        }
+    }
+    g_->spark_icon(40, 37, 26, theme::accent);
+    g_->text("SPARK", Font::Pixel, 24, 60, 21, theme::text);
+    g_->text(plural(int(lib_.games().size()), "game", "games"), Font::Semi, 16, kScreenW - 28, 29, theme::text_dim,
+             Align::Right);
+
+    if (hero >= 0) {
+        const Game& gm = lib_.games()[hero];
+        const System& sys = Library::systems()[gm.system];
+        const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
+        if (art) {
+            draw_art(gm, 24, 60, 250, 196, true);
+        } else {
+            g_->round_rect(64, 76, 170, 170, 16, Color::hex(sys.color));
+            g_->text(sys.short_name, Font::Pixel, 30, 149, 140, Color::hex(0x0D0E1A, 200), Align::Center);
+        }
+        const int tx = 296, tw = kScreenW - 24 - tx;
+        g_->text(home_area_ == 0 && home_card_ > 0 ? "RECENT" : "CONTINUE", Font::Semi, 13, tx, 84, theme::accent);
+        g_->text(gm.title, Font::Heavy, 27, tx, 102, theme::text, Align::Left, tw);
+        long long played = activity_.seconds_for(gm.path);
+        std::string when = Activity::when(activity_.last_for(gm.path), (long long)std::time(nullptr));
+        std::string sub = sys.name;
+        if (played) sub += " \xC2\xB7 " + Activity::duration(played) + " played";
+        if (!when.empty()) sub += " \xC2\xB7 " + when;
+        g_->text(sub, Font::Body, 15, tx, 142, theme::text_dim, Align::Left, tw);
+        std::string facts = meta_->get(sys.id, gm.path).summary();
+        if (!facts.empty()) g_->text(facts, Font::Body, 14, tx, 164, theme::text_faint, Align::Left, tw);
+        // The two things A and Y do, as buttons.
+        bool lit = home_area_ == 0;
+        g_->round_rect(tx, 196, 128, 40, 20, lit ? theme::accent : theme::panel_hi);
+        g_->text("A  Play", Font::Heavy, 17, tx + 64, 196 + (40 - g_->line_height(Font::Heavy, 17)) / 2,
+                 lit ? theme::bg : theme::text, Align::Center);
+        g_->round_rect(tx + 138, 196, 116, 40, 20, theme::panel_hi);
+        g_->round_frame(tx + 138, 196, 116, 40, 20, 1, theme::line);
+        g_->text("Y  Details", Font::Semi, 16, tx + 196, 196 + (40 - g_->line_height(Font::Semi, 16)) / 2, theme::text,
+                 Align::Center);
+    } else {
+        g_->text("Welcome to Spark", Font::Heavy, 30, kScreenW / 2, 110, theme::text, Align::Center);
+        g_->text("Games you play show up here.", Font::Body, 17, kScreenW / 2, 156, theme::text_dim, Align::Center);
+    }
+
+    // Recent games in a row.
+    const int cw = 110, gap = 9, cy = 290, chh = 76;
+    if (cards) g_->text("Recent", Font::Semi, 14, 24, 268, theme::text_dim);
+    for (int i = 0; i < cards; ++i) {
+        const Game& gm = lib_.games()[recent[i]];
+        int x = 24 + i * (cw + gap);
+        bool focus = home_area_ == 0 && home_card_ == i;
+        if (focus) g_->round_frame(x - 4, cy - 4, cw + 8, chh + 8, 13, 3, theme::accent);
+        g_->round_rect(x, cy, cw, chh, 10, focus ? theme::panel_hi : theme::panel);
+        if (settings_.box_art && art_->get(p_.renderer(), gm)) {
+            draw_art(gm, x + 4, cy + 4, cw - 8, chh - 8);
+        } else {
+            const System& s = Library::systems()[gm.system];
+            g_->round_rect(x + 6, cy + 6, cw - 12, chh - 12, 8, Color::hex(s.color));
+            g_->text(gm.title, Font::Semi, 13, x + cw / 2, cy + chh / 2 - 8, Color::hex(0x0D0E1A, 220), Align::Center,
+                     cw - 20);
+        }
+    }
+
+    // The tiles, smaller, in one row.
+    const int ty = 380, th = 46;
+    for (int i = 0; i < 5; ++i) {
+        int x = 24 + i * (cw + gap);
+        bool focus = home_area_ == 1 && home_tile_ == i;
+        if (focus) g_->round_frame(x - 4, ty - 4, cw + 8, th + 8, 13, 3, theme::accent);
+        g_->round_rect(x, ty, cw, th, 10, focus ? theme::panel_hi : theme::panel);
+        Color ic = focus ? theme::accent : theme::text_dim;
+        // The icons are 28 px; draw them at about two thirds.
+        SDL_Rect clip{x, ty, cw, th};
+        SDL_RenderSetClipRect(p_.renderer(), &clip);
+        SDL_RenderSetScale(p_.renderer(), 0.65f, 0.65f);
+        draw_tile_icon(i, int((x + 10) / 0.65f), int((ty + 14) / 0.65f), ic);
+        SDL_RenderSetScale(p_.renderer(), 1.f, 1.f);
+        SDL_RenderSetClipRect(p_.renderer(), nullptr);
+        g_->text(kTiles[i], Font::Semi, 14, x + 36, ty + (th - g_->line_height(Font::Semi, 14)) / 2,
+                 focus ? theme::text : theme::text_dim, Align::Left, cw - 40);
+    }
+
+    if (home_area_ == 0 && cards) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
+    else draw_help({{"A", "Select"}, {"Start", "Search"}});
+    if (!art_status_shown())
+        g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
+}
+
 void App::draw_home() {
+    if (settings_.home_layout == "hero") return draw_home_hero();
     // Header: the Spark mark.
     g_->spark_icon(40, 37, 26, theme::accent);
     g_->text("SPARK", Font::Pixel, 24, 60, 21, theme::text);
@@ -2204,27 +2402,7 @@ void App::draw_home() {
         g_->round_rect(x, y, tw, th, 12, focus ? theme::panel_hi : theme::panel);
 
         // Little icons, drawn rather than loaded.
-        int ix = x + 16, iy = y + 16;
-        Color ic = focus ? theme::accent : theme::text_dim;
-        switch (i) {
-            case kTileAll:
-                for (int k = 0; k < 3; ++k) g_->round_rect(ix, iy + 3 + k * 9, 28, 5, 2, ic);
-                break;
-            case kTileSystems:
-                for (int k = 0; k < 4; ++k) g_->round_rect(ix + (k % 2) * 15, iy + (k / 2) * 15, 12, 12, 3, ic);
-                break;
-            case kTileActivity:
-                for (int k = 0; k < 4; ++k) {
-                    int h = 8 + ((k * 7 + 3) % 4) * 6;
-                    g_->round_rect(ix + k * 7 + 1, iy + 28 - h, 5, h, 2, ic);
-                }
-                break;
-            case kTileFavorites: g_->spark_icon(ix + 14, iy + 14, 30, ic); break;
-            case kTileSettings:
-                g_->round_frame(ix + 3, iy + 3, 22, 22, 11, 5, ic);
-                g_->round_rect(ix + 11, iy + 11, 6, 6, 3, ic);
-                break;
-        }
+        draw_tile_icon(i, x + 16, y + 16, focus ? theme::accent : theme::text_dim);
         int tx = x + 58;
         int lw = g_->text(kTiles[i], Font::Semi, 21, tx, y + (th - g_->line_height(Font::Semi, 21)) / 2, theme::text);
         std::string right;
@@ -2291,9 +2469,105 @@ void App::draw_systems() {
     draw_help({{"A", "Open"}, {"B", "Back"}});
 }
 
+void App::draw_list_covers() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    const int n = int(v.items.size());
+    std::string title = !v.title.empty()               ? v.title
+                        : v.system == kFavoritesList ? "Favorites"
+                        : v.system < 0               ? "All games"
+                                                     : systems[v.system].name;
+    draw_header(title, plural(n, "game", "games"));
+    if (n == 0) return;
+    if (v.sel >= n) v.sel = n - 1;
+    int max_top = std::max(0, (n - 1) / kCoverCols - kCoverRows + 1);
+    {   // keep the selected cover in view (other code sets top in list rows)
+        int row = v.sel / kCoverCols;
+        if (row < v.top) v.top = row;
+        if (row >= v.top + kCoverRows) v.top = row - kCoverRows + 1;
+        v.top = std::max(0, std::min(v.top, max_top));
+    }
+
+    const int cw = 108, ch = 144, gap = 10, x0 = 30, y0 = 64, rowh = ch + 12;
+    // The next row loads too, then the shown ones; the selected cover last
+    // (the newest request is decoded first).
+    for (int i = (v.top + kCoverRows) * kCoverCols; i < std::min(n, (v.top + kCoverRows + 1) * kCoverCols); ++i)
+        art_->get(p_.renderer(), lib_.games()[v.items[i]]);
+    for (int r = 0; r < kCoverRows; ++r)
+        for (int c = 0; c < kCoverCols; ++c) {
+            int i = (v.top + r) * kCoverCols + c;
+            if (i >= n || i == v.sel) continue;
+            art_->get(p_.renderer(), lib_.games()[v.items[i]]);
+        }
+    art_->get(p_.renderer(), lib_.games()[v.items[v.sel]]);
+
+    for (int r = 0; r < kCoverRows; ++r)
+        for (int c = 0; c < kCoverCols; ++c) {
+            int i = (v.top + r) * kCoverCols + c;
+            if (i >= n) break;
+            const Game& gm = lib_.games()[v.items[i]];
+            const System& s = systems[gm.system];
+            int x = x0 + c * (cw + gap), y = y0 + r * rowh;
+            bool focus = i == v.sel;
+            if (focus) g_->round_frame(x - 5, y - 5, cw + 10, ch + 10, 13, 3, theme::accent);
+            g_->round_rect(x, y, cw, ch, 10, focus ? theme::panel_hi : theme::panel);
+            if (art_->get(p_.renderer(), gm)) {
+                draw_art(gm, x + 5, y + 5, cw - 10, ch - 10, true);
+            } else {
+                g_->round_rect(x + 6, y + 6, cw - 12, ch - 12, 8, Color::hex(s.color));
+                g_->text(s.short_name, Font::Pixel, 14, x + cw / 2, y + 18, Color::hex(0x0D0E1A, 200), Align::Center);
+                g_->text(gm.title, Font::Semi, 13, x + cw / 2, y + ch / 2 - 8, Color::hex(0x0D0E1A, 230),
+                         Align::Center, cw - 18);
+            }
+            if (lib_.is_favorite(gm)) {
+                g_->round_rect(x + cw - 26, y + 6, 20, 20, 10, theme::bg);
+                g_->spark_icon(x + cw - 16, y + 16, 14, theme::accent);
+            }
+        }
+
+    // Scroll position, on the right.
+    int rows = (n + kCoverCols - 1) / kCoverCols;
+    if (rows > kCoverRows) {
+        const int track = kCoverRows * rowh - 14;
+        int h = std::max(24, track * kCoverRows / rows);
+        int y = y0 + (track - h) * v.top / std::max(1, max_top);
+        g_->round_rect(626, y0, 4, track, 2, theme::line);
+        g_->round_rect(626, y, 4, h, 2, theme::text_faint);
+    }
+
+    // The selected game, in a strip under the covers.
+    {
+        const Game& gm = lib_.games()[v.items[v.sel]];
+        const System& s = systems[gm.system];
+        const int sy = y0 + kCoverRows * rowh + 2;
+        g_->text(gm.title, Font::Heavy, 19, x0, sy, theme::text, Align::Left, 580);
+        std::string sub = s.name;
+        std::string facts = meta_->get(s.id, gm.path).summary();
+        if (!facts.empty()) sub += " \xC2\xB7 " + facts;
+        long long played = activity_.seconds_for(gm.path);
+        if (played) sub += " \xC2\xB7 " + Activity::duration(played) + " played";
+        g_->text(sub, Font::Body, 14, x0, sy + 26, theme::text_dim, Align::Left, 580);
+    }
+
+    if (Clock::now() < letter_flash_until_) {
+        const int bx = kScreenW / 2 - 50, by = 150;
+        g_->round_rect(bx, by, 100, 100, 22, theme::panel_hi);
+        g_->round_frame(bx, by, 100, 100, 22, 2, theme::accent);
+        g_->text(std::string(1, letter_flash_), Font::Heavy, 56,
+                 bx + 50, by + (100 - g_->line_height(Font::Heavy, 56)) / 2, theme::accent, Align::Center);
+    }
+
+    bool fav = lib_.is_favorite(lib_.games()[v.items[v.sel]]);
+    if (n > kCoverCols * kCoverRows * 2)
+        draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"L2/R2", "Letter"}});
+    else
+        draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"Y", "Info"}, {"Select", "Box art"}});
+}
+
 void App::draw_list() {
     View& v = top();
     if (v.screen == Screen::Systems && settings_.systems_view != "list") return draw_systems();
+    if (v.screen == Screen::Games && settings_.list_view == "covers" && settings_.box_art) return draw_list_covers();
     const auto& systems = Library::systems();
     bool sys_list = v.screen == Screen::Systems;
     std::string title = !v.title.empty()               ? v.title
@@ -2963,6 +3237,18 @@ void App::draw_settings() {
                 for (auto& t : theme::all())
                     if (settings_.theme == t.id) value = t.name;
                 about = "Colours for every screen. Left and Right to try them.";
+                break;
+            case SetRow::HomeLayout:
+                label = "Home layout";
+                value = settings_.home_layout == "hero" ? "Hero" : "Classic";
+                about = settings_.home_layout == "hero" ? "Your last game big over its colours, recent games and tiles below."
+                                                        : "Continue playing cards, then the tiles.";
+                break;
+            case SetRow::ListView:
+                label = "Game lists";
+                value = settings_.list_view == "covers" ? "Covers" : "Names";
+                about = settings_.list_view == "covers" ? "Games as box art, five across."
+                                                        : "Games as names, with the picture beside them.";
                 break;
             case SetRow::SystemsView:
                 label = "Systems view";

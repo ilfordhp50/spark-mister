@@ -234,6 +234,10 @@ private:
     std::string saver_style_now() const;
     void saver_start();
     void draw_saver();
+    void draw_home_hero();
+    void handle_home_hero(Button b);
+    void draw_tile_icon(int i, int ix, int iy, Color ic);
+    void draw_list_covers();
     void draw_saver_slideshow();
     void draw_saver_wall();
     void draw_saver_clock();
