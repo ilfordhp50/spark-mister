@@ -98,6 +98,9 @@ func loadConfig(args []string) (Config, error) {
 	if *every > 0 {
 		c.Every = *every
 	}
+	if _, err := os.Stat(*iniPath); err != nil && (c.Mister == "" || c.ClientID == "") {
+		return c, fmt.Errorf("can't find %s. If you opened spark-discord.exe from inside the zip, extract the zip first (right-click, Extract All) and run it from the extracted folder", *iniPath)
+	}
 	if c.Mister == "" || c.ClientID == "" {
 		return c, fmt.Errorf("set mister= and client_id= in %s (or -mister and -client_id)", *iniPath)
 	}
