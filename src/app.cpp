@@ -32,7 +32,7 @@ constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a 
 constexpr double kReturnPause = 0.8;
 
 // Home tiles: two rows of three.
-const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Settings", "Applications"};
+const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Settings", "Apps"};
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileApps = 5;
 constexpr int kTileCount = 6;
 // Settings rows, in order.
@@ -2544,7 +2544,7 @@ void App::open_radio() {
     push(v);
 }
 
-// Applications: things in Spark that aren't games.
+// Apps: things in Spark that aren't games.
 static constexpr int kAppRadio = 0, kAppRetro = 1, kAppCount = 2;
 
 void App::handle_apps(Button b) {
@@ -2568,7 +2568,7 @@ void App::handle_apps(Button b) {
 
 void App::draw_apps() {
     View& v = top();
-    draw_header("Applications", "");
+    draw_header("Apps", "");
     struct App_ { const char* name; std::string about, status; bool ready; };
     std::string rstatus = "Not playing";
     Radio::State rs = radio_->state();
