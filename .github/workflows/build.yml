@@ -130,6 +130,8 @@ jobs:
         run: tools/test-wiki.sh
       - name: TheGamesDB lookups
         run: tools/test-tgdb.sh build/desktop/spark
+      - name: Radio
+        run: tools/test-radio.sh build/desktop/spark
       - name: Box art finder (pretend collection)
         run: tools/test-artfinder.sh build/desktop/spark
       - name: Updates (pretend release)

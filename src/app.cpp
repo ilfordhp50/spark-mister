@@ -31,11 +31,12 @@ constexpr double kSplashMin = 1.5;      // seconds the splash stays up (safe-mod
 constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a core
 constexpr double kReturnPause = 0.8;
 
-// Home tiles: three on top, two wider ones below.
-const char* kTiles[5] = {"All games", "Systems", "Activity", "Favorites", "Settings"};
-constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4;
+// Home tiles: two rows of three.
+const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Settings", "Radio"};
+constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileRadio = 5;
+constexpr int kTileCount = 6;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -46,7 +47,7 @@ const SetGroup kSetGroups[] = {
     {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
-    {"Network", "The upload page, ScreenScraper, and your Discord status.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord}},
+    {"Network", "The upload page, ScreenScraper, Discord status, and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
     {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::TheGamesDB, SetRow::Wiki}},
     {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
@@ -54,7 +55,7 @@ constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::Screensaver ||
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames;
 }
 
@@ -121,6 +122,8 @@ int App::run() {
     meta_ = std::make_unique<Metadata>(p_.spark_dir());
     wiki_ = std::make_unique<Wiki>(p_.spark_dir());
     tgdb_ = std::make_unique<TheGamesDB>(p_.spark_dir());
+    radio_ = std::make_unique<Radio>(p_.spark_dir());
+    radio_->set_volume(settings_.radio_volume);
     if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
@@ -210,6 +213,16 @@ int App::run() {
                 meta_was_busy_ = meta_->busy();
                 dirty_ = true;
             }
+            if (busy && !settings_.radio_in_games && radio_->state() != Radio::State::Off) {
+                radio_resume_ = radio_->state() == Radio::State::Error ? "" : radio_->playing_url();
+                radio_->stop();
+            }
+            if (!busy && !radio_resume_.empty()) {  // back from the game: the station again
+                for (const Station& st : radio_->stations())
+                    if (st.url == radio_resume_) radio_->play(st);
+                radio_resume_.clear();
+            }
+            if (radio_->take_changes()) dirty_ = true;
             web_->set_busy(busy);
             if (!busy) update_web();
             if (!busy && art_->take_changes(p_.renderer())) dirty_ = true;
@@ -229,6 +242,10 @@ int App::run() {
         }
         if (s == Screen::Home && marquee_ && home_area_ == 0 && Clock::now() >= next_marquee_frame_) {
             next_marquee_frame_ = Clock::now() + std::chrono::milliseconds(33);  // ~30 fps is smooth enough
+            dirty_ = true;
+        }
+        if (s == Screen::Radio && radio_->state() != Radio::State::Off && Clock::now() >= next_radio_frame_) {
+            next_radio_frame_ = Clock::now() + std::chrono::milliseconds(100);  // the moving bars
             dirty_ = true;
         }
         if (art_status_shown() && Clock::now() >= next_status_frame_) {
@@ -585,6 +602,9 @@ void App::handle(Button b) {
         case Screen::Hotkeys:
             handle_hotkeys(b);
             break;
+        case Screen::Radio:
+            handle_radio(b);
+            break;
         case Screen::ArtFinder:
             handle_art_finder(b);
             break;
@@ -633,13 +653,13 @@ void App::handle_home(Button b) {
         return;
     }
     switch (b) {
-        case Button::Left: if (home_tile_ != 0 && home_tile_ != 3) --home_tile_; break;
-        case Button::Right: if (home_tile_ != 2 && home_tile_ != 4) ++home_tile_; break;
+        case Button::Left: if (home_tile_ % 3) --home_tile_; break;
+        case Button::Right: if (home_tile_ % 3 < 2) ++home_tile_; break;
         case Button::Up:
-            if (home_tile_ >= 3) home_tile_ = home_tile_ == 3 ? 0 : 1;
+            if (home_tile_ >= 3) home_tile_ -= 3;
             else if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_); }
             break;
-        case Button::Down: if (home_tile_ < 3) home_tile_ = home_tile_ == 0 ? 3 : 4; break;
+        case Button::Down: if (home_tile_ < 3) home_tile_ += 3; break;
         case Button::A:
             switch (home_tile_) {
                 case kTileAll: open_games(-1); break;
@@ -647,6 +667,15 @@ void App::handle_home(Button b) {
                 case kTileActivity: push(View{Screen::Activity}); break;
                 case kTileFavorites: open_favorites(); break;
                 case kTileSettings: push(View{Screen::Settings}); break;
+                case kTileRadio: {
+                    View v(Screen::Radio);
+                    std::string now = radio_->playing_url();
+                    for (int i = 0; i < int(radio_->stations().size()); ++i)
+                        if (radio_->stations()[i].url == now) v.sel = i;
+                    v.top = std::max(0, v.sel - 7);
+                    push(v);
+                    break;
+                }
             }
             break;
         default: break;
@@ -665,7 +694,7 @@ void App::handle_home_hero(Button b) {
         switch (b) {
             case Button::Left: home_card_ = std::max(0, home_card_ - 1); break;
             case Button::Right: home_card_ = std::min(cards - 1, home_card_ + 1); break;
-            case Button::Down: home_area_ = 1; home_tile_ = std::min(4, home_card_); break;
+            case Button::Down: home_area_ = 1; home_tile_ = std::min(kTileCount - 1, home_card_); break;
             case Button::A: launch(recent[home_card_]); break;
             case Button::Y: open_info(recent[home_card_]); break;
             default: break;
@@ -674,7 +703,7 @@ void App::handle_home_hero(Button b) {
     }
     switch (b) {
         case Button::Left: home_tile_ = std::max(0, home_tile_ - 1); break;
-        case Button::Right: home_tile_ = std::min(4, home_tile_ + 1); break;
+        case Button::Right: home_tile_ = std::min(kTileCount - 1, home_tile_ + 1); break;
         case Button::Up:
             if (cards > 0) { home_area_ = 0; home_card_ = std::min(cards - 1, home_tile_); }
             break;
@@ -685,6 +714,15 @@ void App::handle_home_hero(Button b) {
                 case kTileActivity: push(View{Screen::Activity}); break;
                 case kTileFavorites: open_favorites(); break;
                 case kTileSettings: push(View{Screen::Settings}); break;
+                case kTileRadio: {
+                    View v(Screen::Radio);
+                    std::string now = radio_->playing_url();
+                    for (int i = 0; i < int(radio_->stations().size()); ++i)
+                        if (radio_->stations()[i].url == now) v.sel = i;
+                    v.top = std::max(0, v.sel - 7);
+                    push(v);
+                    break;
+                }
             }
             break;
         default: break;
@@ -1029,6 +1067,10 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::RadioInGames:
+            settings_.radio_in_games = !settings_.radio_in_games;
+            settings_.save(p_.spark_dir());
+            break;
         case SetRow::Discord:
             settings_.discord = !settings_.discord;
             settings_.save(p_.spark_dir());
@@ -1167,6 +1209,10 @@ void App::update_web() {
         tgdb_ = std::make_unique<TheGamesDB>(p_.spark_dir());
         count_details();
         info_lines_game_ = -1;
+        dirty_ = true;
+    }
+    if (web_->take_radio_changed()) {
+        radio_->reload();
         dirty_ = true;
     }
     if (web_->take_details_changed()) start_metadata();  // a gamelist.xml was added or removed
@@ -2224,6 +2270,7 @@ void App::draw() {
         case Screen::Games: draw_list(); break;
         case Screen::Settings: draw_settings(); break;
         case Screen::Activity: draw_activity(); break;
+        case Screen::Radio: draw_radio(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::ArtFinder: draw_art_finder(); break;
@@ -2273,6 +2320,7 @@ void App::draw_help(const std::vector<std::pair<const char*, std::string>>& hint
 // The line at the bottom right that says what's working in the background:
 // box art first, then game details. Every screen with a button bar shows it.
 std::string App::status_label(std::string* name) {
+    radio_status_ = false;
     if (settings_.box_art && art_->downloading()) {
         int waiting = 0;
         *name = art_->current(&waiting);
@@ -2284,6 +2332,13 @@ std::string App::status_label(std::string* name) {
         for (const System& s : Library::systems())
             if (s.id == id) *name = s.name;
         return "Game details";
+    }
+    Radio::State rs = radio_->state();
+    if ((rs == Radio::State::Playing || rs == Radio::State::Connecting) && top().screen != Screen::Radio) {
+        radio_status_ = true;
+        std::string t = radio_->title();
+        *name = rs == Radio::State::Connecting ? "Connecting\xE2\x80\xA6" : t.empty() ? "Radio" : t;
+        return radio_->playing_name();
     }
     name->clear();
     return "";
@@ -2309,7 +2364,8 @@ void App::draw_art_status() {
     int name_max = avail - 22 - lw - sep;
     int nw = name_max >= 40 ? std::min(g_->text_width(name, Font::Body, 15), name_max) : 0;
     int x = right - (22 + lw + (nw ? sep + nw : 0));
-    g_->spinner(x + 7, kHelpY + 20, 6, since(started_), theme::accent);
+    if (radio_status_) draw_eq(x + 1, kHelpY + 13, 14, 4, 3, 2, theme::accent, radio_->state() != Radio::State::Playing);
+    else g_->spinner(x + 7, kHelpY + 20, 6, since(started_), theme::accent);
     x += 22;
     g_->text(label, Font::Semi, 15, x, y, theme::text_dim);
     x += lw;
@@ -2338,7 +2394,205 @@ void App::draw_tile_icon(int i, int ix, int iy, Color ic) {
             g_->round_frame(ix + 3, iy + 3, 22, 22, 11, 5, ic);
             g_->round_rect(ix + 11, iy + 11, 6, 6, 3, ic);
             break;
+        case kTileRadio: draw_radio_icon(ix + 14, iy + 14, 28, ic); break;
     }
+}
+
+// A dot with waves on both sides: (( . )). `size` is the width.
+void App::draw_radio_icon(int cx, int cy, int size, Color c) {
+    int dot = std::max(3, size / 7);
+    g_->round_rect(cx - dot / 2, cy - dot / 2, dot, dot, dot / 2, c);
+    int stroke = std::max(2, size / 12);
+    SDL_Rect clip;
+    SDL_Rect old;
+    bool had = SDL_RenderIsClipEnabled(p_.renderer());
+    SDL_RenderGetClipRect(p_.renderer(), &old);
+    for (int k = 1; k <= 2; ++k) {
+        int r = dot / 2 + k * size / 5;
+        int keep = std::max(1, r * 6 / 10);  // only the sides of each ring
+        for (int side = 0; side < 2; ++side) {
+            clip = {side ? cx + keep : cx - r - stroke, cy - r - stroke, r + stroke - keep + 1, 2 * (r + stroke)};
+            if (had) SDL_IntersectRect(&clip, &old, &clip);
+            SDL_RenderSetClipRect(p_.renderer(), &clip);
+            g_->round_frame(cx - r, cy - r, 2 * r, 2 * r, r, stroke, c);
+        }
+    }
+    SDL_RenderSetClipRect(p_.renderer(), had ? &old : nullptr);
+}
+
+// Moving equaliser bars; still (short) when nothing is coming in.
+void App::draw_eq(int x, int y, int h, int bars, int bw, int gap, Color c, bool still) {
+    double t = since(started_);
+    for (int i = 0; i < bars; ++i) {
+        double k = still ? 0.25
+                         : 0.3 + 0.7 * (0.5 + 0.5 * std::sin(t * (4.0 + (i * 37 % 11) * 0.6) + i * 1.9)) *
+                                       (0.75 + 0.25 * std::sin(t * 1.3 + i * 0.7));
+        int bh = std::max(2, int(h * k));
+        g_->round_rect(x + i * (bw + gap), y + h - bh, bw, bh, std::min(2, bw / 2), c);
+    }
+}
+
+void App::handle_radio(Button b) {
+    View& v = top();
+    const auto& list = radio_->stations();
+    int n = int(list.size());
+    v.sel = std::max(0, std::min(v.sel, n - 1));
+    const int rows = 8;
+    auto volume = [&](int d) {
+        settings_.radio_volume = std::max(0, std::min(100, settings_.radio_volume + d));
+        radio_->set_volume(settings_.radio_volume);
+        settings_.save(p_.spark_dir());
+    };
+    switch (b) {
+        case Button::Up: v.sel = std::max(0, v.sel - 1); break;
+        case Button::Down: v.sel = std::min(n - 1, v.sel + 1); break;
+        case Button::A:
+            if (n == 0) break;
+            if (radio_->playing_url() == list[v.sel].url && radio_->state() != Radio::State::Error) radio_->stop();
+            else radio_->play(list[v.sel]);
+            break;
+        case Button::X: radio_->stop(); break;
+        case Button::L:
+        case Button::Left: volume(-10); break;
+        case Button::R:
+        case Button::Right: volume(10); break;
+        case Button::Y: {
+            if (n == 0) break;
+            std::string url = list[v.sel].url;
+            radio_->toggle_favorite(url);
+            for (int i = 0; i < int(radio_->stations().size()); ++i)  // favorites move to the top: follow it
+                if (radio_->stations()[i].url == url) v.sel = i;
+            break;
+        }
+        case Button::B: pop(); return;
+        default: break;
+    }
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + rows) v.top = v.sel - rows + 1;
+    dirty_ = true;
+}
+
+void App::draw_radio() {
+    View& v = top();
+    const auto& list = radio_->stations();
+    int n = int(list.size());
+    g_->text("Radio", Font::Heavy, 28, 24, 22, theme::text);
+    g_->text(plural(n, "station", "stations"), Font::Semi, 15, kScreenW - 24, 34, theme::text_dim, Align::Right);
+
+    const std::string now = radio_->playing_url();
+    const Radio::State st = radio_->state();
+    const int rows = 8, rh = 40, rgap = 4, lx = 20, lw = 300, ly = 74;
+    for (int r = 0; r < rows && v.top + r < n; ++r) {
+        int i = v.top + r;
+        const Station& s = list[i];
+        int y = ly + r * (rh + rgap);
+        bool sel = i == v.sel, playing = s.url == now && st != Radio::State::Off;
+        g_->round_rect(lx, y, lw, rh, 10, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(lx, y, lw, rh, 10, 2, theme::accent);
+        int tx = lx + 14;
+        if (playing) {
+            if (st == Radio::State::Error) g_->text("!", Font::Heavy, 18, tx + 4, y + 9, theme::danger, Align::Center);
+            else draw_eq(tx - 2, y + 13, 14, 4, 3, 2, theme::accent, st != Radio::State::Playing);
+            tx += 22;
+        }
+        bool fav = radio_->favorite(s.url);
+        int name_w = lw - (tx - lx) - (fav ? 34 : 14);
+        g_->text(s.name, Font::Semi, 16, tx, y + 3, sel || playing ? theme::text : theme::text_dim, Align::Left, name_w);
+        std::string about = s.about.empty() ? (s.own ? "Your station" : "") : s.about;
+        g_->text(about, Font::Body, 12, tx, y + 22, theme::text_faint, Align::Left, name_w);
+        if (fav) g_->spark_icon(lx + lw - 18, y + rh / 2, 14, theme::accent);
+    }
+    if (n > rows) {  // a thin scroll bar
+        int track = rows * (rh + rgap) - rgap;
+        int bar = std::max(24, track * rows / n);
+        int by = ly + (track - bar) * v.top / std::max(1, n - rows);
+        g_->round_rect(lx + lw + 4, by, 3, bar, 1, theme::line);
+    }
+
+    // The station playing, or the highlighted one.
+    const int px = 336, py = 74, pw = kScreenW - 20 - px, ph = 350, cx = px + pw / 2;
+    const Station* show = nullptr;
+    for (const Station& s : list)
+        if (!now.empty() && s.url == now) show = &s;
+    if (!show && n) show = &list[std::max(0, std::min(v.sel, n - 1))];
+    g_->round_rect(px, py, pw, ph, 14, theme::panel);
+    if (show) {
+        static const unsigned kColors[] = {0x7B3FD1, 0xD1477A, 0x2F8FD8, 0x22A07A, 0xE07A2E, 0x5B5FE0, 0xC23A3A, 0x3AA8A0};
+        unsigned hsh = 0;
+        for (unsigned char c : show->name) hsh = hsh * 31 + c;
+        Color col = Color::hex(kColors[hsh % 8]);
+        // A soft band of the station's colour across the top.
+        for (int k = 0; k < 10; ++k) g_->rect(px, py + 14 + k * 14, pw, 14, col.with_alpha(uint8_t(70 - k * 7)));
+        g_->round_rect(px, py, pw, 14, 14, col.with_alpha(70));
+        g_->round_rect(cx - 62, py + 18, 124, 124, 18, col);
+        draw_radio_icon(cx, py + 80, 86, Color::hex(0xFFFFFF));
+
+        bool is_now = show->url == now && st != Radio::State::Off;
+        int y = py + 156;
+        if (is_now && st == Radio::State::Playing) {
+            g_->round_rect(cx - 30, y, 60, 18, 9, theme::danger.with_alpha(50));
+            g_->round_rect(cx - 21, y + 6, 6, 6, 3, theme::danger);
+            g_->text("LIVE", Font::Heavy, 11, cx + 5, y + 2, theme::danger, Align::Center);
+        } else if (is_now && st == Radio::State::Connecting) {
+            g_->spinner(cx - 46, y + 9, 6, since(started_), theme::accent);
+            g_->text("Connecting\xE2\x80\xA6", Font::Semi, 13, cx + 8, y + 1, theme::accent, Align::Center);
+        }
+        g_->text(show->name, Font::Heavy, 20, cx, y + 26, theme::text, Align::Center, pw - 32);
+        if (is_now && st == Radio::State::Error) {
+            // The reason, over up to three lines.
+            std::string err = radio_->error(), cur;
+            std::vector<std::string> lines;
+            std::istringstream ws(err);
+            std::string w;
+            while (ws >> w) {
+                std::string t = cur.empty() ? w : cur + " " + w;
+                if (g_->text_width(t, Font::Body, 14) > pw - 40 && !cur.empty()) {
+                    lines.push_back(cur);
+                    cur = w;
+                } else {
+                    cur = t;
+                }
+            }
+            if (!cur.empty()) lines.push_back(cur);
+            for (int k = 0; k < int(lines.size()) && k < 3; ++k)
+                g_->text(lines[k], Font::Body, 14, cx, y + 62 + k * 20, theme::danger, Align::Center, pw - 32);
+        } else if (is_now && st == Radio::State::Playing) {
+            std::string t = radio_->title();
+            g_->text("Now playing", Font::Semi, 12, cx, y + 58, theme::text_faint, Align::Center);
+            // "Artist - Song" -> the song big, the rest under it.
+            std::string song = t, by;
+            size_t dash = t.find(" - ");
+            if (dash != std::string::npos) {
+                by = t.substr(0, dash);
+                song = t.substr(dash + 3);
+            }
+            if (t.empty()) song = "Live";
+            g_->text(song, Font::Semi, 17, cx, y + 76, theme::text, Align::Center, pw - 32);
+            if (!by.empty()) g_->text(by, Font::Body, 14, cx, y + 98, theme::text_dim, Align::Center, pw - 32);
+            draw_eq(cx - 109, y + 122, 20, 22, 6, 4, theme::accent, false);
+        } else if (!is_now) {
+            g_->text(show->about, Font::Body, 14, cx, y + 58, theme::text_dim, Align::Center, pw - 32);
+            g_->text("Press A to play", Font::Semi, 14, cx, y + 90, theme::text_faint, Align::Center);
+        }
+    } else {
+        g_->text("No stations", Font::Semi, 17, cx, py + 150, theme::text_dim, Align::Center);
+    }
+    // Volume.
+    const int vy = py + ph - 20, bx = px + 80, bw = pw - 80 - 64;
+    g_->text("Volume", Font::Semi, 13, px + 20, vy - 9, theme::text_dim);
+    g_->round_rect(bx, vy - 3, bw, 6, 3, theme::line);
+    int fill = bw * settings_.radio_volume / 100;
+    if (fill > 0) g_->round_rect(bx, vy - 3, fill, 6, 3, theme::accent);
+    g_->round_rect(bx + fill - 7, vy - 7, 14, 14, 7, theme::text);
+    g_->text(std::to_string(settings_.radio_volume) + "%", Font::Semi, 13, px + pw - 20, vy - 9, theme::text_dim,
+             Align::Right);
+
+    bool sel_playing = n && list[v.sel].url == now && st != Radio::State::Off && st != Radio::State::Error;
+    bool sel_fav = n && radio_->favorite(list[v.sel].url);
+    std::vector<std::pair<const char*, std::string>> help = {{"A", sel_playing ? "Stop" : "Play"}, {"L1/R1", "Volume"}};
+    help.push_back({"Y", sel_fav ? "Unfavorite" : "Favorite"});
+    help.push_back({"B", "Back"});
+    draw_help(help);
 }
 
 void App::draw_home_hero() {
@@ -2417,22 +2671,22 @@ void App::draw_home_hero() {
     }
 
     // The tiles, smaller, in one row.
-    const int ty = 380, th = 46;
-    for (int i = 0; i < 5; ++i) {
-        int x = 24 + i * (cw + gap);
+    const int ty = 380, th = 46, tgap = 8, tw = (kScreenW - 48 - 5 * tgap) / kTileCount;
+    for (int i = 0; i < kTileCount; ++i) {
+        int x = 24 + i * (tw + tgap);
         bool focus = home_area_ == 1 && home_tile_ == i;
-        if (focus) g_->round_frame(x - 4, ty - 4, cw + 8, th + 8, 13, 3, theme::accent);
-        g_->round_rect(x, ty, cw, th, 10, focus ? theme::panel_hi : theme::panel);
+        if (focus) g_->round_frame(x - 4, ty - 4, tw + 8, th + 8, 13, 3, theme::accent);
+        g_->round_rect(x, ty, tw, th, 10, focus ? theme::panel_hi : theme::panel);
         Color ic = focus ? theme::accent : theme::text_dim;
-        // The icons are 28 px; draw them at about two thirds.
-        SDL_Rect clip{x, ty, cw, th};
+        // The icons are 28 px; draw them at about half size.
+        SDL_Rect clip{x, ty, tw, th};
         SDL_RenderSetClipRect(p_.renderer(), &clip);
-        SDL_RenderSetScale(p_.renderer(), 0.65f, 0.65f);
-        draw_tile_icon(i, int((x + 10) / 0.65f), int((ty + 14) / 0.65f), ic);
+        SDL_RenderSetScale(p_.renderer(), 0.55f, 0.55f);
+        draw_tile_icon(i, int((x + 8) / 0.55f), int((ty + 15) / 0.55f), ic);
         SDL_RenderSetScale(p_.renderer(), 1.f, 1.f);
         SDL_RenderSetClipRect(p_.renderer(), nullptr);
-        g_->text(kTiles[i], Font::Semi, 14, x + 36, ty + (th - g_->line_height(Font::Semi, 14)) / 2,
-                 focus ? theme::text : theme::text_dim, Align::Left, cw - 40);
+        g_->text(kTiles[i], Font::Semi, 13, x + 28, ty + (th - g_->line_height(Font::Semi, 13)) / 2,
+                 focus ? theme::text : theme::text_dim, Align::Left, tw - 32);
     }
 
     if (home_area_ == 0 && cards) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
@@ -2507,12 +2761,12 @@ void App::draw_home() {
         g_->text(sub, Font::Body, 13, x + cw / 2, cy + pic_h + 27, theme::text_faint, Align::Center, cw - 20);
     }
 
-    // The tiles: three on top, two wider ones below.
+    // The tiles: two rows of three.
     const int th = 60, ty = 294, tgap = 14;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < kTileCount; ++i) {
         bool top_row = i < 3;
-        int tw = top_row ? (584 - 2 * tgap) / 3 : (584 - tgap) / 2;
-        int x = 28 + (top_row ? i : i - 3) * (tw + tgap), y = top_row ? ty : ty + th + tgap;
+        int tw = (584 - 2 * tgap) / 3;
+        int x = 28 + (i % 3) * (tw + tgap), y = top_row ? ty : ty + th + tgap;
         bool focus = home_area_ == 1 && home_tile_ == i;
         if (focus) g_->round_frame(x - 5, y - 5, tw + 10, th + 10, 16, 3, theme::accent);
         g_->round_rect(x, y, tw, th, 12, focus ? theme::panel_hi : theme::panel);
@@ -2529,6 +2783,7 @@ void App::draw_home() {
             right = std::to_string(n);
         }
         if (i == kTileFavorites && lib_.favorite_count() > 0) right = std::to_string(lib_.favorite_count());
+        if (i == kTileRadio && radio_->state() == Radio::State::Playing) right = "On";
         if (!right.empty() && tx + lw + 12 + g_->text_width(right, Font::Semi, 17) <= x + tw - 16)
             g_->text(right, Font::Semi, 17, x + tw - 16, y + (th - g_->line_height(Font::Semi, 17)) / 2,
                      theme::text_faint, Align::Right);
@@ -3255,8 +3510,17 @@ void App::draw_net_panel(int x, int y, int w, int h) {
     g_->text(where, Font::Body, 15, x + w - 18, y + 14, theme::text_faint, Align::Right, w / 2);
 
     NetRate last = net_history_.empty() ? NetRate{} : net_history_.back();
+    const bool small = h < 130;  // a group with many rows: speeds and the graph only
+    if (small) {
+        const int ny = y + 42;
+        g_->round_rect(x + 18, ny + 12, 10, 10, 5, theme::accent);
+        g_->text(net_rate(last.rx), Font::Heavy, 20, x + 34, ny + 3, theme::text);
+        g_->round_rect(x + 168, ny + 12, 10, 10, 5, kNetOut);
+        g_->text(net_rate(last.tx), Font::Heavy, 20, x + 184, ny + 3, theme::text);
+    }
     // In and out, big.
     const int ny = y + 40;
+    if (!small) {
     g_->round_rect(x + 18, ny + 8, 10, 10, 5, theme::accent);
     g_->text("In", Font::Body, 15, x + 34, ny + 4, theme::text_dim);
     g_->text(net_rate(last.rx), Font::Heavy, 24, x + 18, ny + 24, theme::text);
@@ -3276,9 +3540,10 @@ void App::draw_net_panel(int x, int y, int w, int h) {
         else tot += " since start-up";  // a short panel: one line
         g_->text(tot, Font::Body, 14, x + 18, y + h - 26, theme::text_faint, Align::Left, 290);
     }
+    }
 
     // The last minute: in above the middle line, out below, one bar a second.
-    const int gx = x + 320, gw = w - 320 - 18, gy = y + 44, gh = h - 44 - 30;
+    const int gx = x + 320, gw = w - 320 - 18, gy = y + 44, gh = h - 44 - (small ? 12 : 30);
     const int mid = gy + gh / 2;
     g_->rect(gx, mid, gw, 1, theme::line);
     double top = 1000;  // at least 8 kb/s full scale, so idle looks idle
@@ -3292,6 +3557,7 @@ void App::draw_net_panel(int x, int y, int w, int h) {
         if (dn > 0) g_->rect(bx, mid + 1, std::max(1, bw - 1), dn, kNetOut);
         ++i;
     }
+    if (small) return;
     g_->text("Last minute", Font::Body, 13, gx, gy + gh + 6, theme::text_faint);
     g_->text("top " + net_rate(top), Font::Body, 13, gx + gw, gy + gh + 6, theme::text_faint, Align::Right);
 }
@@ -3504,6 +3770,12 @@ void App::draw_settings() {
                 about = "Whose box art it shows. Mixed: recent and favorites first.";
                 break;
             }
+            case SetRow::RadioInGames:
+                label = "Radio during games";
+                value = settings_.radio_in_games ? "On" : "Off";
+                about = settings_.radio_in_games ? "The radio keeps playing over the game\xE2\x80\x99s own sound."
+                                                 : "Off: the radio stops while a game runs, and comes back after.";
+                break;
             case SetRow::Discord:
                 label = "Discord status";
                 value = settings_.discord ? "On" : "Off";
