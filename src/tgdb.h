@@ -35,6 +35,7 @@ public:
     ~TheGamesDB();
 
     bool has_key() const { return !key_.empty(); }
+    bool own_key() const { return own_key_; }  // the user's, from thegamesdb.ini
     // What TheGamesDB knew about the game. *found: it had the game;
     // *pending: still looking.
     GameInfo get(const std::string& system_id, const std::string& path, bool* found = nullptr,
@@ -83,7 +84,7 @@ private:
     bool names_loaded_ = false;
     std::string problem_;
     std::thread thread_;
-    bool stop_ = false, refused_ = false;
+    bool stop_ = false, refused_ = false, own_key_ = false;
     std::atomic<bool> paused_{false}, changed_{false}, insecure_{false};
     std::atomic<int> curl_pid_{0}, remaining_{-1};
 };

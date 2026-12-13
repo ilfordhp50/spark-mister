@@ -353,9 +353,12 @@
     </section>
 
     <section>
-      <h2>ScreenScraper account</h2>
+      <h2>Your accounts</h2>
+      <p class="sub">Spark uses these services under your own account. Sign in here: your login and key are
+        saved only on the MiSTer's SD card, and are used only to ask these services about your games.</p>
+      <h3>ScreenScraper</h3>
       <p class="sub">Optional: more box art, for games the free libretro collection doesn't have.
-        Make a free account at screenscraper.fr.</p>
+        Make a free account at screenscraper.fr, then sign in with it here.</p>
       <div id="ss-state" class="note"></div>
       <div class="grid">
         <div><label for="ss-user">Username</label><input id="ss-user" type="text" autocomplete="username"></div>
@@ -363,6 +366,16 @@
       </div>
       <p style="margin:14px 0 0"><button id="ss-save">Save and sign in</button></p>
       <div class="msg" id="ss-msg"></div>
+
+      <h3 style="margin-top:28px">TheGamesDB</h3>
+      <p class="sub">Optional: descriptions and details for your games. Make a free account at thegamesdb.net,
+        open API Keys, and paste your key here. Leave it empty to use Spark's shared key, if it has one.</p>
+      <div id="tg-state" class="note"></div>
+      <div class="grid">
+        <div><label for="tg-key">API key</label><input id="tg-key" type="password" autocomplete="off" spellcheck="false"></div>
+      </div>
+      <p style="margin:14px 0 0"><button id="tg-save">Save key</button></p>
+      <div class="msg" id="tg-msg"></div>
     </section>
 
     <p class="note" id="foot"></p>
@@ -425,6 +438,8 @@ function refresh() {
     const ss = sp.screenscraper || {};
     $("ss-state").textContent = ss.text || "";
     if (ss.user && !$("ss-user").value) $("ss-user").value = ss.user;
+    const tg = sp.thegamesdb || {};
+    $("tg-state").textContent = tg.text || "";
     $("foot").textContent = "Spark " + s.version;
     if (s.spark && s.spark.games !== shownCount) { shownCount = s.spark.games; loadGames(); }
     if (!savesLoaded) { savesLoaded = true; loadSaves(); }
@@ -866,6 +881,20 @@ $("ss-save").onclick = () => {
       setTimeout(refresh, 4000);
     })
     .catch((e) => { $("ss-msg").textContent = e.message; $("ss-msg").className = "msg missing"; });
+};
+
+$("tg-save").onclick = () => {
+  const key = $("tg-key").value.trim();
+  $("tg-msg").textContent = "Saving…";
+  $("tg-msg").className = "msg";
+  api("/api/thegamesdb", {method: "POST", body: JSON.stringify({apikey: key})})
+    .then(() => {
+      $("tg-key").value = "";
+      $("tg-msg").textContent = key ? "Saved. Spark uses your key from now on." : "Removed. Spark uses its shared key, if it has one.";
+      $("tg-msg").className = "msg have";
+      setTimeout(refresh, 3000);
+    })
+    .catch((e) => { $("tg-msg").textContent = e.message; $("tg-msg").className = "msg missing"; });
 };
 
 // ---- network ----
