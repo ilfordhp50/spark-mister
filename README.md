@@ -49,11 +49,13 @@ game details are made up too.
 | ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad (no sticks), with the pressed button lit](docs/screenshots/controller-try.png) |
 
 **Screensaver** (Settings → Appearance): slideshow, cover wall or clock, or a
-mix of the three. A plays the game shown.
+mix of the three. A plays the game shown. While the radio plays, each style
+shows the station, the song and how long you've been listening, with moving
+bars (here with a pretend station).
 
 | Slideshow | Cover wall | Clock |
 | --- | --- | --- |
-| ![Screensaver slideshow: one game large over a soft glow of its colours](docs/screenshots/saver-slideshow.png) | ![Screensaver cover wall: dimmed covers in scrolling columns, one lit with its name](docs/screenshots/saver-wall.png) | ![Screensaver clock: the time and date with the last game played](docs/screenshots/saver-clock.png) |
+| ![Screensaver slideshow: one game large over a soft glow of its colours, with the radio playing at the top left](docs/screenshots/saver-slideshow.png) | ![Screensaver cover wall: dimmed covers in scrolling columns, one lit with its name, with the radio playing at the top left](docs/screenshots/saver-wall.png) | ![Screensaver clock: the time and date with the last game played, and the radio playing underneath](docs/screenshots/saver-clock.png) |
 
 **Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
 
