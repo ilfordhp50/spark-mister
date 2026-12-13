@@ -82,6 +82,7 @@ public:
     // True once after files were added / the account was changed.
     bool take_library_changed() { return library_changed_.exchange(false); }
     bool take_account_changed() { return account_changed_.exchange(false); }
+    bool take_tgdb_changed() { return tgdb_changed_.exchange(false); }
     // A gamelist.xml was added or removed: game details need reading again.
     bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
@@ -99,6 +100,7 @@ private:
     void handle_upload(int fd, const Request& r, std::string& body_start);
     void handle_place(int fd, const std::string& body);
     void handle_account(int fd, const std::string& body);
+    void handle_tgdb_key(int fd, const std::string& body);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
@@ -126,7 +128,7 @@ private:
     std::string pin_;
     int listen_fd_ = -1, port_ = 0;
     std::thread thread_;
-    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false},
+    std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false}, tgdb_changed_{false},
         details_changed_{false};
     std::atomic<int> added_{0};
     std::atomic<int> connections_{0};

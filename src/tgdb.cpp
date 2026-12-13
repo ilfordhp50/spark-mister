@@ -182,10 +182,13 @@ TheGamesDB::TheGamesDB(std::string spark_dir) : dir_(spark_dir + "/meta") {
         std::string line;
         while (std::getline(f, line)) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-            if (line.rfind("apikey=", 0) == 0 && line.size() > 7) key_ = line.substr(7);
+            if (line.rfind("apikey=", 0) == 0 && line.size() > 7) {
+                key_ = line.substr(7);
+                own_key_ = true;
+            }
         }
     }
-    std::fprintf(stderr, "spark: thegamesdb: %s\n", key_.empty() ? "no API key" : "API key set");
+    std::fprintf(stderr, "spark: thegamesdb: %s\n", key_.empty() ? "no API key" : own_key_ ? "your own API key" : "Spark's API key");
     if (!key_.empty()) thread_ = std::thread([this] { run(); });
 }
 

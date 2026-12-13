@@ -773,6 +773,7 @@ void WebServer::serve(int fd) {
     }
     if (r.method == "POST" && r.path == "/api/place") handle_place(fd, body);
     else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
+    else if (r.method == "POST" && r.path == "/api/thegamesdb") handle_tgdb_key(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
@@ -1079,6 +1080,37 @@ void WebServer::handle_account(int fd, const std::string& body) {
     }
     std::fprintf(stderr, "spark: upload page: ScreenScraper account set (%s)\n", user.empty() ? "removed" : user.c_str());
     account_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+// The user's own TheGamesDB API key (empty: use Spark's built-in one).
+void WebServer::handle_tgdb_key(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string key = j["apikey"].text();
+    for (char c : key)
+        if (!std::isalnum(static_cast<unsigned char>(c))) {
+            reply_error(fd, 400, "An API key is only letters and numbers");
+            return;
+        }
+    std::string path = spark_dir_ + "/thegamesdb.ini";
+    if (key.empty()) {
+        std::remove(path.c_str());
+    } else {
+        std::ofstream out(path, std::ios::trunc);
+        out << "# Your own TheGamesDB API key, for game details. Set from Spark's upload page.\n"
+            << "apikey=" << key << "\n";
+        out.close();
+        if (!out) {
+            reply_error(fd, 500, "Couldn't save it on the SD card");
+            return;
+        }
+    }
+    std::fprintf(stderr, "spark: upload page: TheGamesDB key %s\n", key.empty() ? "removed" : "set");
+    tgdb_changed_ = true;
     reply(fd, 200, "{\"ok\":true}");
 }
 

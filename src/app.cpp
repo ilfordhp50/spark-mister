@@ -874,9 +874,10 @@ void App::handle_settings(Button b) {
             }
             start_art_downloads();  // reads screenscraper.ini again and signs in
             if (art_->screenscraper().state() == ScreenScraper::State::NotSetUp)
-                show_message("Add your account",
-                             "Put your ScreenScraper username and password in spark/screenscraper.ini "
-                             "on the SD card, then press A here again.");
+                show_message("Sign in to ScreenScraper",
+                             "ScreenScraper is used with your own free account (screenscraper.fr).\n\nSign in on "
+                             "Spark\xE2\x80\x99s upload page" + (web_address_.empty() ? std::string(".") : ": open " + web_address_ +
+                             " on a phone or PC.") + " Your login stays on the MiSTer\xE2\x80\x99s SD card.");
             break;
         case SetRow::Updates: {
             if (b != Button::A) return;
@@ -989,7 +990,14 @@ void App::handle_settings(Button b) {
             break;
         }
         case SetRow::TheGamesDB:
-            if (!tgdb_->has_key()) return;
+            if (!tgdb_->has_key()) {
+                if (b != Button::A) return;
+                show_message("Add your TheGamesDB key",
+                             "TheGamesDB is used with your own free API key (thegamesdb.net, then API Keys).\n\nAdd it on "
+                             "Spark\xE2\x80\x99s upload page" + (web_address_.empty() ? std::string(".") : ": open " + web_address_ +
+                             " on a phone or PC.") + " It stays on the MiSTer\xE2\x80\x99s SD card.");
+                break;
+            }
             settings_.tgdb = !settings_.tgdb;
             settings_.save(p_.spark_dir());
             info_lines_game_ = -1;
@@ -1110,6 +1118,12 @@ void App::update_web() {
         }
     }
     if (web_->take_account_changed()) start_art_downloads();  // signs in again
+    if (web_->take_tgdb_changed()) {  // a new key: start over with it
+        tgdb_ = std::make_unique<TheGamesDB>(p_.spark_dir());
+        count_details();
+        info_lines_game_ = -1;
+        dirty_ = true;
+    }
     if (web_->take_details_changed()) start_metadata();  // a gamelist.xml was added or removed
     if (web_->take_library_changed()) rescan_wanted_ = true;
     if (rescan_wanted_ && !lib_.scanning()) {
@@ -1210,8 +1224,22 @@ void App::update_web() {
         return o + "\"";
     };
     std::string user = ss.state() == ScreenScraper::State::NotSetUp ? "" : ss.user();
+    std::string tg_text;
+    {
+        std::string why = tgdb_->problem();
+        int left = tgdb_->remaining();
+        if (!tgdb_->has_key()) tg_text = "Not set up: add your API key below.";
+        else {
+            tg_text = tgdb_->own_key() ? "Using your own key" : "Using Spark\xE2\x80\x99s shared key";
+            if (!settings_.tgdb) tg_text += " \xC2\xB7 switched off in Spark\xE2\x80\x99s Settings";
+            else if (!why.empty()) tg_text += " \xC2\xB7 " + why;
+            else if (left >= 0) tg_text += " \xC2\xB7 " + group_digits(left) + " lookups left this month";
+            tg_text += ".";
+        }
+    }
     web_->set_status("{\"games\":" + std::to_string(lib_.games().size()) + ",\"screenscraper\":{\"text\":" + q(ss_text) +
-                     ",\"user\":" + q(user) + "}" +
+                     ",\"user\":" + q(user) + "},\"thegamesdb\":{\"text\":" + q(tg_text) +
+                     ",\"own\":" + (tgdb_->own_key() ? "true" : "false") + "}" +
                      (art_ ? ",\"art\":{\"active\":" + std::string(art_->downloading() && settings_.box_art ? "true" : "false") +
                                  ",\"found\":" + std::to_string(art_->downloaded()) + "}"
                            : std::string()) +
@@ -3336,7 +3364,7 @@ void App::draw_settings() {
                 switch (ss.state()) {
                     case ScreenScraper::State::NotSetUp:
                         value = "Not set up";
-                        about = "More box art: put your account in spark/screenscraper.ini, then press A.";
+                        about = "More box art, with your own free account: sign in on the upload page.";
                         break;
                     case ScreenScraper::State::NoDevKey:
                         value = "Not available";
@@ -3353,7 +3381,7 @@ void App::draw_settings() {
                         break;
                     case ScreenScraper::State::BadLogin:
                         value = "Login failed";
-                        about = "Check the username and password in spark/screenscraper.ini, then press A.";
+                        about = "Check your username and password on the upload page.";
                         break;
                     case ScreenScraper::State::Closed:
                         value = "Busy";
@@ -3433,8 +3461,8 @@ void App::draw_settings() {
             case SetRow::TheGamesDB: {
                 label = "Details from TheGamesDB";
                 if (!tgdb_->has_key()) {
-                    value = "No key";
-                    about = "Spark wasn\xE2\x80\x99t built with a TheGamesDB key.";
+                    value = "Not set up";
+                    about = "Add your own free TheGamesDB API key on the upload page.";
                     break;
                 }
                 value = settings_.tgdb ? "On" : "Off";
@@ -3442,8 +3470,10 @@ void App::draw_settings() {
                 int left = tgdb_->remaining();
                 if (!settings_.tgdb) about = "Off: TheGamesDB isn\xE2\x80\x99t asked about any games.";
                 else if (!why.empty()) about = why;
-                else if (left >= 0) about = "Looked up when you open a game. " + group_digits(left) + " lookups left this month.";
-                else about = "Descriptions and details, looked up when you open a game.";
+                else if (left >= 0) about = std::string(tgdb_->own_key() ? "Your key" : "Spark\xE2\x80\x99s shared key") + ": " +
+                                            group_digits(left) + " lookups left this month. Your own: upload page.";
+                else about = tgdb_->own_key() ? "With your own key. Looked up when you open a game."
+                                               : "Looked up when you open a game. Add your own key on the upload page.";
                 break;
             }
             case SetRow::Wiki:

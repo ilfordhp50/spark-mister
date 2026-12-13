@@ -63,6 +63,11 @@ Open the MiSTer's address in a browser on your phone or PC (Settings → Upload
 page shows it, with a PIN). Screenshots from a pretend SD card with made-up
 saves and play history.
 
+**Your accounts:** ScreenScraper (more box art) and TheGamesDB (descriptions and
+details) are used under your own free accounts. Sign in to ScreenScraper and
+paste your TheGamesDB API key in the upload page's "Your accounts" section; they
+stay on the MiSTer's SD card.
+
 | Your games | One system |
 | --- | --- |
 | ![Your games: a card for each system, with its console picture and game count](docs/screenshots/web-systems.png) | ![A system's games as covers with an A–Z bar; tick several and remove them together](docs/screenshots/web-games.png) |
