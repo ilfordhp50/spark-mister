@@ -55,7 +55,7 @@ void Settings::load(const std::string& spark_dir) {
         } else if (k == "list_view") {
             list_view = v == "covers" ? "covers" : "names";
         } else if (k == "systems_view") {
-            systems_view = v == "list" ? "list" : "icons";
+            systems_view = (v == "list" || v == "carousel" || v == "shelf" || v == "spotlight" || v == "stripes") ? v : "icons";
         } else if (k == "box_art") {
             box_art = v != "0" && v != "off";
         } else if (k == "screensaver") {

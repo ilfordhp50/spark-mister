@@ -26,7 +26,7 @@ struct Settings {
     std::string saver_style = "slideshow";  // slideshow, wall, clock or mix
     std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id
     bool art_composed = true;  // box art with a region flag and a cartridge or disc, or the plain box
-    std::string systems_view = "icons";  // Systems screen: "icons" (console grid) or "list"
+    std::string systems_view = "icons";  // Systems screen: icons, list, carousel, shelf, spotlight or stripes
     std::string home_layout = "classic";  // Home: "classic" or "hero"
     std::string list_view = "names";      // game lists: "names" or "covers"
     bool box_art = true;  // show box art where it's been downloaded
