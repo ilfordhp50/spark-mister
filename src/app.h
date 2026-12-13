@@ -260,6 +260,7 @@ private:
     void draw_saver_slideshow();
     void draw_saver_wall();
     void draw_saver_clock();
+    void draw_saver_radio(int x, int y, int w);  // the station and song, while the radio plays
     void open_search();
     void handle_search(Button b);
     void draw_search();
