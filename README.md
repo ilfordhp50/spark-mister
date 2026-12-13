@@ -128,7 +128,8 @@ writing an `.mgl` file and sending `load_core` to `/dev/MiSTer_cmd`. When
   collection, downloaded on your MiSTer.
 - Game details (year, genre, developer, publisher, players) come from
   [libretro-database](https://github.com/libretro/libretro-database), downloaded
-  on your MiSTer. Descriptions come from your own Skraper `gamelist.xml` files.
+  on your MiSTer. Descriptions come from your own Skraper `gamelist.xml` files,
+  from [TheGamesDB](https://thegamesdb.net) (with an API key), or from Wikipedia.
 
 ## License
 
