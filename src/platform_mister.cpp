@@ -26,6 +26,7 @@
 //   6. Whenever Spark isn't on screen Main grabs every input device, so a
 //      hidden Spark never sees key presses meant for the MiSTer menu.
 #include "platform.h"
+#include "log.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -73,13 +74,11 @@ void flush_log() {
     fsync(fileno(stderr));
 }
 
-// Start-up steps go to stderr (spark/spark.log on the SD card) with seconds since start, so a
+// Start-up steps go to stderr (spark/spark.log on the SD card; log.cpp adds the time), so a
 // hang shows where it stopped.
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void log(const char* fmt, ...) {
-    static const auto t0 = std::chrono::steady_clock::now();
-    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::fprintf(stderr, "spark: [%6.2fs] ", t);
+    std::fprintf(stderr, "spark: ");
     va_list ap;
     va_start(ap, fmt);
     std::vfprintf(stderr, fmt, ap);
@@ -313,7 +312,7 @@ public:
                 }
                 // Nor Select (it's Main's R2 on its own menu): Spark reads it too.
                 if (dev.pad && ev[i].type == EV_KEY && ev[i].code == BTN_SELECT) {
-                    if (ev[i].value == 1) std::fprintf(stderr, "spark: Select from \"%s\"\n", names_[it->first].c_str());
+                    if (ev[i].value == 1 && g_log_keys) std::fprintf(stderr, "spark: Select from \"%s\"\n", names_[it->first].c_str());
                     if (ev[i].value != 2) out.push_back({Button::Select, ev[i].value != 0, false});
                     continue;
                 }
@@ -331,12 +330,11 @@ public:
                     else if (ev[i].code >= BTN_MISC) raw_presses_.push_back({ev[i].code, t});
                 }
                 Button b = map_key(ev[i].code);
-                // Log every press, so a button that does nothing can be traced
-                // to the key code Main actually sent.
-                if (ev[i].value == 1)
+                // With Detailed log on (or in controller setup), log every press, so a button
+                // that does nothing can be traced to the key code Main actually sent.
+                if (ev[i].value == 1 && g_log_keys)
                     std::fprintf(stderr, "spark: key %d from \"%s\" -> %s\n", ev[i].code,
                                  names_[it->first].c_str(), b == Button::None ? "ignored" : "used");
-                if (ev[i].value == 1) flush_log();
                 if (b != Button::None) out.push_back({b, ev[i].value != 0, ev[i].value == 2});
             }
             ++it;
@@ -377,9 +375,9 @@ public:
                 else if (p->first == BTN_NORTH) fb = Button::X;
                 else if (p->first == BTN_WEST) fb = Button::Y;
                 if (fb != Button::None) {
-                    std::fprintf(stderr, "spark: key %d had no key from Main -> %s\n", p->first,
-                                 fb == Button::B ? "B" : fb == Button::X ? "X" : "Y");
-                    flush_log();
+                    if (g_log_keys)
+                        std::fprintf(stderr, "spark: key %d had no key from Main -> %s\n", p->first,
+                                     fb == Button::B ? "B" : fb == Button::X ? "X" : "Y");
                     out.push_back({fb, true, false});
                 }
                 p = raw_presses_.erase(p);

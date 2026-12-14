@@ -19,6 +19,7 @@ struct Settings {
     std::string theme = "midnight";
     bool wiki = true;
     bool tgdb = true;
+    bool detailed_log = false;  // log every button press (spark/spark.log)
     bool discord = false;  // the now-playing address for the Discord helper
     int radio_volume = 70;        // 0-100
     bool radio_in_games = false;  // keep the radio playing while a game runs

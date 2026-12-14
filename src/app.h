@@ -114,6 +114,11 @@ private:
     void draw_home();
     void draw_list();
     void draw_systems();
+    void log_header();  // spark.log: version, address, screen, settings
+    void log_tick();    // spark.log: the network, and a status line every 10 minutes
+    std::string net_logged_ip_;
+    Clock::time_point net_checked_{}, status_logged_{};
+    std::chrono::seconds status_every_{600};  // tests: SPARK_STATUS_EVERY seconds
     // Systems layouts beyond the grid and the list (Settings > Appearance).
     void draw_systems_carousel();
     void draw_systems_shelf();

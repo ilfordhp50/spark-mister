@@ -73,6 +73,8 @@ void Settings::load(const std::string& spark_dir) {
             discord = v == "on";
         } else if (k == "radio_volume") {
             radio_volume = std::max(0, std::min(100, std::atoi(v.c_str())));
+        } else if (k == "detailed_log") {
+            detailed_log = v == "on";
         } else if (k == "radio_in_games") {
             radio_in_games = v == "on";
         } else if (k == "art_style") {
@@ -100,6 +102,7 @@ void Settings::save(const std::string& spark_dir) const {
       << "discord=" << (discord ? "on" : "off") << "\n"
       << "radio_volume=" << radio_volume << "\n"
       << "radio_in_games=" << (radio_in_games ? "on" : "off") << "\n"
+      << "detailed_log=" << (detailed_log ? "on" : "off") << "\n"
       << "screensaver=" << screensaver_min << "\n"
       << "saver_style=" << saver_style << "\n"
       << "saver_games=" << saver_games << "\n"
