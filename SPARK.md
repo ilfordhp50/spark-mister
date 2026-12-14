@@ -172,6 +172,7 @@ Install and updates
 Themes (Casey, Dec 2026)
 28. Theme maker: the player makes their own theme on top of the built-in ones.
    • Colors: pick their own background, panels, text and highlight (accent) colors, with a live preview; saved as a named theme next to the built-in five
+   • Custom colors (Casey asked again, Dec 2026): start from any built-in theme and change each color: background, panels, highlighted panel, lines, text, dim text, accent; optionally each system's color too. A contrast warning when text would be hard to read. Several saved themes, picked in Settings > Appearance > Theme like the built-in ones. Export/import a theme as a small file to share it.
    • Wallpaper: upload a picture that sits faded behind the panels; opacity adjustable (e.g. 0–100 %, default low so text stays readable)
    • Per screen or per system: one wallpaper for the menus (Home, Settings…) and optionally one per system (the SNES list gets an SNES wallpaper), falling back to the menu one
    • Size: the player can adjust the picture's width, height and position (crop/fit), with the suggested size shown: 640×480 (Spark's screen, 4:3); bigger pictures are scaled down
