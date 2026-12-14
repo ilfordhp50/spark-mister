@@ -231,6 +231,11 @@
                      background: var(--bg); border-radius: 10px; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--dim); margin-top: 6px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  pre.log { background: #0a0b14; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+    margin: 10px 0 0; max-height: 380px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+    color: var(--dim); white-space: pre-wrap; word-break: break-word; }
+  pre.log .t { color: var(--faint, #5d6085); }
+  pre.log .w { color: var(--accent); }
   ul.activity li { display: flex; gap: 10px; padding: 7px 2px; border-top: 1px solid var(--line); font-size: 14px; }
   ul.activity li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ul.activity li .s { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -452,6 +457,18 @@
       </div>
     </section>
 
+    <section data-tab="network">
+      <h2>Spark's log</h2>
+      <p class="sub">What Spark has been doing, newest at the bottom. If something goes wrong, download the log and
+        send it along with what happened.</p>
+      <div class="zips">
+        <button class="ghost" id="log-refresh">Refresh</button>
+        <a class="btn" id="log-dl" href="#">Download log</a>
+        <a class="btn ghost-a" id="log-dl-old" href="#">Download the run before</a>
+      </div>
+      <pre class="log" id="log"></pre>
+    </section>
+
     <div data-tab="art"><h2 class="page">Box art &amp; details</h2>
       <p class="lead">Pictures and facts for your games. Spark finds most of them by itself.</p>
       <section><h2>Box art</h2>
@@ -551,6 +568,7 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 let pin = localStorage.getItem("spark-pin") || "";
 let status = null;
 let shownCount = -1;
@@ -1209,6 +1227,25 @@ const TABS = [["home", "⌂", "Home"], ["games", "▦", "Games"], ["art", "▣",
               ["radio", "♪", "Radio"], ["activity", "◷", "Activity"], ["-"], ["network", "⇅", "Network"],
               ["accounts", "⚿", "Accounts"]];
 let tab = "home";
+// Spark's log, on the Network tab.
+async function loadLog() {
+  const box = $("log");
+  $("log-dl").href = "/api/log/download?pin=" + encodeURIComponent(pin);
+  $("log-dl-old").href = "/api/log/download?which=old&pin=" + encodeURIComponent(pin);
+  try {
+    const j = await api("/api/log");
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = j.lines.map((l) => {
+      const m = /^(\[[^\]]*\] )?(.*)$/.exec(l);
+      const warn = /error|fail|couldn|can't|isn't|disconnected|changed to/i.test(m[2]);
+      return '<span class="t">' + esc(m[1] || "") + "</span>" + (warn ? '<span class="w">' + esc(m[2]) + "</span>" : esc(m[2]));
+    }).join("\n") || "Nothing yet.";
+    if (near || !box.dataset.seen) box.scrollTop = box.scrollHeight;
+    box.dataset.seen = "1";
+  } catch (e) {
+    box.textContent = "Couldn't read the log: " + e.message;
+  }
+}
 function go(t) {
   if (!TABS.some((x) => x[0] === t)) t = "home";
   tab = t;
@@ -1219,6 +1256,7 @@ function go(t) {
   const on = document.querySelector("#tabs a.on");
   if (on) on.scrollIntoView({block: "nearest", inline: "nearest"});
   if (t === "art" || t === "home") loadNoArt().then(showArtCount);
+  if (t === "network") loadLog();
   window.scrollTo(0, 0);
   setTimeout(netTick, 0);
 }
@@ -1619,6 +1657,8 @@ $("d-send").onclick = () => {
 setInterval(() => { if (!uploading && !$("app").classList.contains("hidden")) refresh(); }, 10000);
 setInterval(netTick, 1000);
 setInterval(loadLive, 2000);
+setInterval(() => { if (tab === "network" && !$("app").classList.contains("hidden")) loadLog(); }, 5000);
+$("log-refresh").onclick = loadLog;
 setInterval(() => { if (!$("app").classList.contains("hidden")) loadSaves(); }, 30000);
 </script>
 </body>

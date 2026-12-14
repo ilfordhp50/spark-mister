@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
+#include "log.h"
 
 #include <set>
 #include <ctime>
@@ -12,6 +13,7 @@
 #include <map>
 #include <cstdlib>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <cmath>
 #include <cstdio>
@@ -36,7 +38,7 @@ const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Setti
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileApps = 5;
 constexpr int kTileCount = 6;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -49,13 +51,13 @@ const SetGroup kSetGroups[] = {
     {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, ScreenScraper, Discord status, and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
     {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::TheGamesDB, SetRow::Wiki}},
-    {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
+    {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::Screensaver ||
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames;
 }
 
@@ -125,12 +127,14 @@ int App::run() {
     radio_ = std::make_unique<Radio>(p_.spark_dir());
     radio_->set_volume(settings_.radio_volume);
     if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
+    if (const char* se = std::getenv("SPARK_STATUS_EVERY")) status_every_ = std::chrono::seconds(std::max(1, std::atoi(se)));
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
     publish_now_playing();
     art_->set_composed(settings_.art_composed);
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
+    log_header();
     have_cache_ = lib_.load_cache(p_.spark_dir());
     if (have_cache_)
         std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
@@ -149,6 +153,8 @@ int App::run() {
                 last_input_ = Clock::now();
                 if (saver_on_) {  // A plays the game on screen; any other button just wakes the screen
                     saver_on_ = false;
+                    std::fprintf(stderr, "spark: screensaver: woken by %s after %s\n", button_name(e.button),
+                                 Activity::duration(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - saver_since_).count()).c_str());
                     dirty_ = true;
                     if (e.button == Button::A && !saver_dark_ && saver_shown_ >= 0 &&
                         saver_shown_ < int(lib_.games().size())) {
@@ -173,7 +179,7 @@ int App::run() {
                 auto t = Clock::now();
                 if (t - saver_since_ >= std::chrono::minutes(30)) {  // rest the screen: black
                     saver_dark_ = true;
-                    std::fprintf(stderr, "spark: screensaver: dark\n");
+                    std::fprintf(stderr, "spark: screensaver: went black (30 minutes on)\n");
                     dirty_ = true;
                 } else {
                     if (t >= saver_next_) {  // the next game every 15 s (the wall: the next cover every 8 s)
@@ -192,6 +198,7 @@ int App::run() {
             }
         }
         tick();
+        log_tick();
         {
             Screen now = top().screen;
             bool busy = now == Screen::InGame || now == Screen::Launching;
@@ -1181,6 +1188,11 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::DetailedLog:
+            settings_.detailed_log = !settings_.detailed_log;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: detailed log %s\n", settings_.detailed_log ? "on" : "off");
+            break;
         case SetRow::RadioInGames:
             settings_.radio_in_games = !settings_.radio_in_games;
             settings_.save(p_.spark_dir());
@@ -3056,6 +3068,101 @@ void App::draw_systems() {
     draw_help({{"A", "Open"}, {"B", "Back"}});
 }
 
+// ---- The log (spark/spark.log): a header, the network, and a status line now and then ----
+
+static const char* screen_name(Screen s) {
+    switch (s) {
+        case Screen::Splash: return "splash";
+        case Screen::Home: return "home";
+        case Screen::Systems: return "systems";
+        case Screen::Games: return "games";
+        case Screen::Settings: return "settings";
+        case Screen::PadSetup: return "controller setup";
+        case Screen::Message: return "message";
+        case Screen::Launching: return "starting a game";
+        case Screen::InGame: return "in a game";
+        case Screen::Returning: return "returning";
+        case Screen::Activity: return "activity";
+        case Screen::Hotkeys: return "hotkeys";
+        case Screen::ArtFinder: return "box art finder";
+        case Screen::GameInfo: return "game details";
+        case Screen::Search: return "search";
+        case Screen::Radio: return "radio";
+        case Screen::Apps: return "apps";
+    }
+    return "?";
+}
+
+// Spark's memory in use, in MB (0 if unknown).
+static int memory_mb() {
+    FILE* f = std::fopen("/proc/self/statm", "r");
+    if (!f) return 0;
+    long pages = 0, rss = 0;
+    int n = std::fscanf(f, "%ld %ld", &pages, &rss);
+    std::fclose(f);
+    return n == 2 ? int(rss * (sysconf(_SC_PAGESIZE) / 1024) / 1024) : 0;
+}
+
+static std::string sd_free_text(const std::string& root) {
+    struct statvfs st{};
+    if (statvfs(root.c_str(), &st) != 0) return "unknown";
+    double free_gb = double(st.f_bavail) * st.f_frsize / 1e9, total_gb = double(st.f_blocks) * st.f_frsize / 1e9;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.1f GB free of %.1f GB", free_gb, total_gb);
+    return buf;
+}
+
+void App::log_header() {
+    std::string ip = local_address();
+    std::string web = !settings_.web ? "off" : web_ && web_->running() ? "on, port " + std::to_string(web_->port()) : "not running";
+    std::string saver = settings_.screensaver_min > 0 ? std::to_string(settings_.screensaver_min) + " min" : "off";
+    std::fprintf(stderr, "spark: ---- Spark %s ----\n", SPARK_VERSION);
+    std::fprintf(stderr, "spark: address %s, upload page %s\n", ip.empty() ? "none (no network)" : ip.c_str(), web.c_str());
+    std::fprintf(stderr, "spark: screen %dx%d; SD card %s\n", kScreenW, kScreenH, sd_free_text(p_.root).c_str());
+    std::fprintf(stderr,
+                 "spark: settings: theme %s, home %s, game lists %s, systems %s, box art %s (%s), screensaver %s (%s), "
+                 "radio during games %s, discord %s, detailed log %s\n",
+                 settings_.theme.c_str(), settings_.home_layout.c_str(), settings_.list_view.c_str(),
+                 settings_.systems_view.c_str(), settings_.box_art ? "on" : "off",
+                 settings_.art_composed ? "with cartridge" : "box only", saver.c_str(), settings_.saver_style.c_str(),
+                 settings_.radio_in_games ? "on" : "off", settings_.discord ? "on" : "off",
+                 settings_.detailed_log ? "on" : "off");
+    net_logged_ip_ = ip;
+    net_checked_ = status_logged_ = Clock::now();
+}
+
+void App::log_tick() {
+    auto now = Clock::now();
+    g_log_keys = settings_.detailed_log || top().screen == Screen::PadSetup;
+    if (now - net_checked_ >= std::chrono::seconds(5)) {  // the network coming and going
+        net_checked_ = now;
+        std::string ip = local_address();
+        if (ip != net_logged_ip_) {
+            if (ip.empty()) std::fprintf(stderr, "spark: network: disconnected (was %s)\n", net_logged_ip_.c_str());
+            else if (net_logged_ip_.empty()) std::fprintf(stderr, "spark: network: connected, address %s\n", ip.c_str());
+            else std::fprintf(stderr, "spark: network: address changed from %s to %s\n", net_logged_ip_.c_str(), ip.c_str());
+            net_logged_ip_ = ip;
+        }
+    }
+    if (now - status_logged_ >= status_every_) {  // what Spark is doing, every 10 minutes
+        status_logged_ = now;
+        std::string radio = "off";
+        Radio::State rs = radio_->state();
+        if (rs == Radio::State::Playing || rs == Radio::State::Connecting) {
+            radio = rs == Radio::State::Playing ? "playing" : "connecting";
+            for (const auto& s : radio_->stations())
+                if (s.url == radio_->playing_url()) radio += " " + s.name;
+        } else if (rs == Radio::State::Error) {
+            radio = "error";
+        }
+        std::string saver = !saver_on_ ? "off" : saver_dark_ ? "black" : "on";
+        long up = long(std::chrono::duration_cast<std::chrono::minutes>(now - started_).count());
+        std::fprintf(stderr, "spark: status: %s, screensaver %s, radio %s, memory %d MB, %d games, running %ld h %02ld min\n",
+                     screen_name(top().screen), saver.c_str(), radio.c_str(), memory_mb(), int(lib_.games().size()),
+                     up / 60, up % 60);
+    }
+}
+
 // ---- Systems layouts: Carousel, Shelf, Spotlight, Stripes ----
 
 static Color sys_color(const System& s) { return Color::hex(s.color); }
@@ -3665,6 +3772,7 @@ std::string App::saver_style_now() const {
 }
 
 void App::saver_start() {
+    std::fprintf(stderr, "spark: screensaver: started (%s)\n", saver_style_now().c_str());
     saver_on_ = true;
     saver_dark_ = false;
     saver_slide_ = 0;
@@ -4290,6 +4398,13 @@ void App::draw_settings() {
                 about = "Whose box art it shows. Mixed: recent and favorites first.";
                 break;
             }
+            case SetRow::DetailedLog:
+                label = "Detailed log";
+                value = settings_.detailed_log ? "On" : "Off";
+                about = settings_.detailed_log
+                            ? "Spark's log also notes every button you press. Handy when a button doesn't work."
+                            : "Spark's log notes the main events. Read it on the upload page, under Network.";
+                break;
             case SetRow::RadioInGames:
                 label = "Radio during games";
                 value = settings_.radio_in_games ? "On" : "Off";
