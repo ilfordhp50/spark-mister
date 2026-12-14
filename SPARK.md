@@ -133,6 +133,7 @@ New screens and features
 6. Updates screen with progress bar and what's new
 7. Box art screensaver
 8. Library settings: "Hide empty folders" toggle (hides systems with no games) + "Choose folders to hide" checklist
+   • Hide systems you don't use (Casey asked again, Dec 2026). Systems with no games are already left out. Add Settings > Library > Hide systems: a checklist of every system Spark knows, ticked = shown. Hidden systems drop out of Systems, All games, search, Continue playing, the screensaver and box art/details downloads (their games stay on the SD card, untouched); also on the upload page. A "N hidden" note on the Systems screen so it's never a mystery.
 9. Controller settings: Global controls (main layout + button test) and Per-system controls (Using global / Custom, Reset to global); in-game Controller buttons jumps to that system's page (mockup 9)
 10. Web upload page: drag and drop games from a phone or PC, auto-sorted into the right folder, BIOS detection, auto-detects the system (file type, inside zips, header, arcade name match, fingerprint) and only asks when it truly can't tell, PIN protected (mockup 11)
 11. 1Retro cloud saves, built in: one "Turn on cloud saves" button installs 1Retro (no ini files), shows a QR to link, turns on sync. Settings → Cloud saves (link status, Sync now, background sync, sync at boot, screenshots, link/sign out) using 1Retro's own tool; quitting a game waits for the save to sync (mockups 12 and 7)
