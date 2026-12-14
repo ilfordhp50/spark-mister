@@ -127,6 +127,7 @@ New screens and features
 1. Friendly error screens (missing BIOS, empty game folder)
 2. Visual controller setup with a button test (mockup 10)
 3. Disc picker for multi-disc games
+   • Casey asked again (Dec 2026). Today each disc is its own entry ("Final Fantasy VII (USA) (Disc 1)", Disc 2, Disc 3). Plan: one entry per game in lists, search and Continue playing, with "3 discs" under the picture; A asks which disc (remembering the last one played, so Continue starts on it), Y details as now. Discs grouped by the "(Disc N)" / "(CD N)" part of the name, or an .m3u playlist when there is one. Box art, play time and favorites shared across the discs. Swapping discs while playing stays with the core's own menu (Home > Load CD), which MiSTer already does.
 4. Recently played history
 5. Custom collections (RPGs, Party games…)
 6. Updates screen with progress bar and what's new
