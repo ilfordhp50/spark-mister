@@ -230,6 +230,9 @@ void BoxArt::load_missing() {
     std::ifstream f3(art_dir_ + "/guess-tried.txt");
     while (std::getline(f3, line))
         if (!line.empty()) guess_tried_.insert(line);
+    std::ifstream f5(art_dir_ + "/cart-tried.txt");
+    while (std::getline(f5, line))
+        if (!line.empty()) cart_tried_.insert(line);
     std::ifstream f4(art_dir_ + "/cleared.txt");
     while (std::getline(f4, line))
         if (!line.empty()) cleared_.insert(line);
@@ -285,11 +288,17 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     std::deque<Job> jobs;
     std::set<std::string> seen;
     std::vector<std::pair<std::string, std::string>> guess_games;
+    std::vector<std::pair<std::string, Game>> cart_games;
     for (const Game* g : games) {
         const std::string& sid = Library::systems()[g->system].id;
         if (!libretro_system(sid)) continue;
         std::string key = key_for(*g);
-        if (!seen.insert(key).second || is_file(art_dir_ + "/" + key + ".png")) continue;
+        if (!seen.insert(key).second) continue;
+        if (ss_on && ScreenScraper::system_number(sid) && !artcompose::support_for(sid).empty()) {
+            std::lock_guard<std::mutex> l(dl_mu_);
+            if (!cart_tried_.count(key) && !cleared_.count(key)) cart_games.emplace_back(key, *g);
+        }
+        if (is_file(art_dir_ + "/" + key + ".png")) continue;
         {
             std::lock_guard<std::mutex> l(dl_mu_);
             if (cleared_.count(key)) continue;
@@ -318,11 +327,14 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
         jobs.push_back(std::move(j));
     }
     std::fprintf(stderr, "spark: box art: %d to download\n", int(jobs.size()));
-    if (jobs.empty() && (!guessing_ || guess_games.empty())) return;
+    if (!cart_games.empty())
+        std::fprintf(stderr, "spark: cartridge pictures: %d games to ask ScreenScraper about\n", int(cart_games.size()));
+    if (jobs.empty() && (!guessing_ || guess_games.empty()) && cart_games.empty()) return;
     {
         std::lock_guard<std::mutex> l(dl_mu_);
         jobs_ = std::move(jobs);
         guess_games_ = std::move(guess_games);
+        cart_games_ = std::move(cart_games);
     }
     dl_stop_ = false;
     offline_ = false;
@@ -337,7 +349,8 @@ void BoxArt::forget_missing() {
     missing_set_.clear();
     ss_missing_set_.clear();
     guess_tried_.clear();
-    for (const char* f : {"/not-found.txt", "/screenscraper-not-found.txt", "/guess-tried.txt"})
+    cart_tried_.clear();
+    for (const char* f : {"/not-found.txt", "/screenscraper-not-found.txt", "/guess-tried.txt", "/cart-tried.txt"})
         std::remove((art_dir_ + f).c_str());
     missing_ = 0;
     offline_ = false;
@@ -397,9 +410,17 @@ bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std
         }
         return rc;
     };
-    std::string media;
     std::string key = job.system_id + "/" + job.stem;
-    switch (ss_->find_box(get, tmp, job.system_id, job.game, &media)) {
+    ScreenScraper::Media m;
+    ScreenScraper::Find f = ss_->lookup(get, tmp, job.system_id, job.game, &m);
+    if (f == ScreenScraper::Find::Found && m.box.empty()) f = ScreenScraper::Find::NotFound;
+    if (f != ScreenScraper::Find::Stop && !artcompose::support_for(job.system_id).empty()) {
+        save_carts(m, key, get, tmp);
+        std::lock_guard<std::mutex> l(dl_mu_);
+        if (cart_tried_.insert(key).second) std::ofstream(art_dir_ + "/cart-tried.txt", std::ios::app) << key << "\n";
+    }
+    const std::string& media = m.box;
+    switch (f) {
         case ScreenScraper::Find::Stop: return false;
         case ScreenScraper::Find::NotFound:
             std::ofstream(art_dir_ + "/screenscraper-not-found.txt", std::ios::app) << key << "\n";
@@ -408,7 +429,7 @@ bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std
                 ss_missing_set_.insert(key);
             }
             return false;
-        case ScreenScraper::Find::Found: break;
+        case ScreenScraper::Find::Found: ss_->note_found(); break;
     }
     int http = 0;
     int rc = get(media, tmp, &http);
@@ -533,6 +554,7 @@ void BoxArt::download_loop() {
         }
     }
     if (guessing_ && !dl_stop_ && net_failures < 3) run_guesses(&net_failures);
+    if (!dl_stop_ && net_failures < 3) run_carts(&net_failures);
     std::fprintf(stderr, "spark: box art: %d downloaded, %d not in the collection, %d best guesses\n",
                  int(downloaded_), int(missing_), int(guessed_));
     {
@@ -541,6 +563,98 @@ void BoxArt::download_loop() {
     }
     downloading_ = false;
     changed_ = true;
+}
+
+std::string BoxArt::cart_file(const std::string& key) const {
+    size_t s = key.find('/');
+    return s == std::string::npos ? "" : art_dir_ + "/" + key.substr(0, s) + "/carts/" + key.substr(s + 1) + ".png";
+}
+
+std::string BoxArt::label_file(const std::string& key) const {
+    size_t s = key.find('/');
+    return s == std::string::npos ? "" : art_dir_ + "/" + key.substr(0, s) + "/labels/" + key.substr(s + 1) + ".png";
+}
+
+void BoxArt::save_carts(const ScreenScraper::Media& m, const std::string& key, const ScreenScraper::Fetch& get,
+                        const std::string& tmp) {
+    // The photo of the real thing is best; the label scan goes on Spark's
+    // drawn cartridge when there's no photo.
+    bool got = false;
+    for (int which = 0; which < 2 && !got; ++which) {
+        const std::string& url = which == 0 ? m.cart : m.label;
+        if (url.empty()) continue;
+        std::string dest = which == 0 ? cart_file(key) : label_file(key);
+        mkdir(dest.substr(0, dest.find_last_of('/')).c_str(), 0755);
+        int http = 0;
+        int rc = get(url, tmp, &http);
+        if (rc == 0 && http == 200 && is_file(tmp) && looks_like_image(tmp) && std::rename(tmp.c_str(), dest.c_str()) == 0) {
+            got = true;
+            ++carts_;
+            std::fprintf(stderr, "spark: cartridge pictures: %s for %s\n", which == 0 ? "photo" : "label", key.c_str());
+        } else {
+            std::fprintf(stderr, "spark: cartridge pictures: download failed for %s (curl %d, HTTP %d)\n", key.c_str(), rc,
+                         http);
+            std::remove(tmp.c_str());
+        }
+    }
+    if (got) {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        fresh_.push_back(key);
+        changed_ = true;
+    }
+}
+
+void BoxArt::run_carts(int* net_failures) {
+    // Games that already have box art (from libretro, a guess or an upload)
+    // can still get their real cartridge: one lookup each, once.
+    std::vector<std::pair<std::string, Game>> games;
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        games.swap(cart_games_);
+    }
+    if (games.empty() || !ss_->usable()) return;
+    auto get = [&](const std::string& url, const std::string& to, int* http) {
+        int rc = fetch(url, to, insecure_, http);
+        if ((rc == 60 || rc == 77) && !insecure_) {
+            insecure_ = true;
+            rc = fetch(url, to, true, http);
+        }
+        return rc;
+    };
+    int asked = 0;
+    for (auto& [key, g] : games) {
+        if (dl_stop_) break;
+        while (paused_ && !dl_stop_) {
+            std::unique_lock<std::mutex> l(dl_mu_);
+            dl_cv_.wait_for(l, std::chrono::milliseconds(500));
+        }
+        if (dl_stop_) break;
+        {
+            std::lock_guard<std::mutex> l(dl_mu_);
+            if (cart_tried_.count(key)) continue;  // asked while fetching its box
+        }
+        if (!is_file(art_dir_ + "/" + key + ".png") || is_file(cart_file(key)) || is_file(label_file(key))) continue;
+        {
+            std::lock_guard<std::mutex> l(dl_mu_);
+            current_ = g.title;
+        }
+        changed_ = true;
+        std::string tmp = art_dir_ + "/cart.part";
+        ScreenScraper::Media m;
+        const std::string& sid = Library::systems()[g.system].id;
+        ScreenScraper::Find f = ss_->lookup(get, tmp, sid, g, &m);
+        if (f == ScreenScraper::Find::Stop) {
+            std::fprintf(stderr, "spark: cartridge pictures: ScreenScraper stopped answering; the rest wait for next time\n");
+            break;
+        }
+        ++asked;
+        if (f == ScreenScraper::Find::Found) save_carts(m, key, get, tmp);
+        std::lock_guard<std::mutex> l(dl_mu_);
+        cart_tried_.insert(key);
+        std::ofstream(art_dir_ + "/cart-tried.txt", std::ios::app) << key << "\n";
+    }
+    (void)net_failures;
+    std::fprintf(stderr, "spark: cartridge pictures: asked about %d games, %d pictures\n", asked, int(carts_));
 }
 
 void BoxArt::decode_loop() {
@@ -613,7 +727,19 @@ void BoxArt::decode_loop() {
                     for (int k = 0; k < 4; ++k) small[(size_t(y) * sw + x) * 4 + k] = uint8_t(acc[k] / c);
                 }
             }
-            artcompose::Picture pic = artcompose::compose(small.data(), sw, sh, req.support, req.region, kComposedW, kComposedH);
+            // A real cartridge photo or label scan, when ScreenScraper had one.
+            if (!req.cart.empty() && !is_file(req.cart)) req.cart.clear();
+            if (!req.label.empty() && (!req.cart.empty() || !is_file(req.label))) req.label.clear();
+            artcompose::Piece extra;
+            int ew = 0, eh = 0, en = 0;
+            const std::string& ef = !req.cart.empty() ? req.cart : req.label;
+            unsigned char* epx = ef.empty() ? nullptr : stbi_load(ef.c_str(), &ew, &eh, &en, 4);
+            if (epx && ew > 0 && eh > 0) extra = {epx, ew, eh};
+            artcompose::Picture pic =
+                artcompose::compose(small.data(), sw, sh, req.support, req.region, kComposedW, kComposedH, true,
+                                    !req.cart.empty() && extra.rgba ? &extra : nullptr,
+                                    req.cart.empty() && extra.rgba ? &extra : nullptr);
+            if (epx) stbi_image_free(epx);
             d.w = pic.w;
             d.h = pic.h;
             d.pixels.resize(size_t(pic.w) * pic.h);
@@ -658,6 +784,10 @@ const ArtImage* BoxArt::get(SDL_Renderer* ren, const Game& g) {
     r.composed = true;
     r.support = artcompose::support_for(id);
     r.region = artcompose::region_for(id, stem_of(g.path));
+    if (!r.support.empty()) {  // checked for on the decoding thread
+        r.cart = cart_file(r.key);
+        r.label = label_file(r.key);
+    }
     return get_req(std::move(r));
 }
 
