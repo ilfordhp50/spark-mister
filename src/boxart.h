@@ -150,6 +150,7 @@ private:
     struct DecReq {
         std::string key, file;
         std::string support, region;  // composed art only
+        std::string cart, label;      // real cartridge photo / label scan, if downloaded
         bool composed = false;
         bool backdrop = false;
     };
@@ -178,6 +179,17 @@ private:
     int fetch(const std::string& url, const std::string& dest, bool insecure, int* http = nullptr,
               std::atomic<int>* pid = nullptr);
     bool try_screenscraper(const Job& job, const std::string& tmp, const std::string& dest);
+    // Real cartridge and disc pictures from ScreenScraper, next to the box:
+    // boxart/<system>/carts/<name>.png (a photo) and labels/<name>.png (a
+    // scan of the label). Asked for once per game (cart-tried.txt).
+    std::string cart_file(const std::string& key) const;
+    std::string label_file(const std::string& key) const;
+    void save_carts(const ScreenScraper::Media& m, const std::string& key, const ScreenScraper::Fetch& get,
+                    const std::string& tmp);
+    void run_carts(int* net_failures);
+    std::vector<std::pair<std::string, Game>> cart_games_;  // key, game: may get a real cart (dl_mu_)
+    std::set<std::string> cart_tried_;                     // keys ScreenScraper was asked about (dl_mu_)
+    std::atomic<int> carts_{0};
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;

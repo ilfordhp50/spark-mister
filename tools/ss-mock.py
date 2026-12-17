@@ -12,7 +12,10 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-KNOWN = {"galaga.zip", "Duck Tales (USA).nes", "Pitfall! (USA).a26"}
+KNOWN = {"galaga.zip", "Duck Tales (USA).nes", "Pitfall! (USA).a26", "Chrono Trigger (USA).sfc"}
+# Real cartridge pictures: a photo for some games, only a label scan for others.
+CART = {"Duck Tales (USA).nes", "Chrono Trigger (USA).sfc"}
+LABEL = {"Pitfall! (USA).a26"}
 
 
 def png(w=60, h=80, rgb=(200, 60, 40)):
@@ -59,6 +62,10 @@ class H(BaseHTTPRequestHandler):
                 {"type": "box-2D", "region": "jp", "url": "http://127.0.0.1:%d/media/jp?x=1" % port},
                 {"type": "box-2D", "region": "us", "url": "http://127.0.0.1:%d/media/us?x=1" % port},
             ]
+            if name in CART:
+                medias.append({"type": "support-2D", "region": "us", "url": "http://127.0.0.1:%d/media/cart" % port})
+            if name in LABEL:
+                medias.append({"type": "support-texture", "region": "us", "url": "http://127.0.0.1:%d/media/label" % port})
             return self.send(200, json.dumps({"response": {"ssuser": user, "jeu": {"medias": medias}}}))
         return self.send(400, "bad", "text/plain")
 

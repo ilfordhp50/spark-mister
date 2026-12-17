@@ -450,20 +450,38 @@ std::string region_for(const std::string& system_id, const std::string& file_ste
     return usa ? "USA" : eu ? "Europe" : jp ? "Japan" : "World";
 }
 
-Picture compose(const uint8_t* rgba, int cw, int ch, const std::string& support, const std::string& region, int w,
-                int h, bool trim) {
-    Img cover(cw, ch);
-    for (size_t i = 0; i < size_t(cw) * ch; ++i) {
+static Img from_rgba(const uint8_t* rgba, int w, int h) {
+    Img im(w, h);
+    for (size_t i = 0; i < size_t(w) * h; ++i) {
         float a = rgba[i * 4 + 3] / 255.f;
-        for (int k = 0; k < 3; ++k) cover.p[i * 4 + k] = rgba[i * 4 + k] / 255.f * a;
-        cover.p[i * 4 + 3] = a;
+        for (int k = 0; k < 3; ++k) im.p[i * 4 + k] = rgba[i * 4 + k] / 255.f * a;
+        im.p[i * 4 + 3] = a;
     }
+    return im;
+}
+
+Picture compose(const uint8_t* rgba, int cw, int ch, const std::string& support, const std::string& region, int w,
+                int h, bool trim, const Piece* photo, const Piece* label) {
+    Img cover = from_rgba(rgba, cw, ch);
     Img canvas(w, h);
     place(canvas, cover, .80, .95, .80, .80, true, true);
     if (!region.empty()) place(canvas, flag(region), .85, .05, .20, .20, false, false);
     if (!support.empty()) {
         bool big = support == "disc";
-        place(canvas, big ? disc(cover) : cart(cover, support), .99, .99, big ? .60 : .35, big ? .60 : .35, true, true);
+        double size = big ? .60 : .35;
+        if (photo && photo->rgba) {
+            // Photos are big and detailed: shrink first so placing them stays smooth.
+            Img p = from_rgba(photo->rgba, photo->w, photo->h);
+            int m = int(std::max(w, h) * size * 1.5);
+            if (std::max(p.w, p.h) > m) {
+                double s = double(m) / std::max(p.w, p.h);
+                p = resize(p, std::max(1, int(p.w * s)), std::max(1, int(p.h * s)));
+            }
+            place(canvas, p, .99, .99, size, size, true, true);
+        } else {
+            Img lab = label && label->rgba ? from_rgba(label->rgba, label->w, label->h) : cover;
+            place(canvas, big ? disc(lab) : cart(lab, support), .99, .99, size, size, true, true);
+        }
     }
     // What's drawn (ignoring the faint edge of the shadows), plus a little.
     int x0 = 0, y0 = 0, x1 = w, y1 = h;

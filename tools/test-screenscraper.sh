@@ -25,6 +25,8 @@ grep -q "screenscraper: login answer 403" "$T/1.log" || fail "wrong password not
 grep -q "secret" "$T/1.log" && fail "a password got into the log"
 
 printf 'user=casey\npassword=secret\ndevid=dev\ndevpassword=devsecret\n' > "$T/sd/spark/screenscraper.ini"
+mkdir -p "$T/sd/spark/boxart/SNES"   # as if libretro had given Chrono Trigger's box already
+curl -s -o "$T/sd/spark/boxart/SNES/Chrono Trigger (USA).png" "http://127.0.0.1:$PORT/media/box"
 "$SPARK" --headless --root "$T/sd" --fast --keys "$keys" > "$T/2.log" 2>&1 || true
 grep -q "signed in as casey" "$T/2.log" || fail "didn't sign in"
 for f in "Arcade/Galaga (Namco rev. B)" "NES/Duck Tales (USA)" "Atari2600/Pitfall! (USA)"; do
@@ -32,4 +34,15 @@ for f in "Arcade/Galaga (Namco rev. B)" "NES/Duck Tales (USA)" "Atari2600/Pitfal
 done
 grep -q "/media/us" "$T/mock.log" || fail "didn't pick the USA box"
 grep -q "Castlevania (USA)" "$T/sd/spark/boxart/screenscraper-not-found.txt" || fail "not-found list not kept"
+# Real cartridge pictures: the photo, else the label scan, saved beside the box.
+test -s "$T/sd/spark/boxart/NES/carts/Duck Tales (USA).png" || fail "no cartridge photo for Duck Tales"
+test -s "$T/sd/spark/boxart/Atari2600/labels/Pitfall! (USA).png" || fail "no label scan for Pitfall!"
+test -e "$T/sd/spark/boxart/Arcade/carts/Galaga (Namco rev. B).png" && fail "a cartridge picture for an arcade game"
+# A game that already had its box (from libretro) asks ScreenScraper once for its cartridge.
+grep -q "SNES/Chrono Trigger (USA)" "$T/sd/spark/boxart/cart-tried.txt" || fail "Chrono Trigger not asked about"
+test -s "$T/sd/spark/boxart/SNES/carts/Chrono Trigger (USA).png" || fail "no cartridge photo for Chrono Trigger"
+n=$(grep -c "mock: /api2/jeuInfos.php Chrono" "$T/mock.log" || true)
+"$SPARK" --headless --root "$T/sd" --fast --keys "$keys" > "$T/3.log" 2>&1 || true
+m=$(grep -c "mock: /api2/jeuInfos.php Chrono" "$T/mock.log" || true)
+[ "$n" = "$m" ] || fail "asked about Chrono Trigger's cartridge again ($n then $m)"
 echo "screenscraper: passed"
