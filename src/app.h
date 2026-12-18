@@ -52,6 +52,7 @@ enum class Screen {
     Search,     // an on-screen keyboard; results as you type
     Radio,      // internet radio: stations, and what's playing
     Apps,       // Apps: Radio, 1Retro
+    HideSystems,  // a checklist of systems to show or hide
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -152,6 +153,10 @@ private:
     void open_radio();
     void draw_apps();
     void handle_apps(Button b);
+    void open_hide_systems();
+    void draw_hide_systems();
+    void handle_hide_systems(Button b);
+    std::string hidden_note(const std::string& right) const;
     void draw_eq(int x, int y, int h, int bars, int bw, int gap, Color c, bool still);
     void draw_message();
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);

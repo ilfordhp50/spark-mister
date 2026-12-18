@@ -63,10 +63,16 @@ public:
     int progress() const { return found_; }
 
     const std::vector<Game>& games() const { return games_; }
-    // Indexes into games() for one system, sorted by title.
+    // Indexes into games() for one system, sorted by title. Hidden systems
+    // (Settings > Library > Hide systems) are left out of these, of
+    // recent() and of favorites(); games() itself keeps every game.
     std::vector<int> games_for(int system) const;
     int count_for(int system) const;
-    std::vector<int> all_sorted() const;
+    std::vector<int> all_sorted(bool with_hidden = false) const;
+    int count_all(int system) const;  // hidden or not
+    int visible_count() const;
+    void set_hidden(const std::vector<std::string>& system_ids);
+    bool hidden(int system) const { return system >= 0 && system < int(hidden_.size()) && hidden_[system]; }
 
     // Builds the file Main will load: an .mgl in temp_dir, or the .mra itself.
     // Returns an empty string and sets error if the core is missing.
@@ -94,6 +100,7 @@ private:
 
     std::string root_;
     std::vector<Game> games_;
+    std::vector<bool> hidden_;  // by system index
     std::vector<Game> pending_;          // written by scan(), taken by apply_scan()
     std::atomic<bool> has_pending_{false};
     std::vector<std::pair<std::string, std::string>> recent_;  // system id, path

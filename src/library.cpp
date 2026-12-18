@@ -275,20 +275,40 @@ void Library::save_cache(const std::string& spark_dir) const {
 
 std::vector<int> Library::games_for(int system) const {
     std::vector<int> out;
+    if (hidden(system)) return out;
     for (int i = 0; i < int(games_.size()); ++i)
         if (games_[i].system == system) out.push_back(i);
     return out;
 }
 
 int Library::count_for(int system) const {
+    return hidden(system) ? 0 : count_all(system);
+}
+
+int Library::count_all(int system) const {
     int n = 0;
     for (const auto& g : games_) n += g.system == system;
     return n;
 }
 
-std::vector<int> Library::all_sorted() const {
-    std::vector<int> out(games_.size());
-    for (int i = 0; i < int(out.size()); ++i) out[i] = i;
+int Library::visible_count() const {
+    int n = 0;
+    for (const auto& g : games_) n += !hidden(g.system);
+    return n;
+}
+
+void Library::set_hidden(const std::vector<std::string>& ids) {
+    hidden_.assign(systems().size(), false);
+    for (size_t i = 0; i < systems().size(); ++i)
+        for (const auto& id : ids)
+            if (systems()[i].id == id) hidden_[i] = true;
+}
+
+std::vector<int> Library::all_sorted(bool with_hidden) const {
+    std::vector<int> out;
+    out.reserve(games_.size());
+    for (int i = 0; i < int(games_.size()); ++i)
+        if (with_hidden || !hidden(games_[i].system)) out.push_back(i);
     return out;
 }
 
@@ -398,7 +418,7 @@ std::vector<int> Library::favorites() const {
     std::unordered_map<std::string, bool> fav;
     for (const auto& f : favorites_) fav[f.second] = true;
     for (int i = 0; i < int(games_.size()); ++i)  // games_ is sorted by title
-        if (fav.count(games_[i].path)) out.push_back(i);
+        if (fav.count(games_[i].path) && !hidden(games_[i].system)) out.push_back(i);
     return out;
 }
 
@@ -418,7 +438,7 @@ std::vector<int> Library::recent() const {
     std::vector<int> out;
     for (const auto& r : recent_) {
         auto it = by_path.find(r.second);
-        if (it != by_path.end()) out.push_back(it->second);
+        if (it != by_path.end() && !hidden(games_[it->second].system)) out.push_back(it->second);
     }
     return out;
 }
