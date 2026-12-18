@@ -38,7 +38,7 @@ const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Setti
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileApps = 5;
 constexpr int kTileCount = 6;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -50,7 +50,8 @@ const SetGroup kSetGroups[] = {
     {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
-    {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::Details, SetRow::TheGamesDB, SetRow::Wiki}},
+    {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::Details}},
+    {"Sources", "Choose where box art and game details come from.", {SetRow::SrcArtLibretro, SetRow::SrcArtSS, SetRow::SrcGuess, SetRow::SrcMetaLibretro, SetRow::TheGamesDB, SetRow::Wiki, SetRow::SrcGamelist}},
     {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::UpdateAll, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
@@ -58,7 +59,8 @@ enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
-           r == SetRow::SaverStyle || r == SetRow::SaverGames;
+           r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist;
 }
 
 // Controller setup asks for these, in this order.
@@ -132,6 +134,8 @@ int App::run() {
     web_->set_art(art_.get());
     publish_now_playing();
     art_->set_composed(settings_.art_composed);
+    meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
+    art_->set_sources(settings_.art_libretro, settings_.art_ss);
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
     log_header();
@@ -1216,6 +1220,29 @@ void App::handle_settings(Button b) {
             info_lines_game_ = -1;
             count_details();
             break;
+        case SetRow::SrcArtLibretro:
+        case SetRow::SrcArtSS:
+        case SetRow::SrcGuess:
+        case SetRow::SrcMetaLibretro:
+        case SetRow::SrcGamelist: {
+            SetRow r = row;
+            if (r == SetRow::SrcGuess && !settings_.art_libretro) return;  // guesses come from libretro
+            bool* flag = r == SetRow::SrcArtLibretro ? &settings_.art_libretro
+                       : r == SetRow::SrcArtSS ? &settings_.art_ss
+                       : r == SetRow::SrcGuess ? &settings_.art_guess
+                       : r == SetRow::SrcMetaLibretro ? &settings_.meta_libretro
+                                                      : &settings_.meta_gamelist;
+            *flag = !*flag;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: sources: %s\n", sources_summary().c_str());
+            apply_sources();
+            if (r == SetRow::SrcMetaLibretro && settings_.meta_libretro) {  // fetch what was skipped
+                std::vector<Metadata::Wanted> w;
+                for (const Game& g : lib_.games()) w.push_back({Library::systems()[g.system].id, g.path});
+                meta_->start(std::move(w), false);
+            }
+            break;
+        }
         case SetRow::Wiki:
             settings_.wiki = !settings_.wiki;
             settings_.save(p_.spark_dir());
@@ -3167,6 +3194,25 @@ void App::log_header() {
     net_checked_ = status_logged_ = Clock::now();
 }
 
+// Sources: tell box art and details what they may use, then start again.
+void App::apply_sources() {
+    meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
+    art_->set_sources(settings_.art_libretro, settings_.art_ss);
+    info_lines_game_ = -1;
+    art_src_text_.clear();
+    count_details();
+    if (settings_.box_art) start_art_downloads();
+}
+
+// For the Sources group's line: "ScreenScraper only", "All on", or "5 of 7 on".
+std::string App::sources_summary() const {
+    bool tg = settings_.tgdb && tgdb_->has_key();
+    if (!settings_.art_libretro && settings_.art_ss) return "ScreenScraper for box art";
+    int on = settings_.art_libretro + settings_.art_ss + settings_.art_guess + settings_.meta_libretro + tg + settings_.wiki +
+             settings_.meta_gamelist;
+    return on == 7 ? "All on" : std::to_string(on) + " of 7 on";
+}
+
 // "From libretro 1,912 · ScreenScraper 600 · you 12", counted at most every 10 seconds.
 std::string App::art_sources_text() {
     double t_now = since(started_);
@@ -4242,8 +4288,9 @@ void App::draw_settings() {
     constexpr int kRowStep = 52, kRows = 6;
     if (v.system < 0) {  // the groups, each with a short summary
         draw_header("Settings", "");
+        const int gstep = kSetGroupCount > 6 ? 46 : kRowStep, gh = kSetGroupCount > 6 ? 40 : 44;
         for (int g = 0; g < kSetGroupCount; ++g) {
-            int y = kListTop + 4 + g * kRowStep;
+            int y = kListTop + 4 + g * gstep;
             bool sel = v.sel == g;
             std::string value;
             switch (g) {
@@ -4258,15 +4305,17 @@ void App::draw_settings() {
                 case 2: value = settings_.hotkeys ? "Hotkeys on" : "Hotkeys off"; break;
                 case 3: value = !settings_.web ? "Upload page off" : web_->running() && !web_address_.empty() ? web_address_ : ""; break;
                 case 4: value = plural(int(lib_.games().size()), "game", "games"); break;
-                case 5: value = "Version " SPARK_VERSION; break;
+                case 5: value = sources_summary(); break;
+                case 6: value = "Version " SPARK_VERSION; break;
             }
-            g_->round_rect(20, y, 600, 44, 12, sel ? theme::panel_hi : theme::panel);
-            if (sel) g_->round_frame(20, y, 600, 44, 12, 2, theme::accent);
-            int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
+            g_->round_rect(20, y, 600, gh, 12, sel ? theme::panel_hi : theme::panel);
+            if (sel) g_->round_frame(20, y, 600, gh, 12, 2, theme::accent);
+            int ty = y + (gh - g_->line_height(Font::Semi, 19)) / 2;
             g_->text(kSetGroups[g].name, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
             g_->text(value + "  \xE2\x80\xBA", Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right, 360);
         }
-        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, std::max(kListTop + 4 + kRows * kRowStep + 4, kListTop + 4 + kSetGroupCount * gstep + 4),
+                 theme::text_faint, Align::Left, 584);
         draw_help({{"A", "Open"}, {"B", "Back"}});
         return;
     }
@@ -4491,6 +4540,40 @@ void App::draw_settings() {
                                                : "A game is looked up when you open its details. Add your key online.";
                 break;
             }
+            case SetRow::SrcArtLibretro:
+                label = "Box art from libretro";
+                value = settings_.art_libretro ? "On" : "Off";
+                about = settings_.art_libretro ? "Free covers from the libretro collection. Spark tries it first."
+                        : settings_.art_ss ? "Off. Spark swaps libretro\xE2\x80\x99s covers for ScreenScraper\xE2\x80\x99s as it goes."
+                                           : "Off. Covers you already have stay.";
+                break;
+            case SetRow::SrcArtSS:
+                label = "Box art from ScreenScraper";
+                value = settings_.art_ss ? "On" : "Off";
+                about = !settings_.art_ss ? "Off. ScreenScraper isn\xE2\x80\x99t asked about your games."
+                        : art_->screenscraper().state() == ScreenScraper::State::NotSetUp
+                            ? "Sign in on the upload page, under Accounts, to use it."
+                            : "Covers, and real cartridge and disc pictures, with your account.";
+                break;
+            case SetRow::SrcGuess:
+                label = "Best guesses";
+                value = !settings_.art_libretro ? "Off" : settings_.art_guess ? "On" : "Off";
+                about = !settings_.art_libretro ? "Best guesses come from libretro, which is off."
+                        : settings_.art_guess ? "When a name isn\xE2\x80\x99t exact, Spark uses libretro\xE2\x80\x99s closest match."
+                                              : "Only covers whose names match exactly.";
+                break;
+            case SetRow::SrcMetaLibretro:
+                label = "Details from libretro";
+                value = settings_.meta_libretro ? "On" : "Off";
+                about = settings_.meta_libretro ? "Year, genre, developer and players from libretro\xE2\x80\x99s free list."
+                                                : "Off. libretro\xE2\x80\x99s details aren\xE2\x80\x99t shown.";
+                break;
+            case SetRow::SrcGamelist:
+                label = "Your Skraper lists";
+                value = settings_.meta_gamelist ? "On" : "Off";
+                about = settings_.meta_gamelist ? "Details from gamelist.xml files you add. They win over the rest."
+                                                : "Off. Your gamelist.xml files are ignored.";
+                break;
             case SetRow::Wiki:
                 label = "Descriptions from Wikipedia";
                 value = settings_.wiki ? "On" : "Off";

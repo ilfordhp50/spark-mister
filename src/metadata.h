@@ -62,6 +62,12 @@ public:
     // True once after new details have arrived (call once a frame).
     bool take_changes() { return changed_.exchange(false); }
     bool busy() const { return busy_; }
+    // Which of its sources to use: libretro's tables, gamelist.xml files.
+    void set_sources(bool libretro, bool gamelists) {
+        use_libretro_ = libretro;
+        use_gamelists_ = gamelists;
+        changed_ = true;
+    }
     // The system whose tables are downloading right now ("" if none).
     std::string downloading() const {
         std::lock_guard<std::mutex> l(mu_);
@@ -99,6 +105,7 @@ private:
     std::map<std::string, Table> gamelists_;  // system id -> table
     std::string downloading_;                 // under mu_
     std::atomic<int> failed_{0};
+    std::atomic<bool> use_libretro_{true}, use_gamelists_{true};
     std::thread thread_;
     std::atomic<unsigned> gen_{0};
     std::atomic<bool> refresh_{false};

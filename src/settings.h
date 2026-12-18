@@ -19,6 +19,8 @@ struct Settings {
     std::string theme = "midnight";
     bool wiki = true;
     bool tgdb = true;
+    // Sources (Settings > Sources): where box art and details may come from.
+    bool art_libretro = true, art_ss = true, meta_libretro = true, meta_gamelist = true;
     bool detailed_log = false;  // log every button press (spark/spark.log)
     bool discord = false;  // the now-playing address for the Discord helper
     int radio_volume = 70;        // 0-100

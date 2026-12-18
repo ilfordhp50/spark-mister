@@ -115,7 +115,9 @@ private:
     void draw_list();
     void draw_systems();
     void log_header();  // spark.log: version, address, screen, settings
-    std::string art_sources_text();  // Settings: how many pictures came from where
+    std::string art_sources_text();
+    void apply_sources();
+    std::string sources_summary() const;  // Settings: how many pictures came from where
     std::string art_src_text_;
     double art_src_at_ = -1e9;
     void log_tick();    // spark.log: the network, and a status line every 10 minutes

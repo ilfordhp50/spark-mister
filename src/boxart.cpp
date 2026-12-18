@@ -295,8 +295,9 @@ std::string BoxArt::public_url(const Game& g) const {
 void BoxArt::start_downloads(const std::vector<const Game*>& games) {
     stop_downloads();
     ss_->load_account();
-    bool ss_on = ss_->state() == ScreenScraper::State::Checking;
-    std::deque<Job> jobs;
+    bool ss_on = use_ss_ && ss_->state() == ScreenScraper::State::Checking;
+    const bool use_lr = use_libretro_;
+    std::deque<Job> jobs, replace;
     std::set<std::string> seen;
     std::vector<std::pair<std::string, std::string>> guess_games;
     std::vector<std::pair<std::string, Game>> cart_games;
@@ -309,13 +310,21 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
             std::lock_guard<std::mutex> l(dl_mu_);
             if (!cart_tried_.count(key) && !cleared_.count(key)) cart_games.emplace_back(key, *g);
         }
-        if (is_file(art_dir_ + "/" + key + ".png")) continue;
-        {
+        bool replacing = false;
+        if (is_file(art_dir_ + "/" + key + ".png")) {
+            // libretro switched off: its covers (and best guesses) give way to ScreenScraper's.
+            if (use_lr || !ss_on || !ScreenScraper::system_number(sid)) continue;
+            std::lock_guard<std::mutex> l(dl_mu_);
+            std::string src = raw_source(key);
+            if ((src != "libretro" && src != "guess") || ss_missing_set_.count(key)) continue;
+            replacing = true;
+        }
+        if (!replacing) {
             std::lock_guard<std::mutex> l(dl_mu_);
             if (cleared_.count(key)) continue;
-            if (!guess_tried_.count(key)) guess_games.emplace_back(sid, g->path);
+            if (use_lr && !guess_tried_.count(key)) guess_games.emplace_back(sid, g->path);
         }
-        bool skip_libretro = missing_set_.count(key) > 0;
+        bool skip_libretro = replacing || !use_lr || missing_set_.count(key) > 0;
         if (skip_libretro && (!ss_on || ss_missing_set_.count(key) || !ScreenScraper::system_number(sid))) continue;
         Job j;
         j.game = *g;
@@ -335,9 +344,13 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
             j.names.push_back(moved + j.stem.substr(end));
             if (p2 != std::string::npos && p2 + 1 < j.stem.size()) j.names.push_back(moved + j.stem.substr(end, p2 + 1 - end));
         }
-        jobs.push_back(std::move(j));
+        (replacing ? replace : jobs).push_back(std::move(j));
     }
     std::fprintf(stderr, "spark: box art: %d to download\n", int(jobs.size()));
+    if (!replace.empty())
+        std::fprintf(stderr, "spark: box art: libretro is off; replacing %d of its covers with ScreenScraper's\n",
+                     int(replace.size()));
+    for (auto& j : replace) jobs.push_back(std::move(j));  // missing ones first
     if (!cart_games.empty())
         std::fprintf(stderr, "spark: cartridge pictures: %d games to ask ScreenScraper about\n", int(cart_games.size()));
     if (jobs.empty() && (!guessing_ || guess_games.empty()) && cart_games.empty()) return;
@@ -545,7 +558,7 @@ void BoxArt::download_loop() {
             break;
         }
         bool libretro_missing = !got && not_found && !job.skip_libretro;
-        if (!got && not_found && !dl_stop_ && ss_->usable()) {
+        if (!got && not_found && !dl_stop_ && use_ss_ && ss_->usable()) {
             phase_ = 1;
             got = try_screenscraper(job, tmp, dest);
         }
@@ -570,8 +583,8 @@ void BoxArt::download_loop() {
             break;
         }
     }
-    if (guessing_ && !dl_stop_ && net_failures < 3) run_guesses(&net_failures);
-    if (!dl_stop_ && net_failures < 3) run_carts(&net_failures);
+    if (guessing_ && use_libretro_ && !dl_stop_ && net_failures < 3) run_guesses(&net_failures);
+    if (use_ss_ && !dl_stop_ && net_failures < 3) run_carts(&net_failures);
     std::fprintf(stderr, "spark: box art: %d downloaded, %d not in the collection, %d best guesses\n",
                  int(downloaded_), int(missing_), int(guessed_));
     {
@@ -1151,6 +1164,13 @@ void BoxArt::set_source(const std::string& key, const std::string& src) {
     std::ofstream(art_dir_ + "/sources.txt", std::ios::app) << key << "\t" << src << "\n";
 }
 
+std::string BoxArt::raw_source(const std::string& key) const {
+    auto it = sources_.find(key);
+    if (it != sources_.end()) return it->second;
+    // Older downloads weren't recorded: libretro didn't have it, so ScreenScraper did.
+    return missing_set_.count(key) ? "screenscraper" : "libretro";
+}
+
 std::string BoxArt::phase() const {
     if (guessing_now_) return "best guess";
     int p = phase_;
@@ -1164,11 +1184,7 @@ std::string BoxArt::source_of(const Game& g, bool* cart) const {
     std::string src;
     {
         std::lock_guard<std::mutex> l(dl_mu_);
-        auto it = sources_.find(key);
-        if (it != sources_.end()) src = it->second;
-        // Older downloads weren't recorded: libretro didn't have it, so
-        // ScreenScraper did.
-        else src = missing_set_.count(key) ? "screenscraper" : "libretro";
+        src = raw_source(key);
     }
     if (src == "screenscraper") return "ScreenScraper";
     if (src == "guess") return "best guess";

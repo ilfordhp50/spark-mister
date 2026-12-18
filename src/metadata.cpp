@@ -379,14 +379,14 @@ GameInfo Metadata::get(const std::string& system_id, const std::string& path) co
     auto has_facts = [](const GameInfo& i) {
         return !(i.genre.empty() && i.year.empty() && i.developer.empty() && i.publisher.empty() && i.players.empty());
     };
-    auto lr = libretro_.find(system_id);
+    auto lr = use_libretro_ ? libretro_.find(system_id) : libretro_.end();
     if (lr != libretro_.end())
         if (const GameInfo* f = lr->second.find(stem)) {
             g = *f;
             if (has_facts(*f)) g.facts_from = "libretro";
             if (!f->desc.empty()) g.desc_from = "libretro";
         }
-    auto gl = gamelists_.find(system_id);
+    auto gl = use_gamelists_ ? gamelists_.find(system_id) : gamelists_.end();
     if (gl != gamelists_.end()) {
         const GameInfo* f = nullptr;
         auto e = gl->second.by_name.find(stem);  // gamelists name the exact file
@@ -529,6 +529,7 @@ void Metadata::run(std::vector<Wanted> games, unsigned gen) {
     failed_ = 0;
     for (auto& s : dirs) {
         if (gen != gen_) return;
+        if (!use_libretro_) break;  // switched off in Sources
         Table t;
         if (!load_libretro(s.first, t, gen)) continue;
         if (gen != gen_) return;

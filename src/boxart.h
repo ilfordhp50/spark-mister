@@ -85,6 +85,13 @@ public:
     // "Best guess": after the normal downloads, games still without art get
     // the collection's closest name when it's a sure match.
     void set_guessing(bool on) { guessing_ = on; }
+    // Sources: libretro's collection (and best guesses, which come from it)
+    // and ScreenScraper. With libretro off and ScreenScraper on, covers that
+    // came from libretro are replaced by ScreenScraper's, one by one.
+    void set_sources(bool libretro, bool screenscraper) {
+        use_libretro_ = libretro;
+        use_ss_ = screenscraper;
+    }
     // Composed art: box, region flag and a cartridge or disc (artcompose.h).
     // Changing it reloads every picture.
     void set_composed(bool on) {
@@ -199,7 +206,9 @@ private:
     std::atomic<int> carts_{0};
     std::map<std::string, std::string> sources_;  // key -> libretro/screenscraper/guess/pick/upload (dl_mu_)
     void set_source(const std::string& key, const std::string& src);
-    std::atomic<int> phase_{0};  // 0 libretro, 1 ScreenScraper, 3 cartridges
+    std::atomic<int> phase_{0};
+    std::atomic<bool> use_libretro_{true}, use_ss_{true};
+    std::string raw_source(const std::string& key) const;  // libretro/screenscraper/guess/pick/upload (dl_mu_ held)  // 0 libretro, 1 ScreenScraper, 3 cartridges
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;
