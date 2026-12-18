@@ -233,6 +233,17 @@ void BoxArt::load_missing() {
     std::ifstream f5(art_dir_ + "/cart-tried.txt");
     while (std::getline(f5, line))
         if (!line.empty()) cart_tried_.insert(line);
+    // Where each picture came from: older records first, sources.txt last.
+    for (const char* name : {"/guessed.txt", "/picked.txt", "/sources.txt"}) {
+        std::ifstream fs(art_dir_ + name);
+        while (std::getline(fs, line)) {
+            size_t t = line.find('\t');
+            if (t == std::string::npos || t == 0) continue;
+            std::string src = name[1] == 'g' ? "guess" : name[1] == 'p' ? (line.compare(t + 1, std::string::npos, "(own picture)") == 0 ? "upload" : "pick")
+                                                         : line.substr(t + 1);
+            sources_[line.substr(0, t)] = src;
+        }
+    }
     std::ifstream f4(art_dir_ + "/cleared.txt");
     while (std::getline(f4, line))
         if (!line.empty()) cleared_.insert(line);
@@ -435,6 +446,7 @@ bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std
     int rc = get(media, tmp, &http);
     if (rc == 0 && http == 200 && is_file(tmp) && looks_like_image(tmp) && std::rename(tmp.c_str(), dest.c_str()) == 0) {
         ++ss_downloaded_;
+        set_source(key, "screenscraper");
         return true;
     }
     std::fprintf(stderr, "spark: screenscraper: picture download failed (curl %d, HTTP %d)\n", rc, http);
@@ -470,6 +482,7 @@ void BoxArt::download_loop() {
             jobs_.pop_front();
             current_ = job.game.title;
         }
+        phase_ = job.skip_libretro ? 1 : 0;
         mkdir(job.dir.c_str(), 0755);
         std::string dest = job.dir + "/" + job.stem + ".png";
         std::string tmp = dest + ".part";
@@ -497,6 +510,7 @@ void BoxArt::download_loop() {
             if (rc != 0 && rc != 22) last_error_ = rc;
             if (rc == 0 && is_file(tmp) && looks_like_image(tmp) && std::rename(tmp.c_str(), dest.c_str()) == 0) {
                 got = true;
+                set_source(job.system_id + "/" + job.stem, "libretro");
                 break;
             }
             if (rc == 0 && github_) {
@@ -531,7 +545,10 @@ void BoxArt::download_loop() {
             break;
         }
         bool libretro_missing = !got && not_found && !job.skip_libretro;
-        if (!got && not_found && !dl_stop_ && ss_->usable()) got = try_screenscraper(job, tmp, dest);
+        if (!got && not_found && !dl_stop_ && ss_->usable()) {
+            phase_ = 1;
+            got = try_screenscraper(job, tmp, dest);
+        }
         if (got) {
             net_failures = 0;
             ++downloaded_;
@@ -638,6 +655,7 @@ void BoxArt::run_carts(int* net_failures) {
             std::lock_guard<std::mutex> l(dl_mu_);
             current_ = g.title;
         }
+        phase_ = 3;
         changed_ = true;
         std::string tmp = art_dir_ + "/cart.part";
         ScreenScraper::Media m;
@@ -1088,6 +1106,7 @@ bool BoxArt::pick(const std::string& system_id, const std::string& path, const s
         cleared_.erase(key);
     }
     std::ofstream(art_dir_ + "/picked.txt", std::ios::app) << key << "\t" << name << "\n";
+    set_source(key, "pick");
     std::fprintf(stderr, "spark: box art finder: %s -> %s\n", key.c_str(), name.c_str());
     note_fresh(key);
     return true;
@@ -1121,8 +1140,41 @@ bool BoxArt::use_file(const std::string& system_id, const std::string& path, con
         cleared_.erase(key);
     }
     std::ofstream(art_dir_ + "/picked.txt", std::ios::app) << key << "\t(own picture)\n";
+    set_source(key, "upload");
     note_fresh(key);
     return true;
+}
+
+void BoxArt::set_source(const std::string& key, const std::string& src) {
+    std::lock_guard<std::mutex> l(dl_mu_);
+    sources_[key] = src;
+    std::ofstream(art_dir_ + "/sources.txt", std::ios::app) << key << "\t" << src << "\n";
+}
+
+std::string BoxArt::phase() const {
+    if (guessing_now_) return "best guess";
+    int p = phase_;
+    return p == 1 ? "ScreenScraper" : p == 3 ? "cartridges" : "libretro";
+}
+
+std::string BoxArt::source_of(const Game& g, bool* cart) const {
+    std::string key = key_for(g);
+    if (cart) *cart = is_file(cart_file(key)) || is_file(label_file(key));
+    if (!is_file(art_dir_ + "/" + key + ".png")) return "";
+    std::string src;
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        auto it = sources_.find(key);
+        if (it != sources_.end()) src = it->second;
+        // Older downloads weren't recorded: libretro didn't have it, so
+        // ScreenScraper did.
+        else src = missing_set_.count(key) ? "screenscraper" : "libretro";
+    }
+    if (src == "screenscraper") return "ScreenScraper";
+    if (src == "guess") return "best guess";
+    if (src == "pick") return "your pick";
+    if (src == "upload") return "your picture";
+    return "libretro";
 }
 
 void BoxArt::clear_art(const std::string& system_id, const std::string& path) {
@@ -1187,6 +1239,7 @@ void BoxArt::run_guesses(int* net_failures) {
                     ++guessed_;
                     *net_failures = 0;
                     std::ofstream(art_dir_ + "/guessed.txt", std::ios::app) << key << "\t" << name << "\n";
+                    set_source(key, "guess");
                     if (logged++ < 5) std::fprintf(stderr, "spark: box art: best guess %s -> %s\n", key.c_str(), name.c_str());
                     note_fresh(key);
                 } else if (rc != 22) {

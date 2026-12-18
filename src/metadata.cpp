@@ -376,14 +376,27 @@ GameInfo Metadata::get(const std::string& system_id, const std::string& path) co
     std::string stem = stem_of(path);
     GameInfo g;
     std::lock_guard<std::mutex> l(mu_);
+    auto has_facts = [](const GameInfo& i) {
+        return !(i.genre.empty() && i.year.empty() && i.developer.empty() && i.publisher.empty() && i.players.empty());
+    };
     auto lr = libretro_.find(system_id);
     if (lr != libretro_.end())
-        if (const GameInfo* f = lr->second.find(stem)) g = *f;
+        if (const GameInfo* f = lr->second.find(stem)) {
+            g = *f;
+            if (has_facts(*f)) g.facts_from = "libretro";
+            if (!f->desc.empty()) g.desc_from = "libretro";
+        }
     auto gl = gamelists_.find(system_id);
     if (gl != gamelists_.end()) {
+        const GameInfo* f = nullptr;
         auto e = gl->second.by_name.find(stem);  // gamelists name the exact file
-        if (e != gl->second.by_name.end()) merge(g, e->second);
-        else if (const GameInfo* f = gl->second.find(stem)) merge(g, *f);
+        if (e != gl->second.by_name.end()) f = &e->second;
+        else f = gl->second.find(stem);
+        if (f) {
+            merge(g, *f);
+            if (has_facts(*f)) g.facts_from = "your Skraper list";
+            if (!f->desc.empty()) g.desc_from = "your Skraper list";
+        }
     }
     return g;
 }

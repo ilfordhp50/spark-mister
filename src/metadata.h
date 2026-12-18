@@ -27,6 +27,9 @@ namespace spark {
 
 struct GameInfo {
     std::string desc, genre, year, developer, publisher, players;
+    // Where they came from, as shown on screen ("libretro", "your Skraper
+    // list", "TheGamesDB", "Wikipedia"); "" when unknown.
+    std::string facts_from, desc_from;
     bool empty() const {
         return desc.empty() && genre.empty() && year.empty() && developer.empty() && publisher.empty() &&
                players.empty();
