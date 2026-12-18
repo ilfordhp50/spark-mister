@@ -527,11 +527,15 @@ void Metadata::run(std::vector<Wanted> games, unsigned gen) {
     }
     // Then libretro's tables, one system at a time.
     failed_ = 0;
+    sys_done_ = 0;
+    sys_total_ = int(dirs.size());
     for (auto& s : dirs) {
         if (gen != gen_) return;
         if (!use_libretro_) break;  // switched off in Sources
         Table t;
-        if (!load_libretro(s.first, t, gen)) continue;
+        bool ok = load_libretro(s.first, t, gen);
+        ++sys_done_;
+        if (!ok) continue;
         if (gen != gen_) return;
         std::lock_guard<std::mutex> l(mu_);
         libretro_[s.first] = std::move(t);

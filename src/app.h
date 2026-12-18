@@ -117,6 +117,8 @@ private:
     void log_header();  // spark.log: version, address, screen, settings
     std::string art_sources_text();
     void apply_sources();
+    std::string art_progress_text();
+    int art_have_ = 0, art_total_ = 0;
     std::string sources_summary() const;  // Settings: how many pictures came from where
     std::string art_src_text_;
     double art_src_at_ = -1e9;

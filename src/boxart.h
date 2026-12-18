@@ -110,6 +110,11 @@ public:
     // What the downloads are doing now: "libretro", "ScreenScraper",
     // "best guess" or "cartridges".
     std::string phase() const;
+    // This round of downloads: games done and to do (covers, then
+    // cartridges), and a rough guess of the seconds left (-1 until there's
+    // enough to go on: a minute of work and a few games).
+    void progress(int* done, int* total, int* secs_left) const;
+    bool paused() const { return paused_; }
 
     // The names the collection has for a system (fetched once, kept on the
     // card for 30 days). Blocks; safe from any thread. Empty + *error if not.
@@ -207,6 +212,10 @@ private:
     std::map<std::string, std::string> sources_;  // key -> libretro/screenscraper/guess/pick/upload (dl_mu_)
     void set_source(const std::string& key, const std::string& src);
     std::atomic<int> phase_{0};
+    std::atomic<int> run_done_{0}, run_total_{0};
+    mutable std::mutex rate_mu_;
+    std::deque<std::pair<double, int>> rate_;  // (seconds, run_done_) samples (rate_mu_)
+    void note_done();
     std::atomic<bool> use_libretro_{true}, use_ss_{true};
     std::string raw_source(const std::string& key) const;  // libretro/screenscraper/guess/pick/upload (dl_mu_ held)  // 0 libretro, 1 ScreenScraper, 3 cartridges
     void load_missing();

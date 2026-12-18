@@ -351,6 +351,12 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
         std::fprintf(stderr, "spark: box art: libretro is off; replacing %d of its covers with ScreenScraper's\n",
                      int(replace.size()));
     for (auto& j : replace) jobs.push_back(std::move(j));  // missing ones first
+    run_done_ = 0;
+    run_total_ = int(jobs.size() + cart_games.size());
+    {
+        std::lock_guard<std::mutex> l(rate_mu_);
+        rate_.clear();
+    }
     if (!cart_games.empty())
         std::fprintf(stderr, "spark: cartridge pictures: %d games to ask ScreenScraper about\n", int(cart_games.size()));
     if (jobs.empty() && (!guessing_ || guess_games.empty()) && cart_games.empty()) return;
@@ -576,6 +582,7 @@ void BoxArt::download_loop() {
             std::lock_guard<std::mutex> l(dl_mu_);
             missing_set_.insert(key);
         }
+        note_done();
         if (net_failures >= 3) {
             std::fprintf(stderr, "spark: box art: no network, stopping downloads until Spark restarts or Find missing box art is used\n");
             offline_ = true;
@@ -661,9 +668,15 @@ void BoxArt::run_carts(int* net_failures) {
         if (dl_stop_) break;
         {
             std::lock_guard<std::mutex> l(dl_mu_);
-            if (cart_tried_.count(key)) continue;  // asked while fetching its box
+            if (cart_tried_.count(key)) {  // asked while fetching its box
+                note_done();
+                continue;
+            }
         }
-        if (!is_file(art_dir_ + "/" + key + ".png") || is_file(cart_file(key)) || is_file(label_file(key))) continue;
+        if (!is_file(art_dir_ + "/" + key + ".png") || is_file(cart_file(key)) || is_file(label_file(key))) {
+            note_done();
+            continue;
+        }
         {
             std::lock_guard<std::mutex> l(dl_mu_);
             current_ = g.title;
@@ -679,6 +692,7 @@ void BoxArt::run_carts(int* net_failures) {
             break;
         }
         ++asked;
+        note_done();
         if (f == ScreenScraper::Find::Found) save_carts(m, key, get, tmp);
         std::lock_guard<std::mutex> l(dl_mu_);
         cart_tried_.insert(key);
@@ -1169,6 +1183,32 @@ std::string BoxArt::raw_source(const std::string& key) const {
     if (it != sources_.end()) return it->second;
     // Older downloads weren't recorded: libretro didn't have it, so ScreenScraper did.
     return missing_set_.count(key) ? "screenscraper" : "libretro";
+}
+
+static double mono_now() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+void BoxArt::note_done() {
+    int d = ++run_done_;
+    std::lock_guard<std::mutex> l(rate_mu_);
+    double t = mono_now();
+    rate_.emplace_back(t, d);
+    while (rate_.size() > 2 && t - rate_.front().first > 300) rate_.pop_front();  // the last five minutes
+}
+
+void BoxArt::progress(int* done, int* total, int* secs_left) const {
+    *done = std::min(int(run_done_), int(run_total_));
+    *total = run_total_;
+    *secs_left = -1;
+    std::lock_guard<std::mutex> l(rate_mu_);
+    if (rate_.size() < 5 || paused_) return;
+    double span = rate_.back().first - rate_.front().first;
+    int n = rate_.back().second - rate_.front().second;
+    if (span < 60 || n <= 0) return;
+    *secs_left = int((*total - *done) * span / n);
 }
 
 std::string BoxArt::phase() const {

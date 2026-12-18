@@ -1282,7 +1282,8 @@ function showArtCount() {
   $("h-art-s").textContent = "with box art" + (noArt.size ? " · " + noArt.size.toLocaleString() + " missing" : "");
   $("b-bar").style.width = Math.round(100 * have / n) + "%";
   $("b-count").textContent = have.toLocaleString() + " of " + n.toLocaleString() + " games have box art" +
-    (status && status.spark && status.spark.art && status.spark.art.active ? " · downloading now" : "") + ".";
+    (status && status.spark && status.spark.art && status.spark.art.active
+      ? " · downloading now" + (status.spark.art.progress ? ": " + status.spark.art.progress : "") : "") + ".";
   $("b-missing").disabled = !noArt.size;
 }
 $("b-missing").onclick = () => {
