@@ -33,6 +33,7 @@ for f in "Arcade/Galaga (Namco rev. B)" "NES/Duck Tales (USA)" "Atari2600/Pitfal
     test -s "$T/sd/spark/boxart/$f.png" || fail "no picture for $f"
 done
 grep -q "/media/us" "$T/mock.log" || fail "didn't pick the USA box"
+grep -q "NES/Duck Tales (USA)	screenscraper" "$T/sd/spark/boxart/sources.txt" || fail "where the box art came from wasn't kept"
 grep -q "Castlevania (USA)" "$T/sd/spark/boxart/screenscraper-not-found.txt" || fail "not-found list not kept"
 # Real cartridge pictures: the photo, else the label scan, saved beside the box.
 test -s "$T/sd/spark/boxart/NES/carts/Duck Tales (USA).png" || fail "no cartridge photo for Duck Tales"

@@ -1534,12 +1534,16 @@ void App::draw_info() {
     bool tgdb_found = false, tgdb_pending = false;
     GameInfo info = details(s.id, gm.path, &tgdb_found, &tgdb_pending);
     // Where the description came from: a gamelist.xml, TheGamesDB, or Wikipedia.
+    // (Wikipedia's text is credited under it, as its license asks.)
     std::string credit;
-    if (!own_desc && !info.desc.empty()) credit = "From TheGamesDB";
+    (void)own_desc;
     bool wiki_pending = false;
     if (info.desc.empty() && settings_.wiki) {
         info.desc = wiki_->get(s.id, gm.path, &wiki_pending);
-        if (!info.desc.empty()) credit = "From Wikipedia \xC2\xB7 CC BY-SA";
+        if (!info.desc.empty()) {
+            credit = "From Wikipedia \xC2\xB7 CC BY-SA";
+            info.desc_from = "Wikipedia";
+        }
     }
     wiki_pending = wiki_pending || tgdb_pending;
     const bool from_wiki = !credit.empty();
@@ -1594,14 +1598,39 @@ void App::draw_info() {
     const int pic_x = 20, pic_y = 72, pic_w = tall ? 330 : 292, pic_h = tall ? 356 : 222;
     g_->round_rect(pic_x, pic_y, pic_w, pic_h, tall ? 16 : 14, theme::panel);
     const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
+    // Where the picture and details came from, along the bottom of the panel.
+    std::string from, from2;  // two lines when one doesn't fit
+    {
+        bool cart = false;
+        std::string box = settings_.box_art ? art_->source_of(gm, &cart) : "";
+        if (!box.empty()) {
+            from = "Box art: " + box;
+            if (cart && box != "ScreenScraper") from += ", cartridge: ScreenScraper";
+        }
+        std::string det = info.facts_from;
+        if (!info.desc_from.empty() && info.desc_from != det) det += (det.empty() ? "" : ", ") + info.desc_from;
+        if (!det.empty()) {
+            std::string both = from + (from.empty() ? "" : "  \xC2\xB7  ") + "Details: " + det;
+            if (from.empty() || g_->text_width(both, Font::Body, 12) <= pic_w - 20) from = both;
+            else from2 = "Details: " + det;
+        }
+    }
+    const int from_h = from.empty() ? 0 : from2.empty() ? 16 : 31;
     if (art) {
-        if (tall) draw_art(gm, pic_x + 16, pic_y + 20, pic_w - 32, pic_h - 40);
-        else draw_art(gm, 30, 81, 272, 204);
+        if (tall) draw_art(gm, pic_x + 16, pic_y + 16, pic_w - 32, pic_h - 32 - from_h);
+        else draw_art(gm, 30, 79, 272, 206 - from_h);
     } else {
         int bw = 200, bh = 182;
         int bx = pic_x + (pic_w - bw) / 2, by = pic_y + (pic_h - bh) / 2;
         g_->round_rect(bx, by, bw, bh, 12, Color::hex(s.color));
         g_->text(s.short_name, Font::Pixel, 34, bx + bw / 2, by + 66, Color::hex(0x0D0E1A, 200), Align::Center);
+    }
+
+    if (!from.empty()) {
+        int ly = pic_y + pic_h - 7 - from_h;
+        g_->text(from, Font::Body, 12, pic_x + pic_w / 2, ly, theme::text_faint, Align::Center, pic_w - 20);
+        if (!from2.empty())
+            g_->text(from2, Font::Body, 12, pic_x + pic_w / 2, ly + 15, theme::text_faint, Align::Center, pic_w - 20);
     }
 
     // The facts that are known.
@@ -1694,6 +1723,9 @@ GameInfo App::details(const std::string& id, const std::string& path, bool* tgdb
     auto fill = [](std::string& a, const std::string& b) {
         if (a.empty()) a = b;
     };
+    if (gi.desc.empty() && !t.desc.empty()) gi.desc_from = "TheGamesDB";
+    if (gi.facts_from.empty() && !(t.genre.empty() && t.year.empty() && t.developer.empty() && t.publisher.empty() && t.players.empty()))
+        gi.facts_from = "TheGamesDB";
     fill(gi.desc, t.desc);
     fill(gi.genre, t.genre);
     fill(gi.year, t.year);
@@ -2454,14 +2486,18 @@ std::string App::status_label(std::string* name) {
     if (settings_.box_art && art_->downloading()) {
         int waiting = 0;
         *name = art_->current(&waiting);
-        if (!name->empty()) return art_->guessing_now() ? "Best guess" : "Box art";
+        if (!name->empty()) {
+            std::string ph = art_->phase();
+            if (ph == "cartridges") return "Cartridges \xC2\xB7 ScreenScraper";
+            return "Box art \xC2\xB7 " + ph;
+        }
     }
     std::string id = meta_->downloading();
     if (!id.empty()) {
         *name = id;
         for (const System& s : Library::systems())
             if (s.id == id) *name = s.name;
-        return "Game details";
+        return "Details \xC2\xB7 libretro";
     }
     Radio::State rs = radio_->state();
     if ((rs == Radio::State::Playing || rs == Radio::State::Connecting) && top().screen != Screen::Radio) {
@@ -3129,6 +3165,25 @@ void App::log_header() {
                  settings_.detailed_log ? "on" : "off");
     net_logged_ip_ = ip;
     net_checked_ = status_logged_ = Clock::now();
+}
+
+// "From libretro 1,912 · ScreenScraper 600 · you 12", counted at most every 10 seconds.
+std::string App::art_sources_text() {
+    double t_now = since(started_);
+    if (t_now - art_src_at_ < 10.0 && !art_src_text_.empty()) return art_src_text_;
+    art_src_at_ = t_now;
+    std::map<std::string, int> n;
+    for (const Game& g : lib_.games()) {
+        std::string s = art_->source_of(g);
+        if (s.empty()) continue;
+        if (s == "your pick" || s == "your picture") s = "you";
+        ++n[s];
+    }
+    std::string t;
+    for (const char* k : {"libretro", "ScreenScraper", "best guess", "you"})
+        if (n[k]) t += (t.empty() ? "Where your box art came from: " : ", ") + std::string(k) + " " + group_digits(n[k]);
+    art_src_text_ = t.empty() ? "From the libretro collection. In a game list, Select picks another." : t + ".";
+    return art_src_text_;
 }
 
 void App::log_tick() {
@@ -4295,7 +4350,7 @@ void App::draw_settings() {
                     about = "Also uses the closest match when a name isn\xE2\x80\x99t exact" +
                             std::string(art_->guessed() ? " (" + std::to_string(art_->guessed()) + " so far)" : "") +
                             ". Select on a game: pick one.";
-                else about = "From the libretro collection. In a game list, Select picks another.";
+                else about = art_sources_text();
                 break;
             case SetRow::ScreenScraper: {
                 label = "ScreenScraper";

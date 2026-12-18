@@ -96,6 +96,13 @@ public:
     bool composed() const { return composed_; }
     int guessed() const { return guessed_; }
     bool guessing_now() const { return guessing_now_; }
+    // Where a game's box art came from, as shown on screen: "libretro",
+    // "ScreenScraper", "best guess", "your pick" or "your picture" ("" if
+    // it has none). *cart: a real cartridge picture from ScreenScraper too.
+    std::string source_of(const Game& g, bool* cart = nullptr) const;
+    // What the downloads are doing now: "libretro", "ScreenScraper",
+    // "best guess" or "cartridges".
+    std::string phase() const;
 
     // The names the collection has for a system (fetched once, kept on the
     // card for 30 days). Blocks; safe from any thread. Empty + *error if not.
@@ -190,6 +197,9 @@ private:
     std::vector<std::pair<std::string, Game>> cart_games_;  // key, game: may get a real cart (dl_mu_)
     std::set<std::string> cart_tried_;                     // keys ScreenScraper was asked about (dl_mu_)
     std::atomic<int> carts_{0};
+    std::map<std::string, std::string> sources_;  // key -> libretro/screenscraper/guess/pick/upload (dl_mu_)
+    void set_source(const std::string& key, const std::string& src);
+    std::atomic<int> phase_{0};  // 0 libretro, 1 ScreenScraper, 3 cartridges
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;
