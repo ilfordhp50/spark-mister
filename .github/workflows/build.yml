@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # A release made on GitHub's website (Releases > Draft a new release)
+  # creates its tag there; this builds it and adds the files to it.
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -180,6 +184,11 @@ jobs:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [mister, desktop, discord]
+    # A tag made on the website can start two runs (the tag and the
+    # release); one at a time, and each finishes the same way.
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -201,11 +210,18 @@ jobs:
       # The files of the zip, one by one, plus the database update_all and
       # Spark's own Settings > Updates read (see src/updates.h).
       - name: Make the update database
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir stage && unzip -q spark-*-mister.zip -d stage
           git fetch -q origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" || true
           notes=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")
           [ "$notes" = "$(git log -1 --format=%s)" ] && notes=""
+          # A tag made on the website has no message: use the first line of
+          # the release's description instead.
+          if [ -z "$notes" ]; then
+            notes=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null | head -n 1 | tr -d '\r')
+          fi
           python3 tools/make-db.py stage "${GITHUB_REF_NAME#v}" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" rel --notes "$notes"
       - name: Publish the release
@@ -213,8 +229,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd discord && zip -q ../spark-discord-windows.zip spark-discord.exe spark-discord.ini)
-          gh release create "$GITHUB_REF_NAME" spark-*-mister.zip spark-discord-windows.zip rel/assets/* \
-            --repo "$GITHUB_REPOSITORY" --title "Spark $GITHUB_REF_NAME" --generate-notes
+          files=(spark-*-mister.zip spark-discord-windows.zip rel/assets/*)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Made on the website: keep its title and text, add the files.
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" --title "Spark $GITHUB_REF_NAME" --generate-notes
+          fi
       # Last, so update_all only sees a version whose files are up.
       - name: Publish the update database (branch "db")
         env:
