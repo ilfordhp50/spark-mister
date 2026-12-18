@@ -6,7 +6,7 @@ set -e
 BUILD=${1:?usage: package.sh BUILD_DIR OUT_DIR}
 OUT=${2:?usage: package.sh BUILD_DIR OUT_DIR}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-VERSION=$(sed -n 's/^project(spark VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")
+VERSION=$(sed -n 's/^project(spark VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")${SPARK_VERSION_SUFFIX:-}
 STAGE="$OUT/stage"
 
 rm -rf "$STAGE"
