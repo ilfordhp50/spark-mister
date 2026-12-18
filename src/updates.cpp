@@ -146,6 +146,18 @@ void mkdirs_for(const std::string& file) {
 Updater::Updater(std::string root, std::string spark_dir) : root_(std::move(root)), spark_dir_(std::move(spark_dir)) {
     const char* base = std::getenv("SPARK_UPDATE_BASE");
     base_url = base && *base ? base : "https://raw.githubusercontent.com/ilfordhp50/spark-mister/db";
+    const char* tbase = std::getenv("SPARK_UPDATE_TEST_BASE");
+    test_base_url = tbase && *tbase ? tbase : "https://raw.githubusercontent.com/ilfordhp50/spark-mister/db-test";
+    const char* cur = std::getenv("SPARK_UPDATE_CURRENT");
+    current_ = cur && *cur ? cur : SPARK_VERSION;
+}
+
+void Updater::set_test_builds(bool on) {
+    State s = state_;
+    if (s == State::Checking || s == State::Installing) return;
+    test_ = on;
+    going_back_ = false;
+    if (s != State::Installed) state_ = State::Idle;
 }
 
 Updater::~Updater() { join(); }
@@ -176,8 +188,14 @@ void Updater::fail(const std::string& why) {
     state_ = State::Failed;
 }
 
-bool Updater::newer(const std::string& a, const std::string& b) {
-    std::istringstream x(a), y(b);
+bool Updater::newer(const std::string& a0, const std::string& b0) {
+    // "0.2.0-test.14" compares as 0.2.0.14: after 0.2.0, before 0.2.1.
+    auto norm = [](std::string v) {
+        size_t t = v.find("-test.");
+        if (t != std::string::npos) v.replace(t, 6, ".");
+        return v;
+    };
+    std::istringstream x(norm(a0)), y(norm(b0));
     for (int i = 0; i < 4; ++i) {
         long p = 0, q = 0;
         std::string s, t;
@@ -217,10 +235,12 @@ void Updater::install() {
 
 void Updater::run_check() {
     std::string tmp = spark_dir_ + "/spark_version.json.part";
-    int rc = fetch(base_url + "/spark_version.json", tmp);
+    int rc = fetch(base() + "/spark_version.json", tmp);
     std::string body = read_file(tmp);
     std::remove(tmp.c_str());
-    if (rc != 0) return fail(rc == 22 ? "No release published yet" : "Can't reach GitHub (curl " + std::to_string(rc) + ")");
+    if (rc != 0)
+        return fail(rc == 22 ? (test_ ? "No test build published yet" : "No release published yet")
+                             : "Can't reach GitHub (curl " + std::to_string(rc) + ")");
     Json j;
     if (!Json::parse(body, j) || j["version"].text().empty()) return fail("Odd answer from GitHub");
     std::string v = j["version"].text();
@@ -229,13 +249,16 @@ void Updater::run_check() {
         latest_ = v;
         notes_ = j["notes"].text();
     }
-    std::fprintf(stderr, "spark: update: newest is %s, this is %s\n", v.c_str(), SPARK_VERSION);
-    state_ = newer(v, SPARK_VERSION) ? State::Available : State::UpToDate;
+    std::fprintf(stderr, "spark: update: newest %s is %s, this is %s\n", test_ ? "test build" : "release", v.c_str(),
+                 current_.c_str());
+    // Back from a test build to the release, even though it's older.
+    going_back_ = !test_ && is_test(current_) && v != current_;
+    state_ = newer(v, current_) || going_back_ ? State::Available : State::UpToDate;
 }
 
 void Updater::run_install() {
     std::string tmp = spark_dir_ + "/spark_db.json.part";
-    int rc = fetch(base_url + "/spark_db.json", tmp);
+    int rc = fetch(base() + "/spark_db.json", tmp);
     std::string body = read_file(tmp);
     std::remove(tmp.c_str());
     if (rc != 0) return fail("Can't download the update (curl " + std::to_string(rc) + ")");

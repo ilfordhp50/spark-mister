@@ -25,6 +25,19 @@ Either way, GitHub Actions then builds and tests Spark, and:
 
 The build stops if the tag and the version in `CMakeLists.txt` don't match.
 
+## Test builds
+
+Every push to a branch that builds and passes the tests is also published as
+a **test build**, with a version like `0.2.0-test.14` (14 is the build's run
+number). Its files and lists go to the `db-test` branch, in the same format
+as `db`. Nothing else is needed: no tag, no release.
+
+On the MiSTer: Settings → System → **Update with** → Test builds, then
+Settings → Updates installs the newest one. Switching back to **Releases**
+makes Updates offer the newest release, even though it's an older version
+than the test build. update_all only reads `db`, so it never installs test
+builds.
+
 ## Getting updates on the MiSTer
 
 - **From Spark:** Settings → Updates, press A. If there's a new version,
