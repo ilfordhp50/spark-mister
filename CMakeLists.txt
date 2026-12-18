@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(spark VERSION 0.2.0 LANGUAGES C CXX)
+project(spark VERSION 0.2.1 LANGUAGES C CXX)
 
 # SPARK_PLATFORM:
 #   desktop - SDL window on your PC, uses system SDL2 + SDL2_ttf (for development)
@@ -131,7 +131,9 @@ endif()
 
 target_include_directories(spark PRIVATE src)
 target_include_directories(spark SYSTEM PRIVATE third_party/stb)
-target_compile_definitions(spark PRIVATE SPARK_VERSION="${PROJECT_VERSION}")
+# Test builds (every push to a branch, built by CI) add "-test.N".
+set(SPARK_VERSION_SUFFIX "" CACHE STRING "Added to the version, e.g. -test.14")
+target_compile_definitions(spark PRIVATE SPARK_VERSION="${PROJECT_VERSION}${SPARK_VERSION_SUFFIX}")
 # ScreenScraper developer key for Spark (box art). Leave empty in public
 # source; CI passes it from repository secrets.
 set(SPARK_SS_DEVID "" CACHE STRING "ScreenScraper developer id")
