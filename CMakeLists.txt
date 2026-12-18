@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(spark VERSION 0.2.0 LANGUAGES C CXX)
+project(spark VERSION 0.2.1 LANGUAGES C CXX)
 
 # SPARK_PLATFORM:
 #   desktop - SDL window on your PC, uses system SDL2 + SDL2_ttf (for development)
