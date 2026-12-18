@@ -32,7 +32,7 @@ nav="right,down,a,down,down,down,down,down,down,a"   # Settings > System > Updat
 cp "$T/rel/assets/spark--README.txt" "$T/good"
 echo "evil" > "$T/rel/assets/spark--README.txt"
 "$SPARK" --headless --root "$T/sd" --fast --keys "wait,wait,$nav,a,wait,wait,a,a,wait,wait,wait" > "$T/run.log" 2>&1 || true
-grep -q "newest is 9.9.9" "$T/run.log" || fail "didn't find 9.9.9"
+grep -q "newest release is 9.9.9" "$T/run.log" || fail "didn't find 9.9.9"
 grep -q "didn't check out" "$T/run.log" || fail "tampered file not refused"
 grep -q "old script" "$T/sd/Scripts/spark.sh" || fail "files changed after a failed update"
 ls "$T/sd/spark/"*.new "$T/sd/Scripts/"*.new 2>/dev/null && fail ".new files left behind"
@@ -45,18 +45,37 @@ grep -q "new script" "$T/sd/Scripts/spark.sh" || fail "script not updated"
 grep -q "new spark binary" "$T/sd/spark/spark" || fail "binary not updated"
 test -s "$T/sd/spark/licenses/X.txt" || fail "licenses folder"
 
+# Test builds: Update with > Test builds checks db-test instead.
+echo "test build binary" > "$T/stage/spark/spark"
+python3 tools/make-db.py "$T/stage" 0.2.0-test.5 "http://127.0.0.1:$PORT/test/assets" "$T/rel/test" --notes "Hide systems." >/dev/null
+SPARK_UPDATE_TEST_BASE="http://127.0.0.1:$PORT/test/db" SPARK_UPDATE_CURRENT=0.2.0 \
+    "$SPARK" --headless --root "$T/sd" --fast --keys "wait,wait,$nav,down,a,a,up,wait,wait,a,a,wait,wait,wait,b" > "$T/run.log" 2>&1 || true
+grep -q "update_channel=test" "$T/sd/spark/settings.ini" || fail "test builds setting not saved"
+grep -q "newest test build is 0.2.0-test.5" "$T/run.log" || fail "didn't find the test build"
+grep -q "installed 0.2.0-test.5" "$T/run.log" || fail "test build not installed"
+grep -q "test build binary" "$T/sd/spark/spark" || fail "test binary not installed"
+# Back to releases: the release is offered even though it's older.
+echo "release binary" > "$T/stage/spark/spark"
+python3 tools/make-db.py "$T/stage" 0.2.0 "http://127.0.0.1:$PORT/back/assets" "$T/rel/back" >/dev/null
+SPARK_UPDATE_BASE="http://127.0.0.1:$PORT/back/db" SPARK_UPDATE_CURRENT=0.2.0-test.5 \
+    "$SPARK" --headless --root "$T/sd" --fast --keys "wait,wait,$nav,down,a,a,up,wait,wait,a,a,wait,wait,wait,b" > "$T/run.log" 2>&1 || true
+grep -q "update_channel=release" "$T/sd/spark/settings.ini" || fail "releases setting not saved"
+grep -q "newest release is 0.2.0, this is 0.2.0-test.5" "$T/run.log" || fail "release not checked"
+grep -q "installed 0.2.0" "$T/run.log" || fail "didn't go back to the release"
+grep -q "release binary" "$T/sd/spark/spark" || fail "release binary not installed"
+
 # Update with update_all: on, then off; the other database stays.
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,a" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,a" > "$T/run.log" 2>&1 || true
 grep -q '^\[spark_mister\]' "$T/sd/downloader.ini" || fail "not added to downloader.ini"
 grep -q 'db_url = https://raw.githubusercontent.com/ilfordhp50/spark-mister/db/spark_db.json' "$T/sd/downloader.ini" || fail "db_url"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,a" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,a" > "$T/run.log" 2>&1 || true
 grep -q 'spark_mister' "$T/sd/downloader.ini" && fail "not removed from downloader.ini"
 grep -q '^\[distribution_mister\]' "$T/sd/downloader.ini" || fail "other database lost"
 # Uninstall: B on the question keeps everything; A removes Spark only.
 echo "other" > "$T/sd/Scripts/update_all.sh"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,a,b" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,down,a,b" > "$T/run.log" 2>&1 || true
 test -d "$T/sd/spark" || fail "B on the question uninstalled"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,a,a" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,down,a,a" > "$T/run.log" 2>&1 || true
 test -e "$T/sd/spark" && fail "spark folder still there"
 test -e "$T/sd/Scripts/spark.sh" && fail "Scripts/spark.sh still there"
 test -s "$T/sd/Scripts/update_all.sh" || fail "another script was removed"

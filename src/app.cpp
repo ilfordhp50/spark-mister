@@ -38,7 +38,7 @@ const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Setti
 constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileApps = 5;
 constexpr int kTileCount = 6;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+enum class SetRow { Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -52,15 +52,22 @@ const SetGroup kSetGroups[] = {
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
     {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::HideSystems, SetRow::Details}},
     {"Sources", "Choose where box art and game details come from.", {SetRow::SrcArtLibretro, SetRow::SrcArtSS, SetRow::SrcGuess, SetRow::SrcMetaLibretro, SetRow::TheGamesDB, SetRow::Wiki, SetRow::SrcGamelist}},
-    {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::UpdateAll, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
+    {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::Channel, SetRow::UpdateAll, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
+// "0.2.0-test.7" -> "0.2.0 test 7", for showing.
+std::string pretty_version(std::string v) {
+    size_t t = v.find("-test.");
+    if (t != std::string::npos) v.replace(t, 6, " test ");
+    return v;
+}
+
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
-           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist;
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel;
 }
 
 // Controller setup asks for these, in this order.
@@ -138,6 +145,7 @@ int App::run() {
     meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
     art_->set_sources(settings_.art_libretro, settings_.art_ss);
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
+    updater_->set_test_builds(settings_.test_builds);
     if (settings_.web) start_web();
     log_header();
     have_cache_ = lib_.load_cache(p_.spark_dir());
@@ -1096,9 +1104,15 @@ void App::handle_settings(Button b) {
             Updater::State s = updater_->state();
             if (s == Updater::State::Available) {
                 View v{Screen::Message};
-                v.title = "Spark " + updater_->latest();
+                v.title = "Spark " + pretty_version(updater_->latest());
                 std::string notes = updater_->notes();
-                v.body = (notes.empty() ? std::string("A new version of Spark.") : notes) + "\n\nInstall it now?";
+                if (updater_->going_back())
+                    v.body = "This goes back from the test build to the newest release.\n\nInstall it now?";
+                else if (Updater::is_test(updater_->latest()))
+                    v.body = "A test build, still being tried out" + (notes.empty() ? std::string(".") : ": " + notes) +
+                             "\n\nInstall it now?";
+                else
+                    v.body = (notes.empty() ? std::string("A new version of Spark.") : notes) + "\n\nInstall it now?";
                 v.confirm = kConfirmInstall;
                 v.yes = "Install";
                 push(v);
@@ -1107,6 +1121,26 @@ void App::handle_settings(Button b) {
             } else if (s != Updater::State::Checking && s != Updater::State::Installing) {
                 updater_->check();
             }
+            break;
+        }
+        case SetRow::Channel: {
+            if (b != Button::A && b != Button::Left && b != Button::Right) return;
+            Updater::State s = updater_->state();
+            if (s == Updater::State::Checking || s == Updater::State::Installing) return;
+            settings_.test_builds = !settings_.test_builds;
+            settings_.save(p_.spark_dir());
+            updater_->set_test_builds(settings_.test_builds);
+            std::fprintf(stderr, "spark: updates: %s\n", settings_.test_builds ? "test builds" : "releases");
+            if (settings_.test_builds)
+                show_message("Test builds on",
+                             "Settings \xE2\x80\xBA Updates now offers test builds: new features while they're "
+                             "still being tried out. They might have problems.\n\nTo go back, switch this to "
+                             "Releases and install from Updates.");
+            else
+                show_message("Releases again",
+                             "Settings \xE2\x80\xBA Updates offers finished versions again. If you have a test "
+                             "build now, Updates offers to go back to the newest release.");
+            if (s != Updater::State::Installed) updater_->check();
             break;
         }
         case SetRow::UpdateAll: {
@@ -3003,7 +3037,7 @@ void App::draw_home_hero() {
     if (home_area_ == 0 && cards) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
     else draw_help({{"A", "Select"}, {"Start", "Search"}});
     if (!art_status_shown())
-        g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
+        g_->text(pretty_version("v" SPARK_VERSION), Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
 }
 
 void App::draw_home() {
@@ -3103,7 +3137,7 @@ void App::draw_home() {
     if (home_area_ == 0 && !lib_.recent().empty()) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
     else draw_help({{"A", "Select"}, {"Start", "Search"}});
     if (!art_status_shown())
-        g_->text("v" SPARK_VERSION, Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
+        g_->text(pretty_version("v" SPARK_VERSION), Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
 }
 
 void App::draw_systems() {
@@ -4663,8 +4697,9 @@ void App::draw_settings() {
                 std::string err = updater_->error();
                 switch (updater_->state()) {
                     case Updater::State::Idle:
-                        value = "Spark " SPARK_VERSION;
-                        about = "Press A to check for a new version.";
+                        value = "Spark " + pretty_version(updater_->current());
+                        about = updater_->test_builds() ? "Press A to check for a new test build."
+                                                        : "Press A to check for a new version.";
                         break;
                     case Updater::State::Checking:
                         value = "Checking\xE2\x80\xA6";
@@ -4672,11 +4707,17 @@ void App::draw_settings() {
                         break;
                     case Updater::State::UpToDate:
                         value = "Up to date";
-                        about = "Spark " SPARK_VERSION " is the newest version.";
+                        about = "Spark " + pretty_version(updater_->current()) +
+                                (updater_->test_builds() ? " is the newest test build." : " is the newest version.");
                         break;
                     case Updater::State::Available:
-                        value = updater_->latest() + " available";
-                        about = "Press A to see what\xE2\x80\x99s new and install it.";
+                        if (updater_->going_back()) {
+                            value = "Go back to " + pretty_version(updater_->latest());
+                            about = "Press A to install the newest release instead of this test build.";
+                        } else {
+                            value = pretty_version(updater_->latest()) + " available";
+                            about = "Press A to see what\xE2\x80\x99s new and install it.";
+                        }
                         break;
                     case Updater::State::Installing:
                         value = "Installing " + std::to_string(updater_->done()) + "/" + std::to_string(updater_->total());
@@ -4684,7 +4725,7 @@ void App::draw_settings() {
                         break;
                     case Updater::State::Installed:
                         value = "Restart to finish";
-                        about = "Press A to restart Spark with version " + updater_->latest() + ".";
+                        about = "Press A to restart Spark with version " + pretty_version(updater_->latest()) + ".";
                         break;
                     case Updater::State::Failed:
                         value = "Couldn\xE2\x80\x99t update";
@@ -4693,6 +4734,12 @@ void App::draw_settings() {
                 }
                 break;
             }
+            case SetRow::Channel:
+                label = "Update with";
+                value = settings_.test_builds ? "Test builds" : "Releases";
+                about = settings_.test_builds ? "New features while they're tried out. Switch back any time."
+                                              : "Finished versions. Test builds have new features sooner.";
+                break;
             case SetRow::UpdateAll:
                 label = "Update with update_all";
                 value = Updater::update_all_enabled(p_.root) ? "On" : "Off";
