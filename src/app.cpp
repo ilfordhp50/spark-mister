@@ -1488,7 +1488,8 @@ void App::update_web() {
                      ",\"user\":" + q(user) + "},\"thegamesdb\":{\"text\":" + q(tg_text) +
                      ",\"own\":" + (tgdb_->own_key() ? "true" : "false") + "}" +
                      (art_ ? ",\"art\":{\"active\":" + std::string(art_->downloading() && settings_.box_art ? "true" : "false") +
-                                 ",\"found\":" + std::to_string(art_->downloaded()) + "}"
+                                 ",\"found\":" + std::to_string(art_->downloaded()) +
+                                 ",\"progress\":" + q(art_->downloading() ? art_progress_text() : std::string()) + "}"
                            : std::string()) +
                      "}");
 }
@@ -2514,6 +2515,9 @@ std::string App::status_label(std::string* name) {
         int waiting = 0;
         *name = art_->current(&waiting);
         if (!name->empty()) {
+            int done = 0, total = 0, left = -1;
+            art_->progress(&done, &total, &left);
+            if (total > 0) *name = std::to_string(100 * done / total) + "% \xC2\xB7 " + *name;
             std::string ph = art_->phase();
             if (ph == "cartridges") return "Cartridges \xC2\xB7 ScreenScraper";
             return "Box art \xC2\xB7 " + ph;
@@ -2524,6 +2528,9 @@ std::string App::status_label(std::string* name) {
         *name = id;
         for (const System& s : Library::systems())
             if (s.id == id) *name = s.name;
+        if (meta_->systems_total() > 1)
+            *name += " (" + std::to_string(std::min(meta_->systems_done() + 1, meta_->systems_total())) + " of " +
+                     std::to_string(meta_->systems_total()) + ")";
         return "Details \xC2\xB7 libretro";
     }
     Radio::State rs = radio_->state();
@@ -3194,6 +3201,23 @@ void App::log_header() {
     net_checked_ = status_logged_ = Clock::now();
 }
 
+// "1,234 of 2,803 (44%), about 12 min left"
+std::string App::art_progress_text() {
+    int done = 0, total = 0, left = -1;
+    art_->progress(&done, &total, &left);
+    if (total <= 0) return "getting started";
+    std::string t = group_digits(done) + " of " + group_digits(total) + " (" + std::to_string(100 * done / total) + "%)";
+    if (art_->paused()) return t + ", paused while a game runs";
+    if (left < 0) return t;
+    if (left < 90) return t + ", about a minute left";
+    if (left < 3600) return t + ", about " + std::to_string((left + 30) / 60) + " min left";
+    if (left < 36 * 3600) {
+        int half = (left + 900) / 1800;  // half hours
+        return t + ", about " + std::to_string(half / 2) + (half % 2 ? "\xC2\xBD" : "") + " h left";
+    }
+    return t + ", more than a day left";
+}
+
 // Sources: tell box art and details what they may use, then start again.
 void App::apply_sources() {
     meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
@@ -3219,9 +3243,12 @@ std::string App::art_sources_text() {
     if (t_now - art_src_at_ < 10.0 && !art_src_text_.empty()) return art_src_text_;
     art_src_at_ = t_now;
     std::map<std::string, int> n;
+    art_have_ = art_total_ = 0;
     for (const Game& g : lib_.games()) {
+        ++art_total_;
         std::string s = art_->source_of(g);
         if (s.empty()) continue;
+        ++art_have_;
         if (s == "your pick" || s == "your picture") s = "you";
         ++n[s];
     }
@@ -4392,9 +4419,7 @@ void App::draw_settings() {
                 else if (art_->offline())
                     about = "Can\xE2\x80\x99t reach the internet right now (error " + std::to_string(art_->last_error()) + "). Spark will keep trying.";
                 else if (art_->downloading())
-                    about = "Downloading box art\xE2\x80\xA6 " + std::to_string(art_->downloaded()) + " found, " +
-                            std::to_string(art_->missing()) + " not in the collection" +
-                            (art_->last_error() ? " (network error " + std::to_string(art_->last_error()) + ")" : "") + ".";
+                    about = "Working on box art: " + art_progress_text() + ".";
                 else if (settings_.art_guess)
                     about = "Also uses the closest match when a name isn\xE2\x80\x99t exact" +
                             std::string(art_->guessed() ? " (" + std::to_string(art_->guessed()) + " so far)" : "") +
@@ -4477,8 +4502,17 @@ void App::draw_settings() {
                 break;
             case SetRow::ArtRefresh:
                 label = "Find missing box art";
-                if (art_->downloading()) value = "Working\xE2\x80\xA6";
-                about = "Press A to look again for every game that has no box art.";
+                if (art_->downloading()) {
+                    int done = 0, total = 0, left = -1;
+                    art_->progress(&done, &total, &left);
+                    value = total > 0 ? std::to_string(100 * done / total) + "%" : "Working\xE2\x80\xA6";
+                    about = "Working: " + art_progress_text() + ".";
+                } else {
+                    art_sources_text();  // counts what has box art
+                    about = art_total_ ? group_digits(art_have_) + " of " + group_digits(art_total_) + " games have box art (" +
+                                             std::to_string(100 * art_have_ / art_total_) + "%). Press A to look for the rest."
+                                       : "Press A to look again for every game that has no box art.";
+                }
                 break;
             case SetRow::SaverStyle: {
                 label = "Screensaver style";
