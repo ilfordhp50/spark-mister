@@ -107,6 +107,23 @@ public:
         out.swap(radio_cmds_);
         return out;
     }
+    // The page's Sources and Hide systems switches: the TV's settings as JSON
+    // (set by the app), and the page's changes (key = a source, or a system id
+    // with is_system).
+    void set_prefs(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        prefs_ = std::move(json);
+    }
+    struct PrefCmd {
+        std::string key;
+        bool on = false, is_system = false;
+    };
+    std::vector<PrefCmd> take_pref_cmds() {
+        std::lock_guard<std::mutex> l(mu_);
+        std::vector<PrefCmd> out;
+        out.swap(pref_cmds_);
+        return out;
+    }
     // A gamelist.xml was added or removed: game details need reading again.
     bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
@@ -126,6 +143,7 @@ private:
     void handle_account(int fd, const std::string& body);
     void handle_tgdb_key(int fd, const std::string& body);
     void handle_radio(int fd, const std::string& body);
+    void handle_prefs(int fd, const std::string& body);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
@@ -165,6 +183,8 @@ private:
     std::string now_playing_;
     std::string live_ = "{}";
     std::vector<RadioCmd> radio_cmds_;
+    std::string prefs_ = "{}";
+    std::vector<PrefCmd> pref_cmds_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> game_systems_;  // relative path -> system id
