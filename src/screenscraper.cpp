@@ -406,6 +406,11 @@ std::string ScreenScraper::rom_name(const Game& g) {
 }
 
 std::string ScreenScraper::pick_box(const Json& answer, const std::string& tags) {
+    return pick_media(answer, tags, {"box-2D", "flyer"});
+}
+
+std::string ScreenScraper::pick_media(const Json& answer, const std::string& tags,
+                                      std::initializer_list<const char*> types) {
     const Json& medias = answer["response"]["jeu"]["medias"];
     // Regions in the order to try: the game's own, then the usual ones.
     static const std::pair<const char*, const char*> tag_regions[] = {
@@ -417,7 +422,7 @@ std::string ScreenScraper::pick_box(const Json& answer, const std::string& tags)
     for (const auto& tr : tag_regions)
         if (tags.find(tr.first) != std::string::npos) order.push_back(tr.second);
     for (const char* r : {"us", "wor", "eu", "ss", "jp"}) order.push_back(r);
-    for (const char* type : {"box-2D", "flyer"}) {
+    for (const char* type : types) {
         for (const std::string& region : order)
             for (const Json& m : medias.items)
                 if (m["type"].text() == type && m["region"].text() == region && !m["url"].text().empty())
@@ -430,6 +435,17 @@ std::string ScreenScraper::pick_box(const Json& answer, const std::string& tags)
 
 ScreenScraper::Find ScreenScraper::find_box(const Fetch& fetch, const std::string& tmp, const std::string& system_id,
                                             const Game& g, std::string* media_url) {
+    Media m;
+    Find f = lookup(fetch, tmp, system_id, g, &m);
+    if (f != Find::Found) return f;
+    if (m.box.empty()) return Find::NotFound;
+    *media_url = m.box;
+    ++found_;
+    return Find::Found;
+}
+
+ScreenScraper::Find ScreenScraper::lookup(const Fetch& fetch, const std::string& tmp, const std::string& system_id,
+                                          const Game& g, Media* out) {
     int sys = system_number(system_id);
     if (!usable() || !sys) return usable() ? Find::NotFound : Find::Stop;
     std::string url = query("jeuInfos.php") + "&systemeid=" + std::to_string(sys) + "&romtype=rom&romnom=" +
@@ -462,10 +478,12 @@ ScreenScraper::Find ScreenScraper::find_box(const Fetch& fetch, const std::strin
         std::lock_guard<std::mutex> l(mu_);
         detail_ = with_commas(std::max(0L, max - today)) + " of " + with_commas(max) + " lookups left today";
     }
-    std::string box = pick_box(j, g.tags);
-    if (box.empty()) return Find::NotFound;
-    *media_url = box + (box.find('?') == std::string::npos ? "?" : "&") + "maxwidth=400&maxheight=400";
-    ++found_;
+    auto sized = [](const std::string& u) {
+        return u.empty() ? u : u + (u.find('?') == std::string::npos ? "?" : "&") + "maxwidth=400&maxheight=400";
+    };
+    out->box = sized(pick_box(j, g.tags));
+    out->cart = sized(pick_media(j, g.tags, {"support-2D"}));
+    out->label = sized(pick_media(j, g.tags, {"support-texture"}));
     return Find::Found;
 }
 

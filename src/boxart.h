@@ -85,6 +85,13 @@ public:
     // "Best guess": after the normal downloads, games still without art get
     // the collection's closest name when it's a sure match.
     void set_guessing(bool on) { guessing_ = on; }
+    // Sources: libretro's collection (and best guesses, which come from it)
+    // and ScreenScraper. With libretro off and ScreenScraper on, covers that
+    // came from libretro are replaced by ScreenScraper's, one by one.
+    void set_sources(bool libretro, bool screenscraper) {
+        use_libretro_ = libretro;
+        use_ss_ = screenscraper;
+    }
     // Composed art: box, region flag and a cartridge or disc (artcompose.h).
     // Changing it reloads every picture.
     void set_composed(bool on) {
@@ -96,6 +103,18 @@ public:
     bool composed() const { return composed_; }
     int guessed() const { return guessed_; }
     bool guessing_now() const { return guessing_now_; }
+    // Where a game's box art came from, as shown on screen: "libretro",
+    // "ScreenScraper", "best guess", "your pick" or "your picture" ("" if
+    // it has none). *cart: a real cartridge picture from ScreenScraper too.
+    std::string source_of(const Game& g, bool* cart = nullptr) const;
+    // What the downloads are doing now: "libretro", "ScreenScraper",
+    // "best guess" or "cartridges".
+    std::string phase() const;
+    // This round of downloads: games done and to do (covers, then
+    // cartridges), and a rough guess of the seconds left (-1 until there's
+    // enough to go on: a minute of work and a few games).
+    void progress(int* done, int* total, int* secs_left) const;
+    bool paused() const { return paused_; }
 
     // The names the collection has for a system (fetched once, kept on the
     // card for 30 days). Blocks; safe from any thread. Empty + *error if not.
@@ -150,6 +169,7 @@ private:
     struct DecReq {
         std::string key, file;
         std::string support, region;  // composed art only
+        std::string cart, label;      // real cartridge photo / label scan, if downloaded
         bool composed = false;
         bool backdrop = false;
     };
@@ -178,6 +198,26 @@ private:
     int fetch(const std::string& url, const std::string& dest, bool insecure, int* http = nullptr,
               std::atomic<int>* pid = nullptr);
     bool try_screenscraper(const Job& job, const std::string& tmp, const std::string& dest);
+    // Real cartridge and disc pictures from ScreenScraper, next to the box:
+    // boxart/<system>/carts/<name>.png (a photo) and labels/<name>.png (a
+    // scan of the label). Asked for once per game (cart-tried.txt).
+    std::string cart_file(const std::string& key) const;
+    std::string label_file(const std::string& key) const;
+    void save_carts(const ScreenScraper::Media& m, const std::string& key, const ScreenScraper::Fetch& get,
+                    const std::string& tmp);
+    void run_carts(int* net_failures);
+    std::vector<std::pair<std::string, Game>> cart_games_;  // key, game: may get a real cart (dl_mu_)
+    std::set<std::string> cart_tried_;                     // keys ScreenScraper was asked about (dl_mu_)
+    std::atomic<int> carts_{0};
+    std::map<std::string, std::string> sources_;  // key -> libretro/screenscraper/guess/pick/upload (dl_mu_)
+    void set_source(const std::string& key, const std::string& src);
+    std::atomic<int> phase_{0};
+    std::atomic<int> run_done_{0}, run_total_{0};
+    mutable std::mutex rate_mu_;
+    std::deque<std::pair<double, int>> rate_;  // (seconds, run_done_) samples (rate_mu_)
+    void note_done();
+    std::atomic<bool> use_libretro_{true}, use_ss_{true};
+    std::string raw_source(const std::string& key) const;  // libretro/screenscraper/guess/pick/upload (dl_mu_ held)  // 0 libretro, 1 ScreenScraper, 3 cartridges
     void load_missing();
 
     std::string spark_dir_, art_dir_, base_url_;

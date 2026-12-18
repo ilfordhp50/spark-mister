@@ -2,6 +2,7 @@
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
+#include "log.h"
 
 #include "boxart.h"
 
@@ -796,6 +797,36 @@ void WebServer::serve(int fd) {
     }
     if (r.method == "GET" && r.path == "/api/status") {
         reply(fd, 200, status_json());
+        return;
+    }
+    // Spark's log: the last lines for the page, or the whole file to download.
+    if (r.method == "GET" && r.path == "/api/log") {
+        std::string j = "{\"ok\":true,\"lines\":[";
+        bool first = true;
+        for (const std::string& l : log_tail(400)) {
+            j += (first ? "" : ",") + json_str(l);
+            first = false;
+        }
+        reply(fd, 200, j + "]}");
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/log/download") {
+        bool old = query_param(r.query, "which") == "old";
+        std::string path = spark_dir_ + (old ? "/spark.log.old" : "/spark.log");
+        std::ifstream f(path, std::ios::binary);
+        if (!f) {
+            reply_error(fd, 404, old ? "There's no earlier log." : "There's no log yet.");
+            return;
+        }
+        std::stringstream ss;
+        ss << f.rdbuf();
+        std::string body = ss.str();
+        std::string h = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
+                        std::to_string(body.size()) + "\r\nContent-Disposition: attachment; filename=\"" +
+                        (old ? "spark.log.old.txt" : "spark.log.txt") +
+                        "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        send_all(fd, h);
+        send_all(fd, body);
         return;
     }
     if (r.method == "POST" && r.path == "/api/upload") {

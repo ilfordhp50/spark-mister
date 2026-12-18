@@ -68,6 +68,10 @@ public:
     int text(const std::string& s, Font f, int size, int x, int y, Color c,
              Align align = Align::Left, int max_w = 0);
     int text_width(const std::string& s, Font f, int size);
+    // Text turned to read upwards from (x, bottom); max_len cuts it.
+    int text_up(const std::string& s, Font f, int size, int x, int bottom, Color c, int max_len = 0);
+    // A soft round glow of colour c (its alpha = strength), rx by ry.
+    void glow(int cx, int cy, int rx, int ry, Color c);
     int line_height(Font f, int size);
 
     // A filled outline (closed polygon, any shape) with a border, drawn at
@@ -102,6 +106,8 @@ private:
         int w, h;
         std::list<std::string>::iterator lru;
     };
+    Cached* cached(const std::string& s, Font f, int size);
+    SDL_Texture* glow_ = nullptr;
     std::unordered_map<std::string, Cached> text_cache_;
     std::list<std::string> lru_;
 };

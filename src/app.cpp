@@ -2,6 +2,7 @@
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
+#include "log.h"
 
 #include <set>
 #include <ctime>
@@ -12,6 +13,7 @@
 #include <map>
 #include <cstdlib>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <cmath>
 #include <cstdio>
@@ -32,11 +34,11 @@ constexpr double kCoreStartTimeout = 20;  // seconds to wait for Main to load a 
 constexpr double kReturnPause = 0.8;
 
 // Home tiles: two rows of three.
-const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Settings", "Radio"};
-constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileRadio = 5;
+const char* kTiles[6] = {"All games", "Systems", "Activity", "Favorites", "Settings", "Apps"};
+constexpr int kTileAll = 0, kTileSystems = 1, kTileActivity = 2, kTileFavorites = 3, kTileSettings = 4, kTileApps = 5;
 constexpr int kTileCount = 6;
 // Settings rows, in order.
-enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, Details, TheGamesDB, Wiki, Screensaver, SaverStyle, SaverGames, Exit, About };
+enum class SetRow { Updates, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 // Settings opens on these groups; A goes into one.
 struct SetGroup {
     const char* name;
@@ -44,19 +46,21 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Theme, how Systems looks, box art, and the screensaver.", {SetRow::Theme, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
-    {"Start-up", "What Spark opens on, and starting it when the MiSTer boots.", {SetRow::StartWith, SetRow::BootStart}},
-    {"Controllers", "Set up a controller, and the hotkeys used in games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
-    {"Network", "The upload page, ScreenScraper, Discord status, and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
-    {"Library", "Look for new or removed games, and game details.", {SetRow::Rescan, SetRow::Details, SetRow::TheGamesDB, SetRow::Wiki}},
-    {"System", "Updates, leaving Spark, and About.", {SetRow::Updates, SetRow::UpdateAll, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
+    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
+    {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
+    {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
+    {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::HideSystems, SetRow::Details}},
+    {"Sources", "Choose where box art and game details come from.", {SetRow::SrcArtLibretro, SetRow::SrcArtSS, SetRow::SrcGuess, SetRow::SrcMetaLibretro, SetRow::TheGamesDB, SetRow::Wiki, SetRow::SrcGamelist}},
+    {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::UpdateAll, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
 bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
-           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::Screensaver ||
-           r == SetRow::SaverStyle || r == SetRow::SaverGames;
+           r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
+           r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist;
 }
 
 // Controller setup asks for these, in this order.
@@ -113,6 +117,7 @@ int App::run() {
     lib_.load_favorites(p_.spark_dir());
     activity_.load(p_.spark_dir(), p_.root);
     settings_.load(p_.spark_dir());
+    lib_.set_hidden(settings_.hidden_systems);
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
@@ -125,12 +130,16 @@ int App::run() {
     radio_ = std::make_unique<Radio>(p_.spark_dir());
     radio_->set_volume(settings_.radio_volume);
     if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
+    if (const char* se = std::getenv("SPARK_STATUS_EVERY")) status_every_ = std::chrono::seconds(std::max(1, std::atoi(se)));
     web_ = std::make_unique<WebServer>(p_.root, p_.spark_dir());
     web_->set_art(art_.get());
     publish_now_playing();
     art_->set_composed(settings_.art_composed);
+    meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
+    art_->set_sources(settings_.art_libretro, settings_.art_ss);
     updater_ = std::make_unique<Updater>(p_.root, p_.spark_dir());
     if (settings_.web) start_web();
+    log_header();
     have_cache_ = lib_.load_cache(p_.spark_dir());
     if (have_cache_)
         std::fprintf(stderr, "spark: %d games from the cache; checking for changes\n", int(lib_.games().size()));
@@ -149,6 +158,8 @@ int App::run() {
                 last_input_ = Clock::now();
                 if (saver_on_) {  // A plays the game on screen; any other button just wakes the screen
                     saver_on_ = false;
+                    std::fprintf(stderr, "spark: screensaver: woken by %s after %s\n", button_name(e.button),
+                                 Activity::duration(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - saver_since_).count()).c_str());
                     dirty_ = true;
                     if (e.button == Button::A && !saver_dark_ && saver_shown_ >= 0 &&
                         saver_shown_ < int(lib_.games().size())) {
@@ -173,7 +184,7 @@ int App::run() {
                 auto t = Clock::now();
                 if (t - saver_since_ >= std::chrono::minutes(30)) {  // rest the screen: black
                     saver_dark_ = true;
-                    std::fprintf(stderr, "spark: screensaver: dark\n");
+                    std::fprintf(stderr, "spark: screensaver: went black (30 minutes on)\n");
                     dirty_ = true;
                 } else {
                     if (t >= saver_next_) {  // the next game every 15 s (the wall: the next cover every 8 s)
@@ -192,6 +203,7 @@ int App::run() {
             }
         }
         tick();
+        log_tick();
         {
             Screen now = top().screen;
             bool busy = now == Screen::InGame || now == Screen::Launching;
@@ -249,7 +261,7 @@ int App::run() {
             next_marquee_frame_ = Clock::now() + std::chrono::milliseconds(33);  // ~30 fps is smooth enough
             dirty_ = true;
         }
-        if (s == Screen::Radio && radio_->state() != Radio::State::Off && Clock::now() >= next_radio_frame_) {
+        if ((s == Screen::Radio || s == Screen::Apps) && radio_->state() != Radio::State::Off && Clock::now() >= next_radio_frame_) {
             next_radio_frame_ = Clock::now() + std::chrono::milliseconds(100);  // the moving bars
             dirty_ = true;
         }
@@ -342,6 +354,11 @@ void App::open_systems() {
     View v{Screen::Systems};
     for (int i = 0; i < int(Library::systems().size()); ++i)
         if (lib_.count_for(i) > 0) v.items.push_back(i);
+    if (v.items.empty() && lib_.visible_count() < int(lib_.games().size())) {
+        show_message("All your systems are hidden",
+                     "To show them again, go to Settings \xE2\x80\xBA Library \xE2\x80\xBA Hide systems.");
+        return;
+    }
     if (v.items.empty()) {
         show_message("No games yet", "Spark looks for games in " + p_.games_dir() +
                                          "\n(one folder per system, like games/SNES).");
@@ -557,7 +574,7 @@ void App::tick() {
         p_.set_pad_maps(pad_maps_);
         std::fprintf(stderr, "spark: controller %s reset to the usual layout\n", reset.c_str());
         if (top().screen != Screen::PadSetup)
-            show_message("Controller reset", "This controller is back to the usual buttons. Settings > Controller setup sets it up again.");
+            show_message("Controller reset", "This controller is back to its normal buttons. To set it up again, go to Settings, then Controllers.");
     }
     View& v = top();
     // Take a finished scan, but only where no list of games is on screen
@@ -613,7 +630,7 @@ void App::tick() {
                     p_.reclaim_screen(err);
                     pop();
                     show_message("The game didn't start",
-                                 "MiSTer didn't load the core. Check that the core and any BIOS files are installed.");
+                                 "MiSTer couldn't start this system. Check that its core, and any BIOS file it needs, are on the SD card.");
                 }
             } else if (h == HostState::Menu && game_phase_ == 1) {
                 activity_.end();
@@ -697,6 +714,12 @@ void App::handle(Button b) {
         case Screen::Radio:
             handle_radio(b);
             break;
+        case Screen::Apps:
+            handle_apps(b);
+            break;
+        case Screen::HideSystems:
+            handle_hide_systems(b);
+            break;
         case Screen::ArtFinder:
             handle_art_finder(b);
             break;
@@ -759,15 +782,7 @@ void App::handle_home(Button b) {
                 case kTileActivity: push(View{Screen::Activity}); break;
                 case kTileFavorites: open_favorites(); break;
                 case kTileSettings: push(View{Screen::Settings}); break;
-                case kTileRadio: {
-                    View v(Screen::Radio);
-                    std::string now = radio_->playing_url();
-                    for (int i = 0; i < int(radio_->stations().size()); ++i)
-                        if (radio_->stations()[i].url == now) v.sel = i;
-                    v.top = std::max(0, v.sel - 7);
-                    push(v);
-                    break;
-                }
+                case kTileApps: push(View{Screen::Apps}); break;
             }
             break;
         default: break;
@@ -806,15 +821,7 @@ void App::handle_home_hero(Button b) {
                 case kTileActivity: push(View{Screen::Activity}); break;
                 case kTileFavorites: open_favorites(); break;
                 case kTileSettings: push(View{Screen::Settings}); break;
-                case kTileRadio: {
-                    View v(Screen::Radio);
-                    std::string now = radio_->playing_url();
-                    for (int i = 0; i < int(radio_->stations().size()); ++i)
-                        if (radio_->stations()[i].url == now) v.sel = i;
-                    v.top = std::max(0, v.sel - 7);
-                    push(v);
-                    break;
-                }
+                case kTileApps: push(View{Screen::Apps}); break;
             }
             break;
         default: break;
@@ -837,6 +844,36 @@ void App::handle_list(Button b) {
     View& v = top();
     int n = int(v.items.size());
     if (v.screen == Screen::Systems && settings_.systems_view != "list") {
+        const std::string& sv = settings_.systems_view;
+        if (n == 0) {
+            if (b == Button::B) pop();
+            return;
+        }
+        if (sv == "carousel" || sv == "stripes" || sv == "spotlight") {
+            bool across = sv != "spotlight";
+            switch (b) {
+                case Button::B: pop(); return;
+                case Button::A: open_games(v.items[v.sel]); return;
+                case Button::Y: {  // play the last game on this system
+                    const SysStats& st = sys_stats(v.items[v.sel]);
+                    if (!st.recent.empty()) launch(st.recent[0]);
+                    return;
+                }
+                case Button::Left:
+                    if (across) v.sel = (v.sel + n - 1) % n;
+                    break;
+                case Button::Right:
+                    if (across) v.sel = (v.sel + 1) % n;
+                    break;
+                case Button::Up: v.sel = (v.sel + n - 1) % n; break;
+                case Button::Down: v.sel = (v.sel + 1) % n; break;
+                default: return;
+            }
+            const int rows = 11;  // the Spotlight's list
+            if (v.sel < v.top) v.top = v.sel;
+            if (v.sel >= v.top + rows) v.top = v.sel - rows + 1;
+            return;
+        }
         // A grid of cards, kSysCols across.
         switch (b) {
             case Button::Left: v.sel = v.sel > 0 ? v.sel - 1 : n - 1; break;
@@ -998,10 +1035,15 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
-        case SetRow::SystemsView:
-            settings_.systems_view = settings_.systems_view == "list" ? "icons" : "list";
+        case SetRow::SystemsView: {
+            static const char* opts[] = {"icons", "list", "carousel", "shelf", "spotlight", "stripes"};
+            int cur = 0;
+            for (int k = 0; k < 6; ++k)
+                if (settings_.systems_view == opts[k]) cur = k;
+            settings_.systems_view = opts[(cur + (b == Button::Left ? 5 : 1)) % 6];
             settings_.save(p_.spark_dir());
             break;
+        }
         case SetRow::HomeLayout:
             settings_.home_layout = settings_.home_layout == "hero" ? "classic" : "hero";
             home_card_ = 0;
@@ -1019,7 +1061,7 @@ void App::handle_settings(Button b) {
         case SetRow::BootStart: {
             bool on = !boot_start_enabled(p_.root);
             if (!set_boot_start(p_.root, on))
-                show_message("Couldn't change that", "Spark couldn't write linux/user-startup.sh on the SD card.");
+                show_message("Couldn't change that", "Spark couldn't save this to the SD card. Check that the card isn't full.");
             std::fprintf(stderr, "spark: start at boot %s\n", on ? "on" : "off");
             break;
         }
@@ -1039,7 +1081,7 @@ void App::handle_settings(Button b) {
         case SetRow::ScreenScraper:
             if (b != Button::A) return;
             if (!settings_.box_art) {
-                show_message("Box art is off", "Turn Box art on first: ScreenScraper only adds pictures.");
+                show_message("Box art is off", "Turn on Box art in Settings, then Appearance. ScreenScraper adds to it.");
                 break;
             }
             start_art_downloads();  // reads screenscraper.ini again and signs in
@@ -1070,7 +1112,7 @@ void App::handle_settings(Button b) {
         case SetRow::UpdateAll: {
             bool on = !Updater::update_all_enabled(p_.root);
             if (!Updater::set_update_all(p_.root, on))
-                show_message("Couldn't change that", "Spark couldn't write downloader.ini on the SD card.");
+                show_message("Couldn't change that", "Spark couldn't save this to the SD card. Check that the card isn't full.");
             std::fprintf(stderr, "spark: updates through update_all %s\n", on ? "on" : "off");
             break;
         }
@@ -1100,14 +1142,14 @@ void App::handle_settings(Button b) {
         case SetRow::ResetPads:
             if (b != Button::A) return;
             if (pad_maps_.empty()) {
-                show_message("Nothing to reset", "No controller has been set up, so the usual layout is in use.");
+                show_message("Nothing to reset", "You haven't set up any controllers, so they all use their normal buttons.");
                 break;
             }
             pad_maps_.clear();
             std::remove((p_.spark_dir() + "/controllers.ini").c_str());
             p_.set_pad_maps(pad_maps_);
             std::fprintf(stderr, "spark: controller layouts reset\n");
-            show_message("Controllers reset", "Every controller is back to the usual layout.");
+            show_message("Controllers reset", "All your controllers are back to their normal buttons.");
             break;
         case SetRow::Hotkeys:
             if (b == Button::A) {
@@ -1120,6 +1162,9 @@ void App::handle_settings(Button b) {
             std::fprintf(stderr, "spark: hotkeys %s\n", settings_.hotkeys ? "on" : "off");
             sync_hotkeys();
             break;
+        case SetRow::HideSystems:
+            if (b == Button::A) open_hide_systems();
+            return;
         case SetRow::Rescan:
             if (b != Button::A) return;
             start_scan();
@@ -1159,6 +1204,11 @@ void App::handle_settings(Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::DetailedLog:
+            settings_.detailed_log = !settings_.detailed_log;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: detailed log %s\n", settings_.detailed_log ? "on" : "off");
+            break;
         case SetRow::RadioInGames:
             settings_.radio_in_games = !settings_.radio_in_games;
             settings_.save(p_.spark_dir());
@@ -1182,6 +1232,30 @@ void App::handle_settings(Button b) {
             info_lines_game_ = -1;
             count_details();
             break;
+        case SetRow::SrcArtLibretro:
+        case SetRow::SrcArtSS:
+        case SetRow::SrcGuess:
+        case SetRow::SrcMetaLibretro:
+        case SetRow::SrcGamelist: {
+            SetRow r = row;
+            if (r == SetRow::SrcGuess && !settings_.art_libretro) return;  // guesses come from libretro
+            bool* flag = r == SetRow::SrcArtLibretro ? &settings_.art_libretro
+                       : r == SetRow::SrcArtSS ? &settings_.art_ss
+                       : r == SetRow::SrcGuess ? &settings_.art_guess
+                       : r == SetRow::SrcMetaLibretro ? &settings_.meta_libretro
+                                                      : &settings_.meta_gamelist;
+            *flag = !*flag;
+            settings_.save(p_.spark_dir());
+            std::fprintf(stderr, "spark: sources: %s\n", sources_summary().c_str());
+            apply_sources();
+            if (r == SetRow::SrcMetaLibretro && settings_.meta_libretro) {  // fetch what was skipped
+                std::vector<Metadata::Wanted> w;
+                for (const Game& g : lib_.games())
+        if (!lib_.hidden(g.system)) w.push_back({Library::systems()[g.system].id, g.path});
+                meta_->start(std::move(w), false);
+            }
+            break;
+        }
         case SetRow::Wiki:
             settings_.wiki = !settings_.wiki;
             settings_.save(p_.spark_dir());
@@ -1193,7 +1267,8 @@ void App::handle_settings(Button b) {
             // for games it had nothing for), and read the gamelist.xml files.
             std::vector<Metadata::Wanted> w;
             w.reserve(lib_.games().size());
-            for (const Game& g : lib_.games()) w.push_back({Library::systems()[g.system].id, g.path});
+            for (const Game& g : lib_.games())
+        if (!lib_.hidden(g.system)) w.push_back({Library::systems()[g.system].id, g.path});
             meta_->start(std::move(w), true);
             wiki_->retry_missing();
             tgdb_->retry_missing();
@@ -1207,13 +1282,13 @@ void App::handle_settings(Button b) {
         case SetRow::ArtRefresh: {
             if (b != Button::A) return;
             if (!settings_.box_art) {
-                show_message("Box art is off", "Turn on Box art first.");
+                show_message("Box art is off", "Turn on Box art first, in Settings, then Appearance.");
                 break;
             }
             int without = 0;
             struct stat st;
             for (const Game& g : lib_.games())
-                if (stat(art_->file_for(g).c_str(), &st) != 0) ++without;
+                if (!lib_.hidden(g.system) && stat(art_->file_for(g).c_str(), &st) != 0) ++without;
             art_->forget_missing();
             start_art_downloads();
             std::fprintf(stderr, "spark: looking again for box art (%d games without)\n", without);
@@ -1290,7 +1365,7 @@ void App::update_web() {
         if (us == Updater::State::Installed) {
             View v{Screen::Message};
             v.title = "Spark " + updater_->latest() + " is installed";
-            v.body = "Spark restarts to finish. It takes a few seconds.";
+            v.body = "Spark will restart to finish. It only takes a few seconds.";
             v.confirm = kConfirmRestart;
             v.yes = "Restart now";
             push(v);
@@ -1337,7 +1412,7 @@ void App::update_web() {
         };
         std::string json = "[";
         std::map<std::string, std::string> art, sys;
-        for (int i : lib_.all_sorted()) {
+        for (int i : lib_.all_sorted(true)) {
             const Game& g = lib_.games()[i];
             const System& s = Library::systems()[g.system];
             std::string r = rel(g.path);
@@ -1393,12 +1468,12 @@ void App::update_web() {
     std::string ss_text;
     switch (ss.state()) {
         case ScreenScraper::State::NotSetUp: ss_text = "Not set up."; break;
-        case ScreenScraper::State::NoDevKey: ss_text = "Not available yet: this Spark has no ScreenScraper developer key."; break;
+        case ScreenScraper::State::NoDevKey: ss_text = "This version of Spark canât use ScreenScraper yet."; break;
         case ScreenScraper::State::Checking: ss_text = "Signing in\xE2\x80\xA6"; break;
         case ScreenScraper::State::SignedIn: ss_text = "Signed in as " + ss.user() + (ss.detail().empty() ? "." : " \xC2\xB7 " + ss.detail() + "."); break;
-        case ScreenScraper::State::BadLogin: ss_text = "Login failed: check the username and password."; break;
+        case ScreenScraper::State::BadLogin: ss_text = "Couldnât sign in. Check your username and password."; break;
         case ScreenScraper::State::Closed: ss_text = "ScreenScraper is closed or busy right now."; break;
-        case ScreenScraper::State::Quota: ss_text = "No more lookups today."; break;
+        case ScreenScraper::State::Quota: ss_text = "Youâve used todayâs lookups. More tomorrow."; break;
         case ScreenScraper::State::NetError: ss_text = "Can\xE2\x80\x99t reach ScreenScraper."; break;
     }
     auto q = [](const std::string& s) {
@@ -1414,7 +1489,7 @@ void App::update_web() {
     {
         std::string why = tgdb_->problem();
         int left = tgdb_->remaining();
-        if (!tgdb_->has_key()) tg_text = "Not set up: add your API key below.";
+        if (!tgdb_->has_key()) tg_text = "Not set up yet. Add your key below.";
         else {
             tg_text = tgdb_->own_key() ? "Using your own key" : "Using Spark\xE2\x80\x99s shared key";
             if (!settings_.tgdb) tg_text += " \xC2\xB7 switched off in Spark\xE2\x80\x99s Settings";
@@ -1427,7 +1502,8 @@ void App::update_web() {
                      ",\"user\":" + q(user) + "},\"thegamesdb\":{\"text\":" + q(tg_text) +
                      ",\"own\":" + (tgdb_->own_key() ? "true" : "false") + "}" +
                      (art_ ? ",\"art\":{\"active\":" + std::string(art_->downloading() && settings_.box_art ? "true" : "false") +
-                                 ",\"found\":" + std::to_string(art_->downloaded()) + "}"
+                                 ",\"found\":" + std::to_string(art_->downloaded()) +
+                                 ",\"progress\":" + q(art_->downloading() ? art_progress_text() : std::string()) + "}"
                            : std::string()) +
                      "}");
 }
@@ -1500,12 +1576,16 @@ void App::draw_info() {
     bool tgdb_found = false, tgdb_pending = false;
     GameInfo info = details(s.id, gm.path, &tgdb_found, &tgdb_pending);
     // Where the description came from: a gamelist.xml, TheGamesDB, or Wikipedia.
+    // (Wikipedia's text is credited under it, as its license asks.)
     std::string credit;
-    if (!own_desc && !info.desc.empty()) credit = "From TheGamesDB";
+    (void)own_desc;
     bool wiki_pending = false;
     if (info.desc.empty() && settings_.wiki) {
         info.desc = wiki_->get(s.id, gm.path, &wiki_pending);
-        if (!info.desc.empty()) credit = "From Wikipedia \xC2\xB7 CC BY-SA";
+        if (!info.desc.empty()) {
+            credit = "From Wikipedia \xC2\xB7 CC BY-SA";
+            info.desc_from = "Wikipedia";
+        }
     }
     wiki_pending = wiki_pending || tgdb_pending;
     const bool from_wiki = !credit.empty();
@@ -1560,14 +1640,39 @@ void App::draw_info() {
     const int pic_x = 20, pic_y = 72, pic_w = tall ? 330 : 292, pic_h = tall ? 356 : 222;
     g_->round_rect(pic_x, pic_y, pic_w, pic_h, tall ? 16 : 14, theme::panel);
     const ArtImage* art = settings_.box_art ? art_->get(p_.renderer(), gm) : nullptr;
+    // Where the picture and details came from, along the bottom of the panel.
+    std::string from, from2;  // two lines when one doesn't fit
+    {
+        bool cart = false;
+        std::string box = settings_.box_art ? art_->source_of(gm, &cart) : "";
+        if (!box.empty()) {
+            from = "Box art: " + box;
+            if (cart && box != "ScreenScraper") from += ", cartridge: ScreenScraper";
+        }
+        std::string det = info.facts_from;
+        if (!info.desc_from.empty() && info.desc_from != det) det += (det.empty() ? "" : ", ") + info.desc_from;
+        if (!det.empty()) {
+            std::string both = from + (from.empty() ? "" : "  \xC2\xB7  ") + "Details: " + det;
+            if (from.empty() || g_->text_width(both, Font::Body, 12) <= pic_w - 20) from = both;
+            else from2 = "Details: " + det;
+        }
+    }
+    const int from_h = from.empty() ? 0 : from2.empty() ? 16 : 31;
     if (art) {
-        if (tall) draw_art(gm, pic_x + 16, pic_y + 20, pic_w - 32, pic_h - 40);
-        else draw_art(gm, 30, 81, 272, 204);
+        if (tall) draw_art(gm, pic_x + 16, pic_y + 16, pic_w - 32, pic_h - 32 - from_h);
+        else draw_art(gm, 30, 79, 272, 206 - from_h);
     } else {
         int bw = 200, bh = 182;
         int bx = pic_x + (pic_w - bw) / 2, by = pic_y + (pic_h - bh) / 2;
         g_->round_rect(bx, by, bw, bh, 12, Color::hex(s.color));
         g_->text(s.short_name, Font::Pixel, 34, bx + bw / 2, by + 66, Color::hex(0x0D0E1A, 200), Align::Center);
+    }
+
+    if (!from.empty()) {
+        int ly = pic_y + pic_h - 7 - from_h;
+        g_->text(from, Font::Body, 12, pic_x + pic_w / 2, ly, theme::text_faint, Align::Center, pic_w - 20);
+        if (!from2.empty())
+            g_->text(from2, Font::Body, 12, pic_x + pic_w / 2, ly + 15, theme::text_faint, Align::Center, pic_w - 20);
     }
 
     // The facts that are known.
@@ -1660,6 +1765,9 @@ GameInfo App::details(const std::string& id, const std::string& path, bool* tgdb
     auto fill = [](std::string& a, const std::string& b) {
         if (a.empty()) a = b;
     };
+    if (gi.desc.empty() && !t.desc.empty()) gi.desc_from = "TheGamesDB";
+    if (gi.facts_from.empty() && !(t.genre.empty() && t.year.empty() && t.developer.empty() && t.publisher.empty() && t.players.empty()))
+        gi.facts_from = "TheGamesDB";
     fill(gi.desc, t.desc);
     fill(gi.genre, t.genre);
     fill(gi.year, t.year);
@@ -1675,6 +1783,7 @@ void App::count_details() {
     details_have_ = 0;
     details_by_system_.clear();
     for (const Game& g : lib_.games()) {
+        if (lib_.hidden(g.system)) continue;
         const std::string& id = Library::systems()[g.system].id;
         auto& c = details_by_system_[id];
         ++c.second;
@@ -1690,7 +1799,8 @@ void App::count_details() {
 void App::start_metadata() {
     std::vector<Metadata::Wanted> w;
     w.reserve(lib_.games().size());
-    for (const Game& g : lib_.games()) w.push_back({Library::systems()[g.system].id, g.path});
+    for (const Game& g : lib_.games())
+        if (!lib_.hidden(g.system)) w.push_back({Library::systems()[g.system].id, g.path});
     meta_->start(std::move(w));
 }
 
@@ -1701,7 +1811,8 @@ void App::start_art_downloads() {
     std::vector<const Game*> order;
     for (int i : lib_.recent()) order.push_back(&lib_.games()[i]);
     for (int i : lib_.favorites()) order.push_back(&lib_.games()[i]);
-    for (const Game& g : lib_.games()) order.push_back(&g);
+    for (const Game& g : lib_.games())
+        if (!lib_.hidden(g.system)) order.push_back(&g);
     art_->start_downloads(order);
 }
 
@@ -1809,7 +1920,7 @@ void App::hotkeys_tick() {
         hk_combo_.clear();
         dirty_ = true;
         if (!known) {
-            hk_note_ = "Spark doesn't know one of those buttons. Try others, or set up this controller first.";
+            hk_note_ = "Spark doesn't recognize one of those buttons. Try different ones, or set up this controller first.";
         } else if (c.size() < 2 || c.size() > 4) {
             hk_note_ = "Hold two to four buttons together, then let go.";
         } else if (HotAction o = hotkeys_.clash(HotAction(hk_record_), c); o != HotAction::Count) {
@@ -1895,9 +2006,9 @@ void App::draw_art_finder() {
         int cy = kListTop + 150;
         if (f.busy == 1) {
             g_->spinner(kScreenW / 2, cy, 14, since(started_), theme::accent);
-            g_->text("Looking for names like this one in the collection\xE2\x80\xA6", Font::Semi, 18, kScreenW / 2, cy + 34,
+            g_->text("Looking for similar names\xE2\x80\xA6", Font::Semi, 18, kScreenW / 2, cy + 34,
                      theme::text_dim, Align::Center, 580);
-            g_->text("The first time for a system, its list of names is downloaded.", Font::Body, 15, kScreenW / 2,
+            g_->text("The first time for each system takes a moment.", Font::Body, 15, kScreenW / 2,
                      cy + 62, theme::text_faint, Align::Center, 580);
         } else {
             g_->text(f.error, Font::Semi, 18, kScreenW / 2, cy, theme::text_dim, Align::Center, 580);
@@ -2009,9 +2120,9 @@ void App::draw_hotkeys() {
         g_->text(val, Font::Semi, 18, x + w - 20, ty + 1, rec || sel ? theme::accent : theme::text_faint, Align::Right);
     }
     std::string hint = !hk_note_.empty() ? hk_note_
-                       : hk_record_ >= 0 ? "Hold the new buttons together, then let go. Keyboard Esc cancels."
+                       : hk_record_ >= 0 ? "Hold the new buttons together, then let go. Esc on a keyboard cancels."
                        : v.sel == kHotActions ? "Save to slot 1 with Select + R1, load with Select + L1, and so on."
-                       : v.sel == int(HotAction::Menu) ? "Opens MiSTer's menu in any game. Tap Reboot there to come back to Spark."
+                       : v.sel == int(HotAction::Menu) ? "Opens MiSTer's menu in a game. Choose Reboot there to return to Spark."
                                                        : "Works in SNES, NES, Game Boy, GBA, Master System and PlayStation games.";
     g_->text(hint, Font::Body, 16, 28, y + 2, theme::text_faint, Align::Left, 584);
     if (hk_record_ >= 0) draw_help({{"Esc", "Cancel"}});
@@ -2050,7 +2161,7 @@ void App::pad_setup_save() {
     }
     pad_maps_[pad_id_] = pad_map_;
     if (!save_pad_maps(p_.spark_dir(), pad_maps_)) {
-        pad_note_ = "Couldn't write controllers.ini on the SD card.";
+        pad_note_ = "Spark couldn't save your controller to the SD card.";
         return;
     }
     p_.set_pad_maps(pad_maps_);
@@ -2323,12 +2434,12 @@ void App::draw_pad_setup() {
         y = wrap("Press the button you want for", Font::Body, 15, y, theme::text_dim) + 4;
         y = wrap(pad_step_name(kPadSteps[pad_step_]), Font::Heavy, 26, y, theme::accent) + 10;
         y = wrap(pad_id_.empty() ? "Use the controller you want to set up."
-                                 : "Hold any button for 2 seconds to skip one your controller doesn't have.",
+                                 : "No such button? Hold any button for 2 seconds to skip it.",
                  Font::Body, 14, y, theme::text_faint);
     } else {
         y = wrap("All buttons set", Font::Heavy, 26, y, green) + 8;
-        y = wrap(mapped(Button::Start) ? "Press anything or move a stick and it lights up. Start saves; hold B to start over."
-                                       : "Press anything and it lights up. Keyboard Enter saves.",
+        y = wrap(mapped(Button::Start) ? "Press any button or move a stick to see it light up. Press Start to save, or hold B to start over."
+                                       : "Press any button to see it light up. Press Enter on a keyboard to save.",
                  Font::Body, 14, y, theme::text_dim);
     }
     if (!pad_note_.empty()) wrap(pad_note_, Font::Semi, 14, y + 8, theme::danger);
@@ -2366,6 +2477,8 @@ void App::draw() {
         case Screen::Settings: draw_settings(); break;
         case Screen::Activity: draw_activity(); break;
         case Screen::Radio: draw_radio(); break;
+        case Screen::Apps: draw_apps(); break;
+        case Screen::HideSystems: draw_hide_systems(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::ArtFinder: draw_art_finder(); break;
@@ -2419,14 +2532,24 @@ std::string App::status_label(std::string* name) {
     if (settings_.box_art && art_->downloading()) {
         int waiting = 0;
         *name = art_->current(&waiting);
-        if (!name->empty()) return art_->guessing_now() ? "Best guess" : "Box art";
+        if (!name->empty()) {
+            int done = 0, total = 0, left = -1;
+            art_->progress(&done, &total, &left);
+            if (total > 0) *name = std::to_string(100 * done / total) + "% \xC2\xB7 " + *name;
+            std::string ph = art_->phase();
+            if (ph == "cartridges") return "Cartridges \xC2\xB7 ScreenScraper";
+            return "Box art \xC2\xB7 " + ph;
+        }
     }
     std::string id = meta_->downloading();
     if (!id.empty()) {
         *name = id;
         for (const System& s : Library::systems())
             if (s.id == id) *name = s.name;
-        return "Game details";
+        if (meta_->systems_total() > 1)
+            *name += " (" + std::to_string(std::min(meta_->systems_done() + 1, meta_->systems_total())) + " of " +
+                     std::to_string(meta_->systems_total()) + ")";
+        return "Details \xC2\xB7 libretro";
     }
     Radio::State rs = radio_->state();
     if ((rs == Radio::State::Playing || rs == Radio::State::Connecting) && top().screen != Screen::Radio) {
@@ -2489,8 +2612,100 @@ void App::draw_tile_icon(int i, int ix, int iy, Color ic) {
             g_->round_frame(ix + 3, iy + 3, 22, 22, 11, 5, ic);
             g_->round_rect(ix + 11, iy + 11, 6, 6, 3, ic);
             break;
-        case kTileRadio: draw_radio_icon(ix + 14, iy + 14, 28, ic); break;
+        case kTileApps: draw_apps_icon(ix, iy, 28, ic); break;
     }
+}
+
+// Applications: four rounded squares, one of them a circle.
+void App::draw_apps_icon(int x, int y, int size, Color c) {
+    int s = (size - 4) / 2;
+    g_->round_rect(x, y, s, s, 4, c);
+    g_->round_rect(x + s + 4, y, s, s, s / 2, c);
+    g_->round_rect(x, y + s + 4, s, s, 4, c);
+    g_->round_rect(x + s + 4, y + s + 4, s, s, 4, c);
+}
+
+// A cloud: three bumps on a flat base. `size` is the width.
+void App::draw_cloud_icon(int cx, int cy, int size, Color c) {
+    int w = size, h = size * 6 / 10, x = cx - w / 2, y = cy - h / 2;
+    int base = h * 55 / 100;
+    g_->round_rect(x, y + h - base, w, base, base / 2, c);
+    int r1 = h * 45 / 100, r2 = h * 62 / 100;
+    g_->round_rect(x + w * 18 / 100, y + h - base - r1 + base / 2, r1 * 2, r1 * 2, r1, c);
+    g_->round_rect(x + w * 40 / 100, y, r2 * 2, r2 * 2, r2, c);
+}
+
+void App::open_radio() {
+    View v(Screen::Radio);
+    std::string now = radio_->playing_url();
+    for (int i = 0; i < int(radio_->stations().size()); ++i)
+        if (radio_->stations()[i].url == now) v.sel = i;
+    v.top = std::max(0, v.sel - 7);
+    push(v);
+}
+
+// Apps: things in Spark that aren't games.
+static constexpr int kAppRadio = 0, kAppRetro = 1, kAppCount = 2;
+
+void App::handle_apps(Button b) {
+    View& v = top();
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up:
+        case Button::Left: v.sel = (v.sel + kAppCount - 1) % kAppCount; return;
+        case Button::Down:
+        case Button::Right: v.sel = (v.sel + 1) % kAppCount; return;
+        case Button::A:
+            if (v.sel == kAppRadio) open_radio();
+            else
+                show_message("1Retro isn't set up yet",
+                             "Cloud saves with 1Retro are on the way. Once it's ready, your saves will sync "
+                             "here without any extra steps.");
+            return;
+        default: return;
+    }
+}
+
+void App::draw_apps() {
+    View& v = top();
+    draw_header("Apps", "");
+    struct App_ { const char* name; std::string about, status; bool ready; };
+    std::string rstatus = "Not playing";
+    Radio::State rs = radio_->state();
+    if (rs == Radio::State::Playing || rs == Radio::State::Connecting) {
+        std::string st;
+        for (const auto& s : radio_->stations())
+            if (s.url == radio_->playing_url()) st = s.name;
+        rstatus = (rs == Radio::State::Connecting ? "Connecting \xC2\xB7 " : "Playing \xC2\xB7 ") + (st.empty() ? "a station" : st);
+    }
+    App_ apps[kAppCount] = {
+        {"Radio", "Internet radio while you browse your games.", rstatus, true},
+        {"1Retro", "Your saves, backed up and synced across your devices.", "Coming soon", false},
+    };
+    const int x = 24, w = 592, h = 92, gap = 14, top = 78;
+    for (int i = 0; i < kAppCount; ++i) {
+        bool sel = i == v.sel;
+        int y = top + i * (h + gap);
+        g_->round_rect(x, y, w, h, 14, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, h, 14, 3, theme::accent);
+        Color tile = i == kAppRadio ? Color::hex(0xFF5CA8) : Color::hex(0x3E8BFF);
+        g_->round_rect(x + 16, y + 16, 60, 60, 14, tile);
+        Color ic = Color::hex(0x0D0E1A);
+        if (i == kAppRadio) draw_radio_icon(x + 46, y + 46, 36, ic);
+        else draw_cloud_icon(x + 46, y + 47, 38, ic);
+        g_->text(apps[i].name, Font::Heavy, 20, x + 94, y + 16, theme::text);
+        g_->text(apps[i].about, Font::Body, 14, x + 94, y + 46, theme::text_dim, Align::Left, w - 120);
+        bool live = i == kAppRadio && (rs == Radio::State::Playing || rs == Radio::State::Connecting);
+        int sw = g_->text_width(apps[i].status, Font::Semi, 12) + 20;
+        g_->round_rect(x + w - 16 - sw, y + 16, sw, 24, 12, live ? theme::accent : theme::line);
+        g_->text(apps[i].status, Font::Semi, 12, x + w - 16 - sw / 2, y + 20, live ? Color::hex(0x0D0E1A) : theme::text_dim,
+                 Align::Center);
+        if (live) {
+            draw_eq(x + 94 + g_->text_width(apps[i].name, Font::Heavy, 20) + 12, y + 20, 18, 5, 3, 2, theme::accent,
+                    rs != Radio::State::Playing);
+        }
+    }
+    draw_help({{"A", "Open"}, {"B", "Back"}});
 }
 
 // A dot with waves on both sides: (( . )). `size` is the width.
@@ -2709,7 +2924,7 @@ void App::draw_home_hero() {
     }
     g_->spark_icon(40, 37, 26, theme::accent);
     g_->text("SPARK", Font::Pixel, 24, 60, 21, theme::text);
-    g_->text(plural(int(lib_.games().size()), "game", "games"), Font::Semi, 16, kScreenW - 28, 29, theme::text_dim,
+    g_->text(plural(lib_.visible_count(), "game", "games"), Font::Semi, 16, kScreenW - 28, 29, theme::text_dim,
              Align::Right);
 
     if (hero >= 0) {
@@ -2796,7 +3011,7 @@ void App::draw_home() {
     // Header: the Spark mark.
     g_->spark_icon(40, 37, 26, theme::accent);
     g_->text("SPARK", Font::Pixel, 24, 60, 21, theme::text);
-    g_->text(plural(int(lib_.games().size()), "game", "games"), Font::Semi, 16, kScreenW - 28, 29,
+    g_->text(plural(lib_.visible_count(), "game", "games"), Font::Semi, 16, kScreenW - 28, 29,
              theme::text_dim, Align::Right);
 
     // Continue playing.
@@ -2872,14 +3087,14 @@ void App::draw_home() {
         int tx = x + 58;
         int lw = g_->text(kTiles[i], Font::Semi, 21, tx, y + (th - g_->line_height(Font::Semi, 21)) / 2, theme::text);
         std::string right;
-        if (i == kTileAll) right = std::to_string(lib_.games().size());
+        if (i == kTileAll) right = std::to_string(lib_.visible_count());
         if (i == kTileSystems) {
             int n = 0;
             for (int s = 0; s < int(Library::systems().size()); ++s) n += lib_.count_for(s) > 0;
             right = std::to_string(n);
         }
         if (i == kTileFavorites && lib_.favorite_count() > 0) right = std::to_string(lib_.favorite_count());
-        if (i == kTileRadio && radio_->state() == Radio::State::Playing) right = "On";
+        if (i == kTileApps && radio_->state() == Radio::State::Playing) right = "On";
         if (!right.empty() && tx + lw + 12 + g_->text_width(right, Font::Semi, 17) <= x + tw - 16)
             g_->text(right, Font::Semi, 17, x + tw - 16, y + (th - g_->line_height(Font::Semi, 17)) / 2,
                      theme::text_faint, Align::Right);
@@ -2892,9 +3107,14 @@ void App::draw_home() {
 }
 
 void App::draw_systems() {
+    const std::string& sv = settings_.systems_view;
+    if (sv == "carousel") return draw_systems_carousel();
+    if (sv == "shelf") return draw_systems_shelf();
+    if (sv == "spotlight") return draw_systems_spotlight();
+    if (sv == "stripes") return draw_systems_stripes();
     View& v = top();
     const auto& systems = Library::systems();
-    draw_header("Pick a console", v.items.empty() ? "" : plural(lib_.count_for(v.items[v.sel]), "game", "games"));
+    draw_header("Pick a console", hidden_note(v.items.empty() ? "" : plural(lib_.count_for(v.items[v.sel]), "game", "games")));
     const int gap = 10, cw = (584 - gap * (kSysCols - 1)) / kSysCols, ch = 106, top = 76;
     for (int r = 0; r < kSysRows; ++r)
         for (int c = 0; c < kSysCols; ++c) {
@@ -2934,6 +3154,432 @@ void App::draw_systems() {
         g_->round_rect(620, y, 4, h, 2, theme::text_faint);
     }
     draw_help({{"A", "Open"}, {"B", "Back"}});
+}
+
+// ---- The log (spark/spark.log): a header, the network, and a status line now and then ----
+
+static const char* screen_name(Screen s) {
+    switch (s) {
+        case Screen::Splash: return "splash";
+        case Screen::Home: return "home";
+        case Screen::Systems: return "systems";
+        case Screen::Games: return "games";
+        case Screen::Settings: return "settings";
+        case Screen::PadSetup: return "controller setup";
+        case Screen::Message: return "message";
+        case Screen::Launching: return "starting a game";
+        case Screen::InGame: return "in a game";
+        case Screen::Returning: return "returning";
+        case Screen::Activity: return "activity";
+        case Screen::Hotkeys: return "hotkeys";
+        case Screen::ArtFinder: return "box art finder";
+        case Screen::GameInfo: return "game details";
+        case Screen::Search: return "search";
+        case Screen::Radio: return "radio";
+        case Screen::Apps: return "apps";
+        case Screen::HideSystems: return "hide-systems";
+    }
+    return "?";
+}
+
+// Spark's memory in use, in MB (0 if unknown).
+static int memory_mb() {
+    FILE* f = std::fopen("/proc/self/statm", "r");
+    if (!f) return 0;
+    long pages = 0, rss = 0;
+    int n = std::fscanf(f, "%ld %ld", &pages, &rss);
+    std::fclose(f);
+    return n == 2 ? int(rss * (sysconf(_SC_PAGESIZE) / 1024) / 1024) : 0;
+}
+
+static std::string sd_free_text(const std::string& root) {
+    struct statvfs st{};
+    if (statvfs(root.c_str(), &st) != 0) return "unknown";
+    double free_gb = double(st.f_bavail) * st.f_frsize / 1e9, total_gb = double(st.f_blocks) * st.f_frsize / 1e9;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.1f GB free of %.1f GB", free_gb, total_gb);
+    return buf;
+}
+
+void App::log_header() {
+    std::string ip = local_address();
+    std::string web = !settings_.web ? "off" : web_ && web_->running() ? "on, port " + std::to_string(web_->port()) : "not running";
+    std::string saver = settings_.screensaver_min > 0 ? std::to_string(settings_.screensaver_min) + " min" : "off";
+    std::fprintf(stderr, "spark: ---- Spark %s ----\n", SPARK_VERSION);
+    std::fprintf(stderr, "spark: address %s, upload page %s\n", ip.empty() ? "none (no network)" : ip.c_str(), web.c_str());
+    std::fprintf(stderr, "spark: screen %dx%d; SD card %s\n", kScreenW, kScreenH, sd_free_text(p_.root).c_str());
+    std::fprintf(stderr,
+                 "spark: settings: theme %s, home %s, game lists %s, systems %s, box art %s (%s), screensaver %s (%s), "
+                 "radio during games %s, discord %s, detailed log %s\n",
+                 settings_.theme.c_str(), settings_.home_layout.c_str(), settings_.list_view.c_str(),
+                 settings_.systems_view.c_str(), settings_.box_art ? "on" : "off",
+                 settings_.art_composed ? "with cartridge" : "box only", saver.c_str(), settings_.saver_style.c_str(),
+                 settings_.radio_in_games ? "on" : "off", settings_.discord ? "on" : "off",
+                 settings_.detailed_log ? "on" : "off");
+    net_logged_ip_ = ip;
+    net_checked_ = status_logged_ = Clock::now();
+}
+
+// "1,234 of 2,803 (44%), about 12 min left"
+std::string App::art_progress_text() {
+    int done = 0, total = 0, left = -1;
+    art_->progress(&done, &total, &left);
+    if (total <= 0) return "getting started";
+    std::string t = group_digits(done) + " of " + group_digits(total) + " (" + std::to_string(100 * done / total) + "%)";
+    if (art_->paused()) return t + ", paused while a game runs";
+    if (left < 0) return t;
+    if (left < 90) return t + ", about a minute left";
+    if (left < 3600) return t + ", about " + std::to_string((left + 30) / 60) + " min left";
+    if (left < 36 * 3600) {
+        int half = (left + 900) / 1800;  // half hours
+        return t + ", about " + std::to_string(half / 2) + (half % 2 ? "\xC2\xBD" : "") + " h left";
+    }
+    return t + ", more than a day left";
+}
+
+// Sources: tell box art and details what they may use, then start again.
+void App::apply_sources() {
+    meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
+    art_->set_sources(settings_.art_libretro, settings_.art_ss);
+    info_lines_game_ = -1;
+    art_src_text_.clear();
+    count_details();
+    if (settings_.box_art) start_art_downloads();
+}
+
+// For the Sources group's line: "ScreenScraper only", "All on", or "5 of 7 on".
+std::string App::sources_summary() const {
+    bool tg = settings_.tgdb && tgdb_->has_key();
+    if (!settings_.art_libretro && settings_.art_ss) return "ScreenScraper for box art";
+    int on = settings_.art_libretro + settings_.art_ss + settings_.art_guess + settings_.meta_libretro + tg + settings_.wiki +
+             settings_.meta_gamelist;
+    return on == 7 ? "All on" : std::to_string(on) + " of 7 on";
+}
+
+// "From libretro 1,912 · ScreenScraper 600 · you 12", counted at most every 10 seconds.
+std::string App::art_sources_text() {
+    double t_now = since(started_);
+    if (t_now - art_src_at_ < 10.0 && !art_src_text_.empty()) return art_src_text_;
+    art_src_at_ = t_now;
+    std::map<std::string, int> n;
+    art_have_ = art_total_ = 0;
+    for (const Game& g : lib_.games()) {
+        if (lib_.hidden(g.system)) continue;
+        ++art_total_;
+        std::string s = art_->source_of(g);
+        if (s.empty()) continue;
+        ++art_have_;
+        if (s == "your pick" || s == "your picture") s = "you";
+        ++n[s];
+    }
+    std::string t;
+    for (const char* k : {"libretro", "ScreenScraper", "best guess", "you"})
+        if (n[k]) t += (t.empty() ? "Where your box art came from: " : ", ") + std::string(k) + " " + group_digits(n[k]);
+    art_src_text_ = t.empty() ? "From the libretro collection. In a game list, Select picks another." : t + ".";
+    return art_src_text_;
+}
+
+void App::log_tick() {
+    auto now = Clock::now();
+    g_log_keys = settings_.detailed_log || top().screen == Screen::PadSetup;
+    if (now - net_checked_ >= std::chrono::seconds(5)) {  // the network coming and going
+        net_checked_ = now;
+        std::string ip = local_address();
+        if (ip != net_logged_ip_) {
+            if (ip.empty()) std::fprintf(stderr, "spark: network: disconnected (was %s)\n", net_logged_ip_.c_str());
+            else if (net_logged_ip_.empty()) std::fprintf(stderr, "spark: network: connected, address %s\n", ip.c_str());
+            else std::fprintf(stderr, "spark: network: address changed from %s to %s\n", net_logged_ip_.c_str(), ip.c_str());
+            net_logged_ip_ = ip;
+        }
+    }
+    if (now - status_logged_ >= status_every_) {  // what Spark is doing, every 10 minutes
+        status_logged_ = now;
+        std::string radio = "off";
+        Radio::State rs = radio_->state();
+        if (rs == Radio::State::Playing || rs == Radio::State::Connecting) {
+            radio = rs == Radio::State::Playing ? "playing" : "connecting";
+            for (const auto& s : radio_->stations())
+                if (s.url == radio_->playing_url()) radio += " " + s.name;
+        } else if (rs == Radio::State::Error) {
+            radio = "error";
+        }
+        std::string saver = !saver_on_ ? "off" : saver_dark_ ? "black" : "on";
+        long up = long(std::chrono::duration_cast<std::chrono::minutes>(now - started_).count());
+        std::fprintf(stderr, "spark: status: %s, screensaver %s, radio %s, memory %d MB, %d games, running %ld h %02ld min\n",
+                     screen_name(top().screen), saver.c_str(), radio.c_str(), memory_mb(), int(lib_.games().size()),
+                     up / 60, up % 60);
+    }
+}
+
+// ---- Systems layouts: Carousel, Shelf, Spotlight, Stripes ----
+
+static Color sys_color(const System& s) { return Color::hex(s.color); }
+static const Color kOnColour = Color::hex(0x0D0E1A);  // text drawn on a system's colour
+
+const App::SysStats& App::sys_stats(int system) {
+    int favs = lib_.favorite_count();
+    if (sys_stats_rev_ != activity_.revision() || sys_stats_lib_ != lib_.games().data() || sys_stats_favs_ != favs) {
+        sys_stats_.clear();
+        sys_stats_rev_ = activity_.revision();
+        sys_stats_lib_ = lib_.games().data();
+        sys_stats_favs_ = favs;
+        const auto& systems = Library::systems();
+        std::map<std::string, int> by_id;
+        for (int i = 0; i < int(systems.size()); ++i) by_id[systems[i].id] = i;
+        for (const Session& s : activity_.sessions()) {
+            auto it = by_id.find(s.system);
+            if (it != by_id.end()) sys_stats_[it->second].seconds += s.seconds;
+        }
+        for (int g : lib_.favorites()) ++sys_stats_[lib_.games()[g].system].favorites;
+        if (!lib_.scanning()) {
+            // Games played lately on each system: Spark's recent list first, then older play sessions.
+            auto add = [&](int g) {
+                auto& r = sys_stats_[lib_.games()[g].system].recent;
+                if (r.size() < 5 && std::find(r.begin(), r.end(), g) == r.end()) r.push_back(g);
+            };
+            for (int g : lib_.recent()) add(g);
+            std::map<std::string, int> by_path;
+            const auto& games = lib_.games();
+            for (int g = 0; g < int(games.size()); ++g) by_path[activity_.rel(games[g].path)] = g;
+            const auto& ss = activity_.sessions();
+            for (auto it = ss.rbegin(); it != ss.rend(); ++it) {
+                auto f = by_path.find(it->path);
+                if (f != by_path.end()) add(f->second);
+            }
+        }
+    }
+    return sys_stats_[system];
+}
+
+// Moves sys_pos_ smoothly towards the selection; returns it.
+double App::sys_slide(int n, bool wrap) {
+    double target = top().sel, now = since(started_);
+    double dt = std::min(0.1, std::max(0.0, now - sys_anim_t_));
+    sys_anim_t_ = now;
+    if (wrap && n > 1) {  // the short way round
+        while (target - sys_pos_ > n / 2.0) sys_pos_ += n;
+        while (sys_pos_ - target > n / 2.0) sys_pos_ -= n;
+    }
+    if (std::fabs(target - sys_pos_) > (wrap ? n : 1.5)) sys_pos_ = target;  // a big jump: no slide
+    sys_pos_ += (target - sys_pos_) * std::min(1.0, dt * 14);
+    if (std::fabs(target - sys_pos_) < 0.003) sys_pos_ = target;
+    else dirty_ = true;  // keep moving
+    return sys_pos_;
+}
+
+bool App::draw_console(const std::string& id, int cx, int cy, int max_w, int max_h, uint8_t alpha) {
+    int pw = 0, ph = 0;
+    SDL_Texture* t = consoles_.get(p_.renderer(), id, &pw, &ph);
+    if (!t || pw <= 0 || ph <= 0) return false;
+    double k = std::min(double(max_w) / pw, double(max_h) / ph);
+    SDL_Rect dst{0, 0, int(pw * k), int(ph * k)};
+    dst.x = cx - dst.w / 2;
+    dst.y = cy - dst.h / 2;
+    SDL_SetTextureAlphaMod(t, alpha);
+    SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
+    SDL_SetTextureAlphaMod(t, 255);
+    return true;
+}
+
+static std::string played_text(long long secs) {
+    return secs > 0 ? Activity::duration(secs) + " played" : "not played yet";
+}
+
+void App::draw_systems_carousel() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    const int n = int(v.items.size());
+    draw_header("Pick a console", hidden_note(plural(n, "system", "systems")));
+    if (n == 0) return;
+    double pos = sys_slide(n, true);
+    const System& s = systems[v.items[v.sel]];
+    g_->glow(320, 168, 300, 150, sys_color(s).with_alpha(110));
+    // The neighbours first, then the one in the middle on top.
+    for (int pass = 0; pass < 2; ++pass)
+        for (int k = -3; k <= 3; ++k) {
+            int i = ((int(std::lround(pos)) + k) % n + n) % n;
+            double off = std::lround(pos) + k - pos;
+            if (n < 3 && std::fabs(off) > 0.5 && k != 0) continue;
+            double a = std::min(1.0, std::fabs(off));
+            if ((a < 0.5) != (pass == 1) || std::fabs(off) > 1.6) continue;
+            int h = int(118 - 58 * a), w = int(280 - 150 * a);
+            draw_console(systems[v.items[i]].id, 320 + int(off * 250), 166, w, h, uint8_t(255 - 140 * a));
+        }
+    const SysStats& st = sys_stats(v.items[v.sel]);
+    g_->text(s.name, Font::Heavy, 26, 320, 226, theme::text, Align::Center, 560);
+    g_->text(plural(lib_.count_for(v.items[v.sel]), "game", "games") + "  \xC2\xB7  " + played_text(st.seconds), Font::Semi,
+             14, 320, 262, theme::text_dim, Align::Center);
+    if (n <= 24)
+        for (int i = 0; i < n; ++i) {
+            int x = 320 + (i * 2 - (n - 1)) * 7;
+            g_->round_rect(x - 3, 292, 6, 6, 3, i == v.sel ? theme::accent : theme::line);
+        }
+    if (st.recent.empty()) {
+        g_->text("Nothing played on this system yet.", Font::Body, 14, 320, 360, theme::text_faint, Align::Center);
+    } else {
+        g_->text("RECENTLY PLAYED", Font::Semi, 11, 40, 312, theme::text_faint);
+        for (int k = 0; k < int(st.recent.size()); ++k) {
+            const Game& gm = lib_.games()[st.recent[k]];
+            if (!art_->get(p_.renderer(), gm)) dirty_ = true;
+            draw_art(gm, 40 + k * 116, 330, 100, 100);
+        }
+    }
+    if (st.recent.empty()) draw_help({{"A", "Open"}, {"B", "Back"}});
+    else draw_help({{"A", "Open"}, {"Y", "Play last game"}, {"B", "Back"}});
+}
+
+void App::draw_systems_shelf() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    const int n = int(v.items.size());
+    draw_header("Pick a console", hidden_note(n ? plural(lib_.count_for(v.items[v.sel]), "game", "games") : ""));
+    const int gap = 12, cw = (592 - gap * (kSysCols - 1)) / kSysCols, ch = 110, top = 70, band = 30;
+    for (int r = 0; r < kSysRows; ++r)
+        for (int c = 0; c < kSysCols; ++c) {
+            int i = (v.top + r) * kSysCols + c;
+            if (i >= n) break;
+            const System& s = systems[v.items[i]];
+            bool sel = i == v.sel;
+            int x = 24 + c * (cw + gap), y = top + r * (ch + gap) - (sel ? 3 : 0);
+            Color col = sys_color(s);
+            g_->round_rect(x, y, cw, ch, 12, col);
+            g_->round_rect(x, y, cw, ch - band, 12, sel ? theme::panel_hi : theme::panel);
+            g_->rect(x, y + ch - band - 12, cw, 12, sel ? theme::panel_hi : theme::panel);
+            draw_console(s.id, x + cw / 2, y + (ch - band) / 2 + 2, cw - 24, ch - band - 18, sel ? 255 : 215);
+            std::string count = std::to_string(lib_.count_for(v.items[i]));
+            int cwid = g_->text_width(count, Font::Semi, 12);
+            int nmw = cw - 26 - cwid;
+            std::string nm = g_->text_width(s.name, Font::Heavy, 13) <= nmw ? s.name : s.short_name;
+            int ty = y + ch - band + (band - g_->line_height(Font::Heavy, 13)) / 2;
+            g_->text(nm, Font::Heavy, 13, x + 10, ty, kOnColour, Align::Left, nmw);
+            g_->text(count, Font::Semi, 12, x + cw - 10, ty + 1, kOnColour, Align::Right);
+            if (sel) g_->round_frame(x - 3, y - 3, cw + 6, ch + 6, 14, 3, theme::accent);
+        }
+    int rows = (n + kSysCols - 1) / kSysCols;
+    if (rows > kSysRows) {
+        int track = kSysRows * (ch + gap) - gap;
+        int h = std::max(24, track * kSysRows / rows);
+        int y = top + (track - h) * v.top / std::max(1, rows - kSysRows);
+        g_->round_rect(624, top, 4, track, 2, theme::line);
+        g_->round_rect(624, y, 4, h, 2, theme::text_faint);
+    }
+    draw_help({{"A", "Open"}, {"B", "Back"}});
+}
+
+void App::draw_systems_spotlight() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    const int n = int(v.items.size());
+    draw_header("Pick a console", hidden_note(plural(n, "system", "systems")));
+    if (n == 0) return;
+    const int rows = 11, rh = 32, ly = 66;
+    for (int r = 0; r < rows && v.top + r < n; ++r) {
+        int i = v.top + r;
+        const System& s = systems[v.items[i]];
+        int y = ly + r * rh;
+        bool sel = i == v.sel;
+        if (sel) {
+            g_->round_rect(18, y, 244, rh - 2, 9, theme::panel_hi);
+            g_->round_frame(18, y, 244, rh - 2, 9, 2, theme::accent);
+        }
+        g_->round_rect(30, y + 10, 10, 10, 3, sys_color(s));
+        int ty = y + (rh - 2 - g_->line_height(Font::Semi, 15)) / 2;
+        g_->text(s.name, Font::Semi, 15, 50, ty, sel ? theme::text : theme::text_dim, Align::Left, 160);
+        g_->text(std::to_string(lib_.count_for(v.items[i])), Font::Semi, 13, 250, ty + 1, theme::text_faint, Align::Right);
+    }
+    // The highlighted system, large.
+    const System& s = systems[v.items[v.sel]];
+    const SysStats& st = sys_stats(v.items[v.sel]);
+    const int px = 280, pw = 342, cx = px + pw / 2;
+    g_->round_rect(px, 66, pw, 366, 16, theme::panel);
+    g_->glow(cx, 140, 170, 90, sys_color(s).with_alpha(90));
+    draw_console(s.id, cx, 140, 280, 96);
+    g_->text(s.name, Font::Heavy, 22, cx, 196, theme::text, Align::Center, pw - 24);
+    const ConsoleInfo* info = console_info(s.id);
+    if (info) g_->text(info->maker_year, Font::Semi, 13, cx, 226, theme::text_dim, Align::Center);
+    struct Box { std::string v, k; };
+    std::string played = st.seconds > 0 ? Activity::duration(st.seconds) : "0";
+    Box boxes[3] = {{group_digits(lib_.count_for(v.items[v.sel])), "games"}, {played, "played"},
+                    {std::to_string(st.favorites), "favorites"}};
+    for (int k = 0; k < 3; ++k) {
+        int bx = px + 18 + k * 104;
+        g_->round_rect(bx, 252, 96, 50, 10, theme::panel_hi);
+        g_->text(boxes[k].v, Font::Heavy, 18, bx + 48, 258, k == 0 ? theme::accent : theme::text, Align::Center, 88);
+        g_->text(boxes[k].k, Font::Semi, 11, bx + 48, 283, theme::text_dim, Align::Center);
+    }
+    g_->text("LAST PLAYED", Font::Semi, 11, px + 18, 316, theme::text_faint);
+    if (st.recent.empty()) {
+        g_->text("Nothing played on this system yet.", Font::Body, 14, px + 18, 340, theme::text_dim);
+    } else {
+        const Game& gm = lib_.games()[st.recent[0]];
+        if (!art_->get(p_.renderer(), gm)) dirty_ = true;
+        draw_art(gm, px + 18, 334, 74, 86);
+        g_->text(gm.title, Font::Heavy, 16, px + 104, 350, theme::text, Align::Left, pw - 120);
+        std::string sub = Activity::when(activity_.last_for(gm.path), (long long)std::time(nullptr));
+        long long secs = activity_.seconds_for(gm.path);
+        if (secs > 0) sub += (sub.empty() ? "" : "  \xC2\xB7  ") + Activity::duration(secs) + " played";
+        g_->text(sub, Font::Body, 13, px + 104, 374, theme::text_dim, Align::Left, pw - 120);
+    }
+    if (n > rows) {
+        int track = rows * rh - 2;
+        int h = std::max(24, track * rows / n);
+        int y = ly + (track - h) * v.top / std::max(1, n - rows);
+        g_->round_rect(266, ly, 3, track, 2, theme::line);
+        g_->round_rect(266, y, 3, h, 2, theme::text_faint);
+    }
+    if (st.recent.empty()) draw_help({{"A", "Open"}, {"B", "Back"}});
+    else draw_help({{"A", "Open"}, {"Y", "Play last game"}, {"B", "Back"}});
+}
+
+void App::draw_systems_stripes() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    const int n = int(v.items.size());
+    draw_header("Pick a console", hidden_note(plural(n, "system", "systems")));
+    if (n == 0) return;
+    const int x0 = 24, total = 592, gap = 4, y0 = 66, h = 366;
+    int thin = n > 1 ? std::max(14, std::min(40, (total - 300 - (n - 1) * gap) / (n - 1))) : 0;
+    int wide = total - (n - 1) * (thin + gap);
+    double pos = sys_slide(n, false);
+    double x = x0;
+    for (int i = 0; i < n; ++i) {
+        double open = std::max(0.0, 1.0 - std::fabs(i - pos));
+        int w = int(std::lround(thin + (wide - thin) * open));
+        if (i == n - 1) w = x0 + total - int(std::lround(x));  // no gap at the end
+        const System& s = systems[v.items[i]];
+        Color col = sys_color(s);
+        int ix = int(std::lround(x));
+        if (w < 70) {
+            g_->round_rect(ix, y0, w, h, std::min(10, w / 2), col);
+            int lh = g_->line_height(Font::Heavy, 13);
+            if (w >= lh) g_->text_up(s.name, Font::Heavy, 13, ix + (w - lh) / 2, y0 + h - 12, kOnColour, h - 24);
+        } else {
+            SDL_Rect clip{ix, y0, w, h};
+            SDL_RenderSetClipRect(p_.renderer(), &clip);
+            g_->round_rect(ix, y0, w, h, 10, theme::panel);
+            g_->round_frame(ix, y0, w, h, 10, 3, col);
+            g_->rect(ix, y0, w, 8, col);
+            int cw = wide, cx = ix + w / 2;  // laid out at full width, centred: the edges are cut while it opens
+            g_->glow(cx, 160, 150, 90, col.with_alpha(uint8_t(80 * open)));
+            draw_console(s.id, cx, 160, cw - 70, 104);
+            g_->text(s.name, Font::Heavy, 22, cx, 220, theme::text, Align::Center, cw - 30);
+            const SysStats& st = sys_stats(v.items[i]);
+            g_->text(plural(lib_.count_for(v.items[i]), "game", "games") + "  \xC2\xB7  " + played_text(st.seconds),
+                     Font::Semi, 13, cx, 252, theme::text_dim, Align::Center, cw - 30);
+            int k = int(std::min<size_t>(3, st.recent.size()));
+            for (int j = 0; j < k; ++j) {
+                const Game& gm = lib_.games()[st.recent[j]];
+                if (!art_->get(p_.renderer(), gm)) dirty_ = true;
+                draw_art(gm, cx - k * 44 + j * 88 + 6, 286, 76, 120);
+            }
+            if (k == 0) g_->text("Nothing played yet.", Font::Body, 14, cx, 320, theme::text_faint, Align::Center);
+            SDL_RenderSetClipRect(p_.renderer(), nullptr);
+        }
+        x += w + gap;
+    }
+    const SysStats& st = sys_stats(v.items[v.sel]);
+    if (st.recent.empty()) draw_help({{"A", "Open"}, {"B", "Back"}});
+    else draw_help({{"A", "Open"}, {"Y", "Play last game"}, {"B", "Back"}});
 }
 
 void App::draw_list_covers() {
@@ -3274,6 +3920,7 @@ std::string App::saver_style_now() const {
 }
 
 void App::saver_start() {
+    std::fprintf(stderr, "spark: screensaver: started (%s)\n", saver_style_now().c_str());
     saver_on_ = true;
     saver_dark_ = false;
     saver_slide_ = 0;
@@ -3339,13 +3986,13 @@ void App::draw_saver() {
     if (st == "clock") draw_saver_clock();
     else if (saver_games_.empty()) {
         g_->spark_icon(kScreenW / 2, 210, 48, theme::accent);
-        g_->text("Press any button", Font::Semi, 13, kScreenW / 2, 452, theme::text_faint, Align::Center);
+        g_->text("Press any button to go back", Font::Semi, 13, kScreenW / 2, 452, theme::text_faint, Align::Center);
         draw_saver_radio(16, 14, 300);
         return;
     } else if (st == "wall") draw_saver_wall();
     else draw_saver_slideshow();
     if (st != "clock") draw_saver_radio(16, 14, 300);
-    g_->text(saver_shown_ >= 0 ? "A Play  \xC2\xB7  any other button wakes Spark" : "Press any button", Font::Semi, 13,
+    g_->text(saver_shown_ >= 0 ? "Press A to play this game, or any other button to go back" : "Press any button to go back", Font::Semi, 13,
              kScreenW / 2, 452, theme::text_faint, Align::Center);
 }
 
@@ -3688,8 +4335,9 @@ void App::draw_settings() {
     constexpr int kRowStep = 52, kRows = 6;
     if (v.system < 0) {  // the groups, each with a short summary
         draw_header("Settings", "");
+        const int gstep = kSetGroupCount > 6 ? 46 : kRowStep, gh = kSetGroupCount > 6 ? 40 : 44;
         for (int g = 0; g < kSetGroupCount; ++g) {
-            int y = kListTop + 4 + g * kRowStep;
+            int y = kListTop + 4 + g * gstep;
             bool sel = v.sel == g;
             std::string value;
             switch (g) {
@@ -3703,16 +4351,18 @@ void App::draw_settings() {
                     break;
                 case 2: value = settings_.hotkeys ? "Hotkeys on" : "Hotkeys off"; break;
                 case 3: value = !settings_.web ? "Upload page off" : web_->running() && !web_address_.empty() ? web_address_ : ""; break;
-                case 4: value = plural(int(lib_.games().size()), "game", "games"); break;
-                case 5: value = "Version " SPARK_VERSION; break;
+                case 4: value = plural(lib_.visible_count(), "game", "games"); break;
+                case 5: value = sources_summary(); break;
+                case 6: value = "Version " SPARK_VERSION; break;
             }
-            g_->round_rect(20, y, 600, 44, 12, sel ? theme::panel_hi : theme::panel);
-            if (sel) g_->round_frame(20, y, 600, 44, 12, 2, theme::accent);
-            int ty = y + (44 - g_->line_height(Font::Semi, 19)) / 2;
+            g_->round_rect(20, y, 600, gh, 12, sel ? theme::panel_hi : theme::panel);
+            if (sel) g_->round_frame(20, y, 600, gh, 12, 2, theme::accent);
+            int ty = y + (gh - g_->line_height(Font::Semi, 19)) / 2;
             g_->text(kSetGroups[g].name, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
             g_->text(value + "  \xE2\x80\xBA", Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right, 360);
         }
-        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, std::max(kListTop + 4 + kRows * kRowStep + 4, kListTop + 4 + kSetGroupCount * gstep + 4),
+                 theme::text_faint, Align::Left, 584);
         draw_help({{"A", "Open"}, {"B", "Back"}});
         return;
     }
@@ -3733,32 +4383,40 @@ void App::draw_settings() {
                 label = "When Spark starts";
                 for (auto& o : kStartOptions)
                     if (settings_.start_with == o[0]) value = o[1];
-                about = "Open Spark on the home screen, in a list, or straight into your last game.";
+                about = "Start on the home screen, in a list, or right back in your last game.";
                 break;
             case SetRow::Theme:
                 label = "Theme";
                 value = theme::all()[0].name;
                 for (auto& t : theme::all())
                     if (settings_.theme == t.id) value = t.name;
-                about = "Colours for every screen. Left and Right to try them.";
+                about = "The colors Spark uses. Press Left or Right to try each one.";
                 break;
             case SetRow::HomeLayout:
                 label = "Home layout";
                 value = settings_.home_layout == "hero" ? "Hero" : "Classic";
-                about = settings_.home_layout == "hero" ? "Your last game big over its colours, recent games and tiles below."
-                                                        : "Continue playing cards, then the tiles.";
+                about = settings_.home_layout == "hero" ? "Your last game shown big, with your recent games and the menu below."
+                                                        : "Your recent games as cards, with the menu below.";
                 break;
             case SetRow::ListView:
                 label = "Game lists";
                 value = settings_.list_view == "covers" ? "Covers" : "Names";
-                about = settings_.list_view == "covers" ? "Games as box art, five across."
-                                                        : "Games as names, with the picture beside them.";
+                about = settings_.list_view == "covers" ? "Your games as box art, five to a row."
+                                                        : "Your games as a list, with the box art beside it.";
                 break;
             case SetRow::SystemsView:
                 label = "Systems view";
-                value = settings_.systems_view == "list" ? "List" : "Icons";
-                about = settings_.systems_view == "list" ? "Systems as a plain list with game counts."
-                                                         : "Systems as console pictures.";
+                {
+                const std::string& sv = settings_.systems_view;
+                value = sv == "list" ? "List" : sv == "carousel" ? "Carousel" : sv == "shelf" ? "Shelf"
+                      : sv == "spotlight" ? "Spotlight" : sv == "stripes" ? "Stripes" : "Icons";
+                about = sv == "list"        ? "Your systems as a simple list, with how many games each has."
+                        : sv == "carousel"  ? "One console at a time, with the games you've played on it."
+                        : sv == "shelf"     ? "A shelf of cards, one for each console."
+                        : sv == "spotlight" ? "A list on the left, and the console you're on in detail."
+                        : sv == "stripes"   ? "A colored stripe for each console. The one you're on opens up."
+                                            : "A grid of console pictures.";
+            }
                 break;
             case SetRow::ArtStyle:
                 label = "Box art style";
@@ -3770,25 +4428,23 @@ void App::draw_settings() {
                 label = "Start Spark at boot";
                 value = boot_on ? "On" : "Off";
                 about = boot_on ? "To skip Spark once, press B while its logo shows."
-                                : "Off: the MiSTer starts in its own menu; Scripts > spark opens Spark.";
+                                : "The MiSTer opens its own menu. Open Spark from Scripts.";
                 break;
             case SetRow::BoxArt:
                 label = "Box art";
                 value = !settings_.box_art ? "Off" : settings_.art_guess ? "Best guess" : "On";
-                if (!settings_.box_art) about = "Off: lists show names only.";
+                if (!settings_.box_art) about = "Lists show names only, without pictures.";
                 else if (art_->guessing_now())
-                    about = "Trying close names for games without box art\xE2\x80\xA6 " + std::to_string(art_->guessed()) + " found so far.";
+                    about = "Looking for close matches for games without box art\xE2\x80\xA6 " + std::to_string(art_->guessed()) + " found so far.";
                 else if (art_->offline())
-                    about = "Can\xE2\x80\x99t reach the internet (error " + std::to_string(art_->last_error()) + "): box art downloads when it can.";
+                    about = "Can\xE2\x80\x99t reach the internet right now (error " + std::to_string(art_->last_error()) + "). Spark will keep trying.";
                 else if (art_->downloading())
-                    about = "Downloading box art\xE2\x80\xA6 " + std::to_string(art_->downloaded()) + " found, " +
-                            std::to_string(art_->missing()) + " not in the collection" +
-                            (art_->last_error() ? " (network error " + std::to_string(art_->last_error()) + ")" : "") + ".";
+                    about = "Working on box art: " + art_progress_text() + ".";
                 else if (settings_.art_guess)
-                    about = "Also the closest sure match when a name isn\xE2\x80\x99t exact" +
+                    about = "Also uses the closest match when a name isn\xE2\x80\x99t exact" +
                             std::string(art_->guessed() ? " (" + std::to_string(art_->guessed()) + " so far)" : "") +
                             ". Select on a game: pick one.";
-                else about = "From the libretro collection. In a game list, Select picks a picture.";
+                else about = art_sources_text();
                 break;
             case SetRow::ScreenScraper: {
                 label = "ScreenScraper";
@@ -3797,11 +4453,11 @@ void App::draw_settings() {
                 switch (ss.state()) {
                     case ScreenScraper::State::NotSetUp:
                         value = "Not set up";
-                        about = "More box art, with your own free account: sign in on the upload page.";
+                        about = "More box art with your own free account. Sign in on the upload page.";
                         break;
                     case ScreenScraper::State::NoDevKey:
                         value = "Not available";
-                        about = "This Spark has no ScreenScraper developer key yet.";
+                        about = "This version of Spark can\xE2\x80\x99t use ScreenScraper yet.";
                         break;
                     case ScreenScraper::State::Checking:
                         value = "Signing in\xE2\x80\xA6";
@@ -3818,11 +4474,11 @@ void App::draw_settings() {
                         break;
                     case ScreenScraper::State::Closed:
                         value = "Busy";
-                        about = "ScreenScraper is closed or too busy right now. Press A to try again later.";
+                        about = "ScreenScraper is closed or busy right now. Press A to try again.";
                         break;
                     case ScreenScraper::State::Quota:
                         value = "Limit reached";
-                        about = "No more ScreenScraper lookups today" + (d.empty() ? "." : " (" + d + ").");
+                        about = "You\xE2\x80\x99ve used today\xE2\x80\x99s ScreenScraper lookups" + (d.empty() ? "." : " (" + d + ").");
                         break;
                     case ScreenScraper::State::NetError:
                         value = "Can\xE2\x80\x99t connect";
@@ -3834,10 +4490,10 @@ void App::draw_settings() {
             case SetRow::Upload:
                 label = "Upload page";
                 value = !settings_.web ? "Off" : web_->running() && !web_address_.empty() ? "PIN " + web_->pin() : "On";
-                if (!settings_.web) about = "Off: turn on to add games from a phone or PC.";
+                if (!settings_.web) about = "Turn it on to add games from your phone or computer.";
                 else if (!web_->running()) about = "Couldn\xE2\x80\x99t start the upload page.";
-                else if (web_address_.empty()) about = "No network: connect the MiSTer to Wi-Fi or a cable.";
-                else about = "On a phone or PC, open " + web_address_.substr(7) + " \xC2\xB7 PIN " + web_->pin();
+                else if (web_address_.empty()) about = "The MiSTer isn\xE2\x80\x99t online. Connect it to Wi-Fi or a network cable.";
+                else about = "On your phone or computer, open " + web_address_.substr(7) + " \xC2\xB7 PIN " + web_->pin();
                 break;
             case SetRow::Controller:
                 label = "Controller setup";
@@ -3846,28 +4502,46 @@ void App::draw_settings() {
                 break;
             case SetRow::ResetPads:
                 label = "Reset controllers";
-                about = "Forget the layouts made in Controller setup. Or hold Select + Start for 3 seconds.";
+                about = "Back to normal buttons for every controller. Or hold Select + Start.";
                 break;
             case SetRow::Hotkeys:
                 label = "Hotkeys in games";
                 value = settings_.hotkeys ? "On" : "Off";
-                about = settings_.hotkeys ? "Select + R1 saves a state, Select + L1 loads it. A: see and change them."
-                                          : "Off: no button combos in games.";
+                about = settings_.hotkeys ? "Select + R1 saves your place, Select + L1 loads it. Press A to change them."
+                                          : "No button shortcuts in games.";
                 break;
             case SetRow::Rescan:
                 label = "Rescan games";
-                about = "Look for new or removed games now.";
+                about = "Check the SD card for games you've added or removed.";
                 break;
+            case SetRow::HideSystems: {
+                label = "Hide systems";
+                int n = 0;
+                for (int i = 0; i < int(Library::systems().size()); ++i) n += lib_.hidden(i) && lib_.count_all(i) > 0;
+                value = n ? std::to_string(n) + " hidden" : "None hidden";
+                about = n ? "Hidden systems stay on the SD card. Press A to change which ones show."
+                          : "Press A to choose systems you don't want to see in Spark.";
+                break;
+            }
             case SetRow::Screensaver:
                 label = "Screensaver";
                 value = settings_.screensaver_min ? "After " + std::to_string(settings_.screensaver_min) + " min" : "Off";
-                about = settings_.screensaver_min ? "Your box art, big, when no button is pressed for a while."
-                                                  : "Off: the screen stays as it is.";
+                about = settings_.screensaver_min ? "Shows your box art when you haven't pressed anything for a while."
+                                                  : "The screen stays as it is.";
                 break;
             case SetRow::ArtRefresh:
                 label = "Find missing box art";
-                if (art_->downloading()) value = "Working\xE2\x80\xA6";
-                about = "A: look again for every game without box art, including ones not found before.";
+                if (art_->downloading()) {
+                    int done = 0, total = 0, left = -1;
+                    art_->progress(&done, &total, &left);
+                    value = total > 0 ? std::to_string(100 * done / total) + "%" : "Working\xE2\x80\xA6";
+                    about = "Working: " + art_progress_text() + ".";
+                } else {
+                    art_sources_text();  // counts what has box art
+                    about = art_total_ ? group_digits(art_have_) + " of " + group_digits(art_total_) + " games have box art (" +
+                                             std::to_string(100 * art_have_ / art_total_) + "%). Press A to look for the rest."
+                                       : "Press A to look again for every game that has no box art.";
+                }
                 break;
             case SetRow::SaverStyle: {
                 label = "Screensaver style";
@@ -3875,7 +4549,7 @@ void App::draw_settings() {
                 value = st == "wall" ? "Cover wall" : st == "clock" ? "Clock" : st == "mix" ? "Mix" : "Slideshow";
                 about = st == "wall"    ? "Your covers in slowly scrolling columns, one lit at a time."
                         : st == "clock" ? "The time and date, with the game you played last."
-                        : st == "mix"   ? "Slideshow, cover wall and clock, each for two minutes."
+                        : st == "mix"   ? "Takes turns: slideshow, cover wall and clock, two minutes each."
                                         : "One game at a time, slowly drifting closer.";
                 about += " A plays the game shown.";
                 break;
@@ -3888,21 +4562,28 @@ void App::draw_settings() {
                     for (const System& s : Library::systems())
                         if (s.id == sg) value = s.name;
                 if (value.empty()) value = "Mixed";
-                about = "Whose box art it shows. Mixed: recent and favorites first.";
+                about = "Which games it shows. Mixed starts with your recent and favorites.";
                 break;
             }
+            case SetRow::DetailedLog:
+                label = "Detailed log";
+                value = settings_.detailed_log ? "On" : "Off";
+                about = settings_.detailed_log
+                            ? "The log also notes every button you press. Useful when one isn't working."
+                            : "Spark keeps a short log. Read it on the upload page, under Network.";
+                break;
             case SetRow::RadioInGames:
                 label = "Radio during games";
                 value = settings_.radio_in_games ? "On" : "Off";
                 about = settings_.radio_in_games ? "The radio keeps playing over the game\xE2\x80\x99s own sound."
-                                                 : "Off: the radio stops while a game runs, and comes back after.";
+                                                 : "The radio pauses while you play and comes back when you're done.";
                 break;
             case SetRow::Discord:
                 label = "Discord status";
                 value = settings_.discord ? "On" : "Off";
                 about = settings_.discord
-                            ? "Run Spark Discord on your PC (from Spark\xE2\x80\x99s GitHub page) to show your game."
-                            : "Off. On: your PC\xE2\x80\x99s Discord shows the game you\xE2\x80\x99re playing.";
+                            ? "Needs the Spark Discord helper on your PC, from Spark\xE2\x80\x99s GitHub page."
+                            : "Turn it on to show what you\xE2\x80\x99re playing on Discord.";
                 break;
             case SetRow::TheGamesDB: {
                 label = "Details from TheGamesDB";
@@ -3914,23 +4595,57 @@ void App::draw_settings() {
                 value = settings_.tgdb ? "On" : "Off";
                 std::string why = tgdb_->problem();
                 int left = tgdb_->remaining();
-                if (!settings_.tgdb) about = "Off: TheGamesDB isn\xE2\x80\x99t asked about any games.";
+                if (!settings_.tgdb) about = "Spark won\xE2\x80\x99t ask TheGamesDB about your games.";
                 else if (!why.empty()) about = why;
                 else if (left >= 0) about = std::string(tgdb_->own_key() ? "Your key" : "Spark\xE2\x80\x99s shared key") + ": " +
                                             group_digits(left) + " lookups left this month. Your own: upload page.";
-                else about = tgdb_->own_key() ? "With your own key. Looked up when you open a game."
-                                               : "Looked up when you open a game. Add your own key on the upload page.";
+                else about = tgdb_->own_key() ? "Using your own key. A game is looked up when you open its details."
+                                               : "A game is looked up when you open its details. Add your key online.";
                 break;
             }
+            case SetRow::SrcArtLibretro:
+                label = "Box art from libretro";
+                value = settings_.art_libretro ? "On" : "Off";
+                about = settings_.art_libretro ? "Free covers from the libretro collection. Spark tries it first."
+                        : settings_.art_ss ? "Off. Spark swaps libretro\xE2\x80\x99s covers for ScreenScraper\xE2\x80\x99s as it goes."
+                                           : "Off. Covers you already have stay.";
+                break;
+            case SetRow::SrcArtSS:
+                label = "Box art from ScreenScraper";
+                value = settings_.art_ss ? "On" : "Off";
+                about = !settings_.art_ss ? "Off. ScreenScraper isn\xE2\x80\x99t asked about your games."
+                        : art_->screenscraper().state() == ScreenScraper::State::NotSetUp
+                            ? "Sign in on the upload page, under Accounts, to use it."
+                            : "Covers, and real cartridge and disc pictures, with your account.";
+                break;
+            case SetRow::SrcGuess:
+                label = "Best guesses";
+                value = !settings_.art_libretro ? "Off" : settings_.art_guess ? "On" : "Off";
+                about = !settings_.art_libretro ? "Best guesses come from libretro, which is off."
+                        : settings_.art_guess ? "When a name isn\xE2\x80\x99t exact, Spark uses libretro\xE2\x80\x99s closest match."
+                                              : "Only covers whose names match exactly.";
+                break;
+            case SetRow::SrcMetaLibretro:
+                label = "Details from libretro";
+                value = settings_.meta_libretro ? "On" : "Off";
+                about = settings_.meta_libretro ? "Year, genre, developer and players from libretro\xE2\x80\x99s free list."
+                                                : "Off. libretro\xE2\x80\x99s details aren\xE2\x80\x99t shown.";
+                break;
+            case SetRow::SrcGamelist:
+                label = "Your Skraper lists";
+                value = settings_.meta_gamelist ? "On" : "Off";
+                about = settings_.meta_gamelist ? "Details from gamelist.xml files you add. They win over the rest."
+                                                : "Off. Your gamelist.xml files are ignored.";
+                break;
             case SetRow::Wiki:
                 label = "Descriptions from Wikipedia";
                 value = settings_.wiki ? "On" : "Off";
-                about = settings_.wiki ? "Games without a description get Wikipedia\xE2\x80\x99s, when you open their details."
-                                       : "Off: only descriptions from your gamelist.xml files.";
+                about = settings_.wiki ? "Games without a description get one from Wikipedia when you open them."
+                                       : "Only descriptions from your Skraper lists are used.";
                 break;
             case SetRow::Details: {
                 label = "Refresh game details";
-                int total = int(lib_.games().size());
+                int total = lib_.visible_count();
                 value = group_digits(details_have_) + " of " + group_digits(total);
                 std::string now = meta_->downloading();
                 for (const System& s : Library::systems())
@@ -3940,7 +4655,7 @@ void App::draw_settings() {
                 else if (meta_->failed() > 0)
                     about = "Couldn\xE2\x80\x99t download details for " + plural(meta_->failed(), "system", "systems") +
                             ". Is the MiSTer online? A: try again.";
-                else about = "Games with a year, genre or description. A: download them all again.";
+                else about = "Games with details. Press A to download them all again.";
                 break;
             }
             case SetRow::Updates: {
@@ -3953,7 +4668,7 @@ void App::draw_settings() {
                         break;
                     case Updater::State::Checking:
                         value = "Checking\xE2\x80\xA6";
-                        about = "Asking GitHub for the newest version.";
+                        about = "Looking for a newer version of Spark.";
                         break;
                     case Updater::State::UpToDate:
                         value = "Up to date";
@@ -3965,7 +4680,7 @@ void App::draw_settings() {
                         break;
                     case Updater::State::Installing:
                         value = "Installing " + std::to_string(updater_->done()) + "/" + std::to_string(updater_->total());
-                        about = "Downloading and checking each file. Spark keeps the old version if anything fails.";
+                        about = "Downloading and checking each file. If anything fails, nothing changes.";
                         break;
                     case Updater::State::Installed:
                         value = "Restart to finish";
@@ -3981,15 +4696,15 @@ void App::draw_settings() {
             case SetRow::UpdateAll:
                 label = "Update with update_all";
                 value = Updater::update_all_enabled(p_.root) ? "On" : "Off";
-                about = "On: running update_all also installs new versions of Spark.";
+                about = "update_all keeps Spark up to date along with everything else.";
                 break;
             case SetRow::Uninstall:
                 label = "Uninstall Spark";
-                about = "Remove Spark from the SD card. Your games stay.";
+                about = "Remove Spark from the SD card. Your games stay where they are.";
                 break;
             case SetRow::Exit:
                 label = "Exit to MiSTer menu";
-                about = "Close Spark until the next boot, or Scripts > spark.";
+                about = "Close Spark. It comes back next time the MiSTer starts, or from Scripts.";
                 break;
             case SetRow::About:
                 label = "About Spark";
@@ -4181,6 +4896,97 @@ void App::draw_activity() {
     draw_help({{"B", "Back"}});
     if (!art_status_shown())
         g_->text("More on the upload page", Font::Body, 15, kScreenW - 24, kHelpY + 11, theme::text_faint, Align::Right);
+}
+
+// ---------------------------------------------------------------------------
+// Hide systems: a checklist. Hidden systems leave every list, search, the
+// screensaver and the downloads; their games stay on the SD card.
+
+std::string App::hidden_note(const std::string& right) const {
+    int n = 0;
+    for (int i = 0; i < int(Library::systems().size()); ++i) n += lib_.hidden(i) && lib_.count_all(i) > 0;
+    if (!n) return right;
+    return right + (right.empty() ? "" : " \xC2\xB7 ") + std::to_string(n) + " hidden";
+}
+
+void App::open_hide_systems() {
+    View v{Screen::HideSystems};
+    for (int i = 0; i < int(Library::systems().size()); ++i)
+        if (lib_.count_all(i) > 0) v.items.push_back(i);
+    if (v.items.empty()) {
+        show_message("No games yet", "Once Spark finds games on the SD card, you can choose which systems to show here.");
+        return;
+    }
+    push(v);
+}
+
+void App::handle_hide_systems(Button b) {
+    View& v = top();
+    const int n = int(v.items.size()), rows = 8;
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up: v.sel = (v.sel + n - 1) % n; break;
+        case Button::Down: v.sel = (v.sel + 1) % n; break;
+        case Button::L: v.sel = std::max(0, v.sel - rows); break;
+        case Button::R: v.sel = std::min(n - 1, v.sel + rows); break;
+        case Button::A: {
+            const std::string& id = Library::systems()[v.items[v.sel]].id;
+            auto& h = settings_.hidden_systems;
+            auto it = std::find(h.begin(), h.end(), id);
+            bool hide = it == h.end();
+            if (hide) h.push_back(id);
+            else h.erase(it);
+            settings_.save(p_.spark_dir());
+            lib_.set_hidden(h);
+            std::fprintf(stderr, "spark: %s %s\n", hide ? "hiding" : "showing", id.c_str());
+            art_src_text_.clear();
+            info_lines_game_ = -1;
+            count_details();
+            saver_games_.clear();
+            start_art_downloads();
+            break;
+        }
+        default: return;
+    }
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + rows) v.top = v.sel - rows + 1;
+}
+
+void App::draw_hide_systems() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    int hidden = 0;
+    for (int i : v.items) hidden += lib_.hidden(i);
+    draw_header("Hide systems", hidden ? std::to_string(hidden) + " hidden" : "All shown");
+    g_->text("Hidden systems stay on the SD card. Spark just leaves them out.", Font::Body, 14, 28, 70,
+             theme::text_dim);
+    const int rows = 8, h = 38, gap = 4, top = 96, x = 24, w = 592;
+    for (int r = 0; r < rows; ++r) {
+        int k = v.top + r;
+        if (k >= int(v.items.size())) break;
+        int si = v.items[k];
+        const System& s = systems[si];
+        bool sel = k == v.sel, hid = lib_.hidden(si);
+        int y = top + r * (h + gap);
+        g_->round_rect(x, y, w, h, 10, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, h, 10, 2, theme::accent);
+        g_->round_rect(x + 14, y + 13, 12, 12, 6, hid ? theme::line : sys_color(s));
+        g_->text(s.name, Font::Semi, 16, x + 38, y + 9, hid ? theme::text_dim : theme::text);
+        std::string cnt = plural(lib_.count_all(si), "game", "games");
+        const char* pill = hid ? "Hidden" : "Shown";
+        int pw = g_->text_width(pill, Font::Semi, 12) + 24;
+        g_->round_rect(x + w - 14 - pw, y + 8, pw, 22, 11, hid ? theme::line : theme::accent);
+        g_->text(pill, Font::Semi, 12, x + w - 14 - pw / 2, y + 11, hid ? theme::text_dim : Color::hex(0x0D0E1A),
+                 Align::Center);
+        g_->text(cnt, Font::Body, 14, x + w - 28 - pw, y + 10, theme::text_dim, Align::Right);
+    }
+    if (int(v.items.size()) > rows) {
+        int track = rows * (h + gap) - gap;
+        int bar = std::max(24, track * rows / int(v.items.size()));
+        int pos = (track - bar) * v.top / std::max(1, int(v.items.size()) - rows);
+        g_->round_rect(x + w + 6, top + pos, 4, bar, 2, theme::line);
+    }
+    draw_help({{"A", lib_.hidden(v.items[v.sel]) ? "Show" : "Hide"}, {"B", "Back"}});
 }
 
 }  // namespace spark
