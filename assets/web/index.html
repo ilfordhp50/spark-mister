@@ -289,7 +289,7 @@
 
   <section id="pin-box" class="pin hidden">
     <h2>Enter the PIN</h2>
-    <p class="sub">Spark shows it on the TV, in Settings &rsaquo; Upload page.</p>
+    <p class="sub">You’ll find it on the TV, in Settings &rsaquo; Network &rsaquo; Upload page.</p>
     <input id="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="8">
     <button id="pin-go">Continue</button>
     <div class="msg missing" id="pin-msg"></div>
@@ -974,7 +974,7 @@ function artNow(g) {
 
 function artSearch() {
   const g = artGame, q = $("art-q").value.trim();
-  $("art-msg").textContent = q ? "Searching…" : "Looking for names like this game… (the first time for a system takes a few seconds)";
+  $("art-msg").textContent = q ? "Searching…" : "Looking for similar names… The first time for each system takes a few seconds.";
   $("art-msg").className = "msg";
   $("art-picks").innerHTML = "";
   api("/api/art/suggest?path=" + encodeURIComponent(g.p) + "&q=" + encodeURIComponent(q)).then((j) => {
@@ -1012,7 +1012,7 @@ function artPick(name) {
   $("art-msg").textContent = "Downloading it to the MiSTer…";
   $("art-msg").className = "msg";
   api("/api/art/pick", {method: "POST", body: JSON.stringify({path: g.p, name})})
-    .then(() => { artChanged(g, "Done: the TV shows this picture now."); $("art-clear").classList.remove("hidden"); })
+    .then(() => { artChanged(g, "Done! The TV shows this picture now."); $("art-clear").classList.remove("hidden"); })
     .catch((e) => { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; });
 }
 
@@ -1032,7 +1032,7 @@ $("art-q").addEventListener("keydown", (e) => { if (e.key === "Enter") artSearch
 $("art-clear").onclick = () => {
   const g = artGame;
   api("/api/art/clear", {method: "POST", body: JSON.stringify({path: g.p})})
-    .then(() => { artChanged(g, "Removed. Spark won't look for one again unless you pick one."); $("art-clear").classList.add("hidden"); })
+    .then(() => { artChanged(g, "Removed. Spark won't look for another one unless you pick it."); $("art-clear").classList.add("hidden"); })
     .catch((e) => { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; });
 };
 // Your own picture: made into a PNG no bigger than 512 pixels here, then sent.
@@ -1052,7 +1052,7 @@ $("art-file").onchange = () => {
     URL.revokeObjectURL(url);
     c.toBlob((blob) => {
       api("/api/art/upload?path=" + encodeURIComponent(g.p), {method: "POST", body: blob, headers: {"Content-Type": "image/png"}})
-        .then(() => { artChanged(g, "Done: the TV shows your picture now."); $("art-clear").classList.remove("hidden"); })
+        .then(() => { artChanged(g, "Done! The TV shows your picture now."); $("art-clear").classList.remove("hidden"); })
         .catch((e) => { $("art-msg").textContent = e.message; $("art-msg").className = "msg missing"; });
     }, "image/png");
   };
@@ -1297,13 +1297,13 @@ $("r-add").onclick = () => {
   const name = $("r-name").value.trim(), url = $("r-url").value.trim(), about = $("r-about").value.trim();
   const msg = $("r-msg");
   if (!name) { msg.textContent = "Give the station a name."; msg.className = "msg missing"; return; }
-  if (!/^https?:\/\//.test(url)) { msg.textContent = "The address starts with http:// or https://"; msg.className = "msg missing"; return; }
+  if (!/^https?:\/\//.test(url)) { msg.textContent = "The address should start with http:// or https://"; msg.className = "msg missing"; return; }
   msg.textContent = "Adding…";
   msg.className = "msg";
   api("/api/radio", {method: "POST", body: JSON.stringify({action: "add", name, url, about})})
     .then(() => {
       $("r-name").value = $("r-url").value = $("r-about").value = "";
-      msg.textContent = "Added. It's in Spark's Radio list now.";
+      msg.textContent = "Added! It's in Spark's radio list now.";
       msg.className = "msg have";
       loadRadio();
     })
