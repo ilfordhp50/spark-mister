@@ -122,32 +122,6 @@ games from `/media/fat/_Arcade/*.mra`.
 
 Step-by-step checks: [docs/testing-stage1.md](docs/testing-stage1.md).
 
-## Build
-
-On a PC, for development (Ubuntu: `sudo apt install cmake g++ libsdl2-dev libsdl2-ttf-dev`):
-
-```bash
-cmake -S . -B build/desktop && cmake --build build/desktop -j
-tools/make-fake-sd.sh /tmp/fakesd
-build/desktop/spark --root /tmp/fakesd
-```
-
-Keys: arrows, Enter = A, Esc = B, Page Up/Down = L/R.
-
-For the MiSTer (Ubuntu: `sudo apt install g++-arm-linux-gnueabihf`):
-
-```bash
-cmake -S . -B build/mister -DSPARK_PLATFORM=mister -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
-cmake --build build/mister -j
-tools/package.sh build/mister out/
-```
-
-That downloads and builds SDL2 and SDL2_ttf as static libraries, and gives one
-self-contained ARM binary. GitHub Actions does the same on every push and
-attaches the zip to releases (push a `v*` tag).
-
-Screenshots without a screen: `spark --headless --root DIR --keys "a,down,shot:list.bmp"`.
-
 ## Discord status
 
 Spark can show what you're playing in your Discord status, like
