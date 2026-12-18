@@ -65,6 +65,12 @@ void Settings::load(const std::string& spark_dir) {
             if (v == "slideshow" || v == "wall" || v == "clock" || v == "mix") saver_style = v;
         } else if (k == "saver_games") {
             if (!v.empty()) saver_games = v;
+        } else if (k == "hidden_systems") {
+            hidden_systems.clear();
+            std::stringstream ss(v);
+            std::string id;
+            while (std::getline(ss, id, ','))
+                if (!id.empty()) hidden_systems.push_back(id);
         } else if (k == "wiki") {
             wiki = v != "off";
         } else if (k == "tgdb") {
@@ -118,6 +124,11 @@ void Settings::save(const std::string& spark_dir) const {
       << "screensaver=" << screensaver_min << "\n"
       << "saver_style=" << saver_style << "\n"
       << "saver_games=" << saver_games << "\n"
+      << "hidden_systems=" << [this] {
+             std::string j;
+             for (const auto& id : hidden_systems) j += (j.empty() ? "" : ",") + id;
+             return j;
+         }() << "\n"
       << "systems_view=" << systems_view << "\n"
       << "home_layout=" << home_layout << "\n"
       << "list_view=" << list_view << "\n"
