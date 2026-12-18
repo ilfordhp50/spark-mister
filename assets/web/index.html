@@ -76,6 +76,13 @@
   li.st .fav.on { color: var(--accent); }
   li.st button.p { padding: 6px 12px; font-size: 14px; }
   li.st button.p:not(.on) { background: var(--panel-hi); color: var(--text); }
+  .sw { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .sw:first-of-type { border-top: 0; }
+  .sw div { flex: 1; min-width: 0; }
+  .sw small { display: block; color: var(--dim); }
+  .sw button { flex: none; min-width: 64px; padding: 6px 12px; font-size: 14px; }
+  .sw button.off { background: var(--panel-hi); color: var(--dim); }
+  .sw button:disabled { opacity: .45; cursor: default; }
   .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--panel-hi); color: var(--dim); }
   @media (max-width: 860px) {
     nav#nav { display: none; }
@@ -480,6 +487,20 @@
     </div>
 
     <section data-tab="art">
+      <h2>Sources</h2>
+      <p class="sub">Choose where box art and game details come from. These are the same switches as Settings › Sources
+        on the TV.</p>
+      <div id="src-list"></div>
+    </section>
+
+    <section data-tab="art">
+      <h2>Hide systems</h2>
+      <p class="sub">Hidden systems stay on the SD card. Spark just leaves them out of its lists and stops downloading
+        pictures for them.</p>
+      <div id="hide-list"></div>
+    </section>
+
+    <section data-tab="art">
       <h2>Game details</h2>
       <p class="sub">Year, genre, developer, publisher and players come from libretro's free game database on
         their own. For descriptions too, make a <b>gamelist.xml</b> with Skraper on your PC (EmulationStation
@@ -583,6 +604,41 @@ function api(path, opts = {}) {
     if (!r.ok || j.ok === false) throw new Error(j.error || ("Error " + r.status));
     return j;
   });
+}
+
+// Sources and Hide systems: the TV's own switches.
+function swRow(label, about, on, can, click) {
+  const d = document.createElement("div");
+  d.className = "sw";
+  const t = document.createElement("div");
+  const b = document.createElement("b");
+  b.textContent = label;
+  t.appendChild(b);
+  if (about) { const m = document.createElement("small"); m.textContent = about; t.appendChild(m); }
+  const k = document.createElement("button");
+  k.textContent = on ? "On" : "Off";
+  k.className = on ? "" : "off";
+  k.disabled = !can;
+  k.onclick = () => { k.disabled = true; click(!on).catch((e) => alert(e.message)).finally(() => setTimeout(loadPrefs, 400)); };
+  d.append(t, k);
+  return d;
+}
+async function loadPrefs() {
+  let j;
+  try { j = await api("/api/prefs"); } catch (e) { return; }
+  const src = $("src-list"), hide = $("hide-list");
+  src.textContent = "";
+  for (const s of j.sources || [])
+    src.appendChild(swRow(s.label, s.about, s.on, s.can, (on) =>
+      api("/api/prefs", {method: "POST", body: JSON.stringify({source: s.key, on})})));
+  hide.textContent = "";
+  for (const y of j.systems || []) {
+    const r = swRow(y.name, y.games.toLocaleString() + (y.games === 1 ? " game" : " games"), !y.hidden, true, (shown) =>
+      api("/api/prefs", {method: "POST", body: JSON.stringify({system: y.id, hidden: !shown})}));
+    r.querySelector("button").textContent = y.hidden ? "Hidden" : "Shown";
+    hide.appendChild(r);
+  }
+  if (!(j.systems || []).length) hide.textContent = "No systems with games yet.";
 }
 
 function showPin(msg) {
@@ -1256,6 +1312,7 @@ function go(t) {
   const on = document.querySelector("#tabs a.on");
   if (on) on.scrollIntoView({block: "nearest", inline: "nearest"});
   if (t === "art" || t === "home") loadNoArt().then(showArtCount);
+  if (t === "art") loadPrefs();
   if (t === "network") loadLog();
   window.scrollTo(0, 0);
   setTimeout(netTick, 0);

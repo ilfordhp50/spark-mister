@@ -744,6 +744,15 @@ void WebServer::serve(int fd) {
         handle_art_missing(fd);
         return;
     }
+    if (r.method == "GET" && r.path == "/api/prefs") {
+        std::string out;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            out = prefs_;
+        }
+        reply(fd, 200, out);
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/radio") {
         std::string out = "{\"ok\":true,\"stations\":[";
         bool first = true;
@@ -849,6 +858,7 @@ void WebServer::serve(int fd) {
     else if (r.method == "POST" && r.path == "/api/screenscraper") handle_account(fd, body);
     else if (r.method == "POST" && r.path == "/api/thegamesdb") handle_tgdb_key(fd, body);
     else if (r.method == "POST" && r.path == "/api/radio") handle_radio(fd, body);
+    else if (r.method == "POST" && r.path == "/api/prefs") handle_prefs(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
@@ -1192,6 +1202,36 @@ void WebServer::handle_tgdb_key(int fd, const std::string& body) {
 // ---- radio stations ---------------------------------------------------------
 
 // {"action":"add","name":..,"url":..,"about":..} or {"action":"remove","url":..}
+// {"source": key, "on": bool} or {"system": id, "hidden": bool}.
+void WebServer::handle_prefs(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    PrefCmd c;
+    if (!j["source"].text().empty()) {
+        c.key = j["source"].text();
+        c.on = j["on"].text() == "true";
+    } else if (!j["system"].text().empty()) {
+        c.key = j["system"].text();
+        c.is_system = true;
+        c.on = j["hidden"].text() == "true";
+    } else {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    if (c.key.size() > 40) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (pref_cmds_.size() < 64) pref_cmds_.push_back(c);
+    }
+    reply(fd, 200, "{\"ok\":true}");
+}
+
 void WebServer::handle_radio(int fd, const std::string& body) {
     Json j;
     if (!Json::parse(body, j)) {
