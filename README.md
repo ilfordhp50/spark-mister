@@ -4,88 +4,110 @@ A colorful, controller-friendly, games-first front end for
 [MiSTer FPGA](https://github.com/MiSTer-devel). Turn it on, press A, and you're
 back in your last game.
 
-Spark runs on top of an **unmodified** MiSTer install: it's one small program
-in `/media/fat/spark/` that draws its own 480p screen and asks MiSTer to load
-games. The MiSTer's own menu (F12) is still there in every game.
+Spark runs on top of an **unmodified** MiSTer install: one small program in
+`/media/fat/spark/` that draws its own 480p screen and asks MiSTer to load
+games. MiSTer's own menu (F12) is still there in every game.
 
-> Stage 1 (tested on a MiSTer): home screen, Continue playing, game lists per
-> system, launching, coming back after a game, safe mode.
-> Stage 2 (tested on a MiSTer): favorites, settings and startup options,
-> controller setup, themes and box art.
-> Stage 3 (in testing): the upload page (add and remove games, BIOS files,
-> saves download, network activity), updates, play-time activity, box art
-> with cartridges, game details, search, letter jumps and the screensaver.
+> Stages 1 and 2 are tested on a MiSTer. Stage 3 is in testing.
 > See [SPARK.md](SPARK.md) for the plan.
+
+## Features
+
+- **Straight back to your games:** Continue playing on Home, Favorites, All
+  games, a page per system, search (Start) and jumping by letter (L2/R2).
+- **Box art and details:** covers with the region flag and the real cartridge
+  or disc, plus year, genre, players and a description. You choose where they
+  come from (libretro, ScreenScraper, TheGamesDB, Wikipedia or your Skraper
+  lists), and Spark shows the source and how far along it is.
+- **Make it yours:** five themes, two Home layouts, game lists as names or
+  covers, six ways to show your systems, and hiding the systems you don't use.
+- **Screensaver:** slideshow, cover wall or clock. Press A to play the game it's
+  showing.
+- **Apps:** internet radio while you browse (1Retro cloud saves are coming).
+- **Activity:** play time this week and all time, most played games and time
+  per system.
+- **Controllers:** set up any pad on screen, plus in-game hotkeys to save and
+  load your place.
+- **Upload page:** add or remove games, BIOS files and box art, download saves,
+  and control the radio from a phone or computer.
+- **Discord status:** shows the game you're playing, or the station you're
+  listening to.
+- **Updates** from Settings or update_all, and a safe mode that always gets you
+  back to MiSTer's menu (hold B at the logo).
 
 ## Screenshots
 
-These are Spark's real 640×480 screens, drawn by the program itself from a
-pretend SD card. On the MiSTer they're scaled up and shown in 4:3.
+Spark's real 640×480 screens, drawn by the program from a pretend SD card. The
+covers are stand-ins made for the screenshots, so no real box art is copied
+here; play history and game details are made up too.
 
-The covers in them are stand-ins made for the screenshots (a title on the
-system's colour), so no real box art is copied here. On a MiSTer, Spark
-downloads the real covers and draws them the same way: the box, a flag for
-the game's region, and the system's cartridge or disc. Play history and
-game details are made up too.
-
-| Home | All games |
+| Home | Home, Hero layout |
 | --- | --- |
-| ![Home screen: Continue playing with box art, play time and when, then six tiles: All games, Systems, Activity, Favorites, Settings, Radio; the radio playing in the bottom bar](docs/screenshots/home.png) | ![All games, with a system badge on each game, the selected game's box art with its cartridge, and an A–Z strip](docs/screenshots/all-games.png) |
-| **Systems** | **One system** |
-| ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
-| **Game details** (Y on a game) | **Game details without a description** |
-| ![Super Metroid's details: box art, genre, developer, play time and a description that scrolls](docs/screenshots/details.png) | ![Advance Wars: a large picture with the year, genre, developer, publisher, players and play time beside it](docs/screenshots/details-tall.png) |
+| ![Home: Continue playing with box art, play time and when, then six buttons: All games, Systems, Activity, Favorites, Settings and Apps](docs/screenshots/home.png) | ![Hero Home: the last game played large with Play and Details, a row of recent games and the buttons underneath](docs/screenshots/home-hero.png) |
+| **Game details** (Y on a game) | **Game lists as covers** |
+| ![Super Metroid's details: box art with its cartridge, the facts, where they came from, and a description](docs/screenshots/details.png) | ![All games as a grid of covers, with the selected game's facts underneath](docs/screenshots/covers.png) |
+| **Settings → Sources** | **Settings → Hide systems** |
+| ![Sources: switches for box art from libretro and ScreenScraper, best guesses, details from libretro and TheGamesDB, and Wikipedia](docs/screenshots/sources.png) | ![Hide systems: a checklist of systems, each Shown or Hidden, with Genesis and Master System hidden](docs/screenshots/hide-systems.png) |
+| **Radio** | **Apps** |
+| ![Radio: a list of stations, and the one playing with the song, moving bars and the volume](docs/screenshots/radio.png) | ![Apps: Radio and 1Retro](docs/screenshots/apps.png) |
+
+**Systems:** pick the look in Settings → Appearance. Here are Carousel,
+Spotlight, Shelf and Stripes; Icons and List are the others.
+
+![The Systems screen as a carousel, a list with a spotlight panel, a shelf of cards and colored stripes](docs/screenshots/systems-layouts.png)
+
+**Screensaver:** while the radio plays, it shows the station and song too.
+
+| Slideshow | Cover wall | Clock |
+| --- | --- | --- |
+| ![Screensaver slideshow: one game large over a soft glow of its colors](docs/screenshots/saver-slideshow.png) | ![Screensaver cover wall: dimmed covers in scrolling columns, one lit with its name](docs/screenshots/saver-wall.png) | ![Screensaver clock: the time and date with the last game played](docs/screenshots/saver-clock.png) |
+
+**Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
+
+![The Home screen in four other themes](docs/screenshots/themes.png)
+
+<details>
+<summary><b>More screenshots</b></summary>
+
+| All games | One system |
+| --- | --- |
+| ![All games, with a system badge on each game and the selected game's box art](docs/screenshots/all-games.png) | ![Super Nintendo game list, with favorites marked](docs/screenshots/snes.png) |
 | **Search** (Start) | **Jump by letter** (L2/R2) |
 | ![Search: an on-screen keyboard with results as you type](docs/screenshots/search.png) | ![A game list jumping to the letter C, shown big for a moment](docs/screenshots/letters.png) |
 | **Activity** | **Favorites** |
 | ![Activity: play time this week and all time, most played games, the last 7 days and time per system](docs/screenshots/activity.png) | ![The Favorites list](docs/screenshots/favorites.png) |
-| **Settings** (in groups) | **Settings → Appearance** |
-| ![Settings in six groups: Appearance, Start-up, Controllers, Network, Library, System](docs/screenshots/settings.png) | ![Appearance: theme, Systems view, box art, box art style, Find missing box art and the screensaver](docs/screenshots/appearance.png) |
-| **Systems as a list** | |
-| ![Systems shown as a plain list with game counts](docs/screenshots/systems-list.png) | |
-| **Radio** | **Settings → Network** (radio during games) |
-| ![Radio: a list of stations, and the one playing with a LIVE tag, the song, moving bars and the volume](docs/screenshots/radio.png) | ![Network: the upload page, ScreenScraper, Discord status and Radio during games, with live network activity](docs/screenshots/network.png) |
-| **Controller setup** (pad with sticks) | **Try it out** (SNES-style pad) |
-| ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad (no sticks), with the pressed button lit](docs/screenshots/controller-try.png) |
+| **Settings** | **Systems as icons** |
+| ![Settings in seven groups: Appearance, Start-up, Controllers, Network, Library, Sources and System](docs/screenshots/settings.png) | ![Pick a console: a card with a picture for each system that has games](docs/screenshots/systems.png) |
+| **Controller setup** | **Try it out** |
+| ![Controller setup on a pad with sticks: buttons already set are green, R1 is being asked for](docs/screenshots/controller-setup.png) | ![Trying out the layout on a SNES-style pad, with the pressed button lit](docs/screenshots/controller-try.png) |
+| **Settings → Network** | |
+| ![Network: the upload page, ScreenScraper, Discord status and Radio during games, with live network activity](docs/screenshots/network.png) | |
 
-**Screensaver** (Settings → Appearance): slideshow, cover wall or clock, or a
-mix of the three. A plays the game shown. While the radio plays, each style
-shows the station, the song and how long you've been listening, with moving
-bars (here with a pretend station).
+</details>
 
-| Slideshow | Cover wall | Clock |
-| --- | --- | --- |
-| ![Screensaver slideshow: one game large over a soft glow of its colours, with the radio playing at the top left](docs/screenshots/saver-slideshow.png) | ![Screensaver cover wall: dimmed covers in scrolling columns, one lit with its name, with the radio playing at the top left](docs/screenshots/saver-wall.png) | ![Screensaver clock: the time and date with the last game played, and the radio playing underneath](docs/screenshots/saver-clock.png) |
+## The upload page
 
-**Themes:** Deep Ocean, Neon Arcade, Phosphor and Daylight (Midnight Amber is above).
+Open the MiSTer's address in a browser on your phone or computer (Settings →
+Network → Upload page shows it, with a PIN). From there you can add and remove
+games, upload BIOS files and your own box art, download saves, play the radio,
+see your activity and network speed, and sign in to ScreenScraper and
+TheGamesDB. Those accounts are your own free ones, and they're saved only on
+the MiSTer's SD card.
 
-![The home screen in four other themes](docs/screenshots/themes.png)
-
-### The upload page
-
-Open the MiSTer's address in a browser on your phone or PC (Settings → Upload
-page shows it, with a PIN). It's split into sections: Home, Games, Box art &
-details, Saves, Radio, Activity, Network and Accounts, in a menu on a computer
-and as tabs on a phone. Home shows the last game played (or the one running),
-the radio, the box for adding games, and the SD card. The Radio section shows
-the station and song playing on the TV, with play, stop, next, favorite and
-volume. Screenshots from a pretend SD card with made-up saves, play history and
-radio songs.
-
-**Your accounts:** ScreenScraper (more box art) and TheGamesDB (descriptions and
-details) are used under your own free accounts. Sign in to ScreenScraper and
-paste your TheGamesDB API key in the upload page's "Your accounts" section; they
-stay on the MiSTer's SD card.
+<details>
+<summary><b>Upload page screenshots</b></summary>
 
 | Home | Radio |
 | --- | --- |
-| ![Home: the last game played, the radio playing with Stop, the box for adding games, totals and the SD card](docs/screenshots/web-home.png) | ![Radio: the song and station playing on the TV with stop, previous, next, favorite and volume; the stations, each with Play and a star](docs/screenshots/web-radio.png) |
+| ![Home: the last game played, the radio playing with Stop, the box for adding games, totals and the SD card](docs/screenshots/web-home.png) | ![Radio: the song and station playing on the TV with stop, previous, next, favorite and volume](docs/screenshots/web-radio.png) |
 | **Your games** | **One system** |
 | ![Your games: a card for each system, with its console picture and game count](docs/screenshots/web-systems.png) | ![A system's games as covers with an A–Z bar; tick several and remove them together](docs/screenshots/web-games.png) |
 | **Game details** | **Network** |
-| ![Game details: add a Skraper gamelist.xml for a system, and see how many games have details](docs/screenshots/web-details.png) | ![Network: live download and upload speed, a one-minute graph, what's happening now and a speed test](docs/screenshots/web-network.png) |
+| ![Game details: add a Skraper gamelist.xml for a system, and see how many games have details](docs/screenshots/web-details.png) | ![Network: live download and upload speed, a one-minute graph and a speed test](docs/screenshots/web-network.png) |
 | **Saves and save states** | **Activity** |
 | ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
+
+</details>
 
 ## Try it
 
@@ -126,16 +148,15 @@ attaches the zip to releases (push a `v*` tag).
 
 Screenshots without a screen: `spark --headless --root DIR --keys "a,down,shot:list.bmp"`.
 
-## Radio
-
-The **Radio** tile on Home plays internet radio while you browse: game music
-stations from Rainwave, a few SomaFM stations, and your own, added on the
-upload page. Spark downloads the stream and plays it with `mpg123`, which comes
-with MiSTer's Linux, so nothing needs installing. Only MP3 streams play.
-The radio stops while a game runs and comes back after; Settings → Network →
-Radio during games keeps it playing instead.
-
 ## Discord status
+
+Spark can show what you're playing in your Discord status, like
+"Playing MiSTer FPGA · Super Metroid · Super Nintendo". A small helper runs on
+your Windows PC and asks Spark what's playing; it never asks for your Discord
+login.
+
+<details>
+<summary><b>Setting it up</b></summary>
 
 Spark can show what you're playing in your Discord status, like
 "Playing MiSTer FPGA · Super Metroid · Super Nintendo". Discord only lets
@@ -156,6 +177,39 @@ your PC (Windows) and asks Spark what's playing.
 
 The source is in [tools/discord](tools/discord). It only reads Spark's
 "now playing" address; it never asks for your Discord login.
+
+</details>
+
+## Build
+
+<details>
+<summary><b>Building Spark yourself</b></summary>
+
+On a PC, for development (Ubuntu: `sudo apt install cmake g++ libsdl2-dev libsdl2-ttf-dev`):
+
+```bash
+cmake -S . -B build/desktop && cmake --build build/desktop -j
+tools/make-fake-sd.sh /tmp/fakesd
+build/desktop/spark --root /tmp/fakesd
+```
+
+Keys: arrows, Enter = A, Esc = B, Page Up/Down = L/R.
+
+For the MiSTer (Ubuntu: `sudo apt install g++-arm-linux-gnueabihf`):
+
+```bash
+cmake -S . -B build/mister -DSPARK_PLATFORM=mister -DCMAKE_TOOLCHAIN_FILE=cmake/armhf-toolchain.cmake
+cmake --build build/mister -j
+tools/package.sh build/mister out/
+```
+
+That downloads and builds SDL2 and SDL2_ttf as static libraries, and gives one
+self-contained ARM binary. GitHub Actions does the same on every push and
+attaches the zip to releases (push a `v*` tag).
+
+Screenshots without a screen: `spark --headless --root DIR --keys "a,down,shot:list.bmp"`.
+
+</details>
 
 ## How it works
 
