@@ -11,9 +11,15 @@
    git push origin v0.2.0
    ```
 
-GitHub Actions then builds and tests Spark, and:
+Or, without git, on GitHub's website: **Releases → Draft a new release**,
+type the new tag (`v0.2.0`) and pick **main** as the target, give it a title,
+and put the "what's new" text on the first line of the description. Then
+**Publish release**. Leave the files out: GitHub adds them.
 
-- makes a GitHub release with the zip and every file of it on its own;
+Either way, GitHub Actions then builds and tests Spark, and:
+
+- makes the GitHub release (or fills in the one made on the website) with
+  the zip, the Discord helper and every file of the zip on its own;
 - writes `spark_db.json` (for update_all) and `spark_version.json` (for
   Spark's own check) to the `db` branch, replacing the previous ones.
 
