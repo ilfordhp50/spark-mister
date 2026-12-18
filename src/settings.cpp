@@ -69,6 +69,14 @@ void Settings::load(const std::string& spark_dir) {
             wiki = v != "off";
         } else if (k == "tgdb") {
             tgdb = v != "off";
+        } else if (k == "art_libretro") {
+            art_libretro = v != "off";
+        } else if (k == "art_screenscraper") {
+            art_ss = v != "off";
+        } else if (k == "details_libretro") {
+            meta_libretro = v != "off";
+        } else if (k == "details_gamelist") {
+            meta_gamelist = v != "off";
         } else if (k == "discord") {
             discord = v == "on";
         } else if (k == "radio_volume") {
@@ -99,6 +107,10 @@ void Settings::save(const std::string& spark_dir) const {
       << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "wiki=" << (wiki ? "on" : "off") << "\n"
       << "tgdb=" << (tgdb ? "on" : "off") << "\n"
+      << "art_libretro=" << (art_libretro ? "on" : "off") << "\n"
+      << "art_screenscraper=" << (art_ss ? "on" : "off") << "\n"
+      << "details_libretro=" << (meta_libretro ? "on" : "off") << "\n"
+      << "details_gamelist=" << (meta_gamelist ? "on" : "off") << "\n"
       << "discord=" << (discord ? "on" : "off") << "\n"
       << "radio_volume=" << radio_volume << "\n"
       << "radio_in_games=" << (radio_in_games ? "on" : "off") << "\n"

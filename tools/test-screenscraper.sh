@@ -46,4 +46,15 @@ n=$(grep -c "mock: /api2/jeuInfos.php Chrono" "$T/mock.log" || true)
 "$SPARK" --headless --root "$T/sd" --fast --keys "$keys" > "$T/3.log" 2>&1 || true
 m=$(grep -c "mock: /api2/jeuInfos.php Chrono" "$T/mock.log" || true)
 [ "$n" = "$m" ] || fail "asked about Chrono Trigger's cartridge again ($n then $m)"
+# Sources: libretro off swaps its covers for ScreenScraper's, and keeps the
+# ones ScreenScraper doesn't have.
+curl -s -o "$T/sd/spark/boxart/SNES/Super Mario World (USA).png" "http://127.0.0.1:$PORT/media/box"
+printf 'NES/Duck Tales (USA)\tlibretro\n' >> "$T/sd/spark/boxart/sources.txt"   # as if libretro had given it
+printf 'SNES/Chrono Trigger (USA)\tlibretro\n' >> "$T/sd/spark/boxart/sources.txt"
+cp "$T/sd/spark/boxart/SNES/Super Mario World (USA).png" "$T/smw-before.png"
+echo "art_libretro=off" >> "$T/sd/spark/settings.ini"
+"$SPARK" --headless --root "$T/sd" --fast --keys "$keys" > "$T/4.log" 2>&1 || true
+grep -q "replacing .* of its covers" "$T/4.log" || fail "libretro off didn't start replacing covers"
+tail -n 5 "$T/sd/spark/boxart/sources.txt" | grep -q "NES/Duck Tales (USA)	screenscraper" || fail "Duck Tales' cover not replaced"
+cmp -s "$T/smw-before.png" "$T/sd/spark/boxart/SNES/Super Mario World (USA).png" || fail "a cover ScreenScraper doesn't have was lost"
 echo "screenscraper: passed"

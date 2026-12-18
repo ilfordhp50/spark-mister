@@ -26,7 +26,7 @@ mkdir -p "$T/sd/spark" "$T/sd/Scripts"
 echo "old script" > "$T/sd/Scripts/spark.sh"
 printf '[distribution_mister]\ndb_url = https://example.invalid/db.json.zip\n' > "$T/sd/downloader.ini"
 export SPARK_UPDATE_BASE="http://127.0.0.1:$PORT/db" SPARK_ART_BASE=http://127.0.0.1:1 SPARK_WEB_PORT=0
-nav="right,down,a,down,down,down,down,down,a"   # Settings > System > Updates
+nav="right,down,a,down,down,down,down,down,down,a"   # Settings > System > Updates
 
 # A tampered file: nothing may change.
 cp "$T/rel/assets/spark--README.txt" "$T/good"
