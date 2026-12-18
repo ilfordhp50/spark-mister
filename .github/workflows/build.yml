@@ -36,6 +36,9 @@ jobs:
                 -DSPARK_TGDB_APIKEY="$TGDB_APIKEY"
           cmake --build build/mister -j"$(nproc)"
           file build/mister/spark
+          # Say which keys went in (never their values).
+          if [ -n "$SS_DEVID" ] && [ -n "$SS_DEVPASSWORD" ]; then echo "::notice::ScreenScraper developer key: included"; else echo "::notice::ScreenScraper developer key: not set"; fi
+          if [ -n "$TGDB_APIKEY" ]; then echo "::notice::TheGamesDB key: included"; else echo "::notice::TheGamesDB key: not set"; fi
 
       # Runs the ARM binary under QEMU with no screen: scans a pretend SD card,
       # opens a list, "plays" a game and comes back.

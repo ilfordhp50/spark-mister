@@ -6,6 +6,7 @@
 #include "platform.h"
 
 #include <string>
+#include <vector>
 
 namespace spark {
 
@@ -19,14 +20,18 @@ struct Settings {
     std::string theme = "midnight";
     bool wiki = true;
     bool tgdb = true;
+    // Sources (Settings > Sources): where box art and details may come from.
+    bool art_libretro = true, art_ss = true, meta_libretro = true, meta_gamelist = true;
+    bool detailed_log = false;  // log every button press (spark/spark.log)
     bool discord = false;  // the now-playing address for the Discord helper
     int radio_volume = 70;        // 0-100
     bool radio_in_games = false;  // keep the radio playing while a game runs
     int screensaver_min = 5;   // box art after this many minutes without a button; 0 = never
     std::string saver_style = "slideshow";  // slideshow, wall, clock or mix
     std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id
+    std::vector<std::string> hidden_systems;  // system ids left out of Spark
     bool art_composed = true;  // box art with a region flag and a cartridge or disc, or the plain box
-    std::string systems_view = "icons";  // Systems screen: "icons" (console grid) or "list"
+    std::string systems_view = "icons";  // Systems screen: icons, list, carousel, shelf, spotlight or stripes
     std::string home_layout = "classic";  // Home: "classic" or "hero"
     std::string list_view = "names";      // game lists: "names" or "covers"
     bool box_art = true;  // show box art where it's been downloaded

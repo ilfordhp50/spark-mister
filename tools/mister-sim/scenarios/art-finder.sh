@@ -9,7 +9,6 @@ sleep 1
 press pad 314          # Select on the first game
 sleep 3
 shot 01-finder
-grep -q "spark: Select from" /media/fat/spark/spark.log || fail "Spark didn't see Select"
 grep -q "box art finder: Advance Wars" /media/fat/spark/spark.log || fail "the finder didn't open"
 press esc
 sleep 1

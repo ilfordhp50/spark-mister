@@ -376,14 +376,27 @@ GameInfo Metadata::get(const std::string& system_id, const std::string& path) co
     std::string stem = stem_of(path);
     GameInfo g;
     std::lock_guard<std::mutex> l(mu_);
-    auto lr = libretro_.find(system_id);
+    auto has_facts = [](const GameInfo& i) {
+        return !(i.genre.empty() && i.year.empty() && i.developer.empty() && i.publisher.empty() && i.players.empty());
+    };
+    auto lr = use_libretro_ ? libretro_.find(system_id) : libretro_.end();
     if (lr != libretro_.end())
-        if (const GameInfo* f = lr->second.find(stem)) g = *f;
-    auto gl = gamelists_.find(system_id);
+        if (const GameInfo* f = lr->second.find(stem)) {
+            g = *f;
+            if (has_facts(*f)) g.facts_from = "libretro";
+            if (!f->desc.empty()) g.desc_from = "libretro";
+        }
+    auto gl = use_gamelists_ ? gamelists_.find(system_id) : gamelists_.end();
     if (gl != gamelists_.end()) {
+        const GameInfo* f = nullptr;
         auto e = gl->second.by_name.find(stem);  // gamelists name the exact file
-        if (e != gl->second.by_name.end()) merge(g, e->second);
-        else if (const GameInfo* f = gl->second.find(stem)) merge(g, *f);
+        if (e != gl->second.by_name.end()) f = &e->second;
+        else f = gl->second.find(stem);
+        if (f) {
+            merge(g, *f);
+            if (has_facts(*f)) g.facts_from = "your Skraper list";
+            if (!f->desc.empty()) g.desc_from = "your Skraper list";
+        }
     }
     return g;
 }
@@ -514,10 +527,15 @@ void Metadata::run(std::vector<Wanted> games, unsigned gen) {
     }
     // Then libretro's tables, one system at a time.
     failed_ = 0;
+    sys_done_ = 0;
+    sys_total_ = int(dirs.size());
     for (auto& s : dirs) {
         if (gen != gen_) return;
+        if (!use_libretro_) break;  // switched off in Sources
         Table t;
-        if (!load_libretro(s.first, t, gen)) continue;
+        bool ok = load_libretro(s.first, t, gen);
+        ++sys_done_;
+        if (!ok) continue;
         if (gen != gen_) return;
         std::lock_guard<std::mutex> l(mu_);
         libretro_[s.first] = std::move(t);

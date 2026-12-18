@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <functional>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 
@@ -51,17 +52,29 @@ public:
     // ScreenScraper can't be used any more this session (state() says why).
     Find find_box(const Fetch& fetch, const std::string& tmp_file, const std::string& system_id, const Game& g,
                   std::string* media_url);
+    // Everything ScreenScraper has for the game, in one lookup: the box,
+    // a photo of the real cartridge or disc ("support-2D") and a scan of
+    // its label ("support-texture"). Found means the game is known; any
+    // of the three may still be empty.
+    struct Media {
+        std::string box, cart, label;
+    };
+    Find lookup(const Fetch& fetch, const std::string& tmp_file, const std::string& system_id, const Game& g,
+                Media* out);
 
     bool usable() const { return state_ == State::SignedIn; }
     State state() const { return state_; }
     std::string user() const;
     std::string detail() const;  // e.g. "1,204 of 20,000 lookups left today"
     int found() const { return found_; }
+    void note_found() { ++found_; }
 
     static int system_number(const std::string& system_id);  // ScreenScraper's id, 0 if none
     static std::string rom_name(const Game& g);                // what to send as romnom
     // From a jeuInfos answer, the best "box-2D" picture for these tags.
     static std::string pick_box(const Json& answer, const std::string& tags);
+    // The best picture of one of these types (best first), for the game's region.
+    static std::string pick_media(const Json& answer, const std::string& tags, std::initializer_list<const char*> types);
     // A URL with the password replaced, for the log.
     static std::string hide_secrets(const std::string& url);
 

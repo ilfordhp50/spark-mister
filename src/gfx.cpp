@@ -27,6 +27,7 @@ Gfx::Gfx(SDL_Renderer* r) : r_(r) { SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE
 Gfx::~Gfx() {
     for (auto& kv : text_cache_) SDL_DestroyTexture(kv.second.tex);
     for (auto& kv : corners_) SDL_DestroyTexture(kv.second);
+    if (glow_) SDL_DestroyTexture(glow_);
     for (auto& kv : fonts_) TTF_CloseFont(kv.second);
 }
 
@@ -251,27 +252,67 @@ int Gfx::line_height(Font f, int size) {
     return fn ? TTF_FontHeight(fn) : size;
 }
 
-int Gfx::text(const std::string& str, Font f, int size, int x, int y, Color c, Align align, int max_w) {
-    if (str.empty()) return 0;
-    std::string s = ellipsize(str, f, size, max_w);
+Gfx::Cached* Gfx::cached(const std::string& s, Font f, int size) {
     std::string key = std::to_string(int(f) * 1000 + size) + '|' + s;
     auto it = text_cache_.find(key);
     if (it == text_cache_.end()) {
         TTF_Font* fn = font(f, size);
-        if (!fn) return 0;
+        if (!fn) return nullptr;
         SDL_Surface* surf = TTF_RenderUTF8_Blended(fn, s.c_str(), SDL_Color{255, 255, 255, 255});
-        if (!surf) return 0;
+        if (!surf) return nullptr;
         SDL_Texture* t = SDL_CreateTextureFromSurface(r_, surf);
         int w = surf->w, h = surf->h;
         SDL_FreeSurface(surf);
-        if (!t) return 0;
+        if (!t) return nullptr;
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
         lru_.push_front(key);
         it = text_cache_.emplace(key, Cached{t, w, h, lru_.begin()}).first;
     } else {
         lru_.splice(lru_.begin(), lru_, it->second.lru);
     }
-    Cached& ct = it->second;
+    return &it->second;
+}
+
+int Gfx::text_up(const std::string& str, Font f, int size, int x, int bottom, Color c, int max_len) {
+    if (str.empty()) return 0;
+    Cached* ct = cached(ellipsize(str, f, size, max_len), f, size);
+    if (!ct) return 0;
+    SDL_SetTextureColorMod(ct->tex, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(ct->tex, c.a);
+    // Turned a quarter left about its centre: it then reads bottom to top
+    // with its left edge at x and its start at `bottom`.
+    SDL_Rect dst{x + ct->h / 2 - ct->w / 2, bottom - ct->w / 2 - ct->h / 2, ct->w, ct->h};
+    SDL_RenderCopyEx(r_, ct->tex, nullptr, &dst, -90.0, nullptr, SDL_FLIP_NONE);
+    return ct->w;
+}
+
+void Gfx::glow(int cx, int cy, int rx, int ry, Color c) {
+    if (!glow_) {  // a round soft spot, white, fading out; tinted when drawn
+        const int N = 64;
+        glow_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, N, N);
+        if (!glow_) return;
+        std::vector<uint32_t> px(N * N);
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x) {
+                double dx = (x + 0.5) / N * 2 - 1, dy = (y + 0.5) / N * 2 - 1;
+                double d = std::min(1.0, std::sqrt(dx * dx + dy * dy));
+                double a = (1 - d) * (1 - d);
+                px[y * N + x] = (uint32_t(std::lround(255 * a)) << 24) | 0xFFFFFF;
+            }
+        SDL_UpdateTexture(glow_, nullptr, px.data(), N * 4);
+        SDL_SetTextureBlendMode(glow_, SDL_BLENDMODE_BLEND);
+    }
+    SDL_SetTextureColorMod(glow_, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(glow_, c.a);
+    SDL_Rect dst{cx - rx, cy - ry, rx * 2, ry * 2};
+    SDL_RenderCopy(r_, glow_, nullptr, &dst);
+}
+
+int Gfx::text(const std::string& str, Font f, int size, int x, int y, Color c, Align align, int max_w) {
+    if (str.empty()) return 0;
+    Cached* cp = cached(ellipsize(str, f, size, max_w), f, size);
+    if (!cp) return 0;
+    Cached& ct = *cp;
     int dx = x;
     if (align == Align::Center) dx = x - ct.w / 2;
     if (align == Align::Right) dx = x - ct.w;

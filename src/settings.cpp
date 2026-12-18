@@ -55,7 +55,7 @@ void Settings::load(const std::string& spark_dir) {
         } else if (k == "list_view") {
             list_view = v == "covers" ? "covers" : "names";
         } else if (k == "systems_view") {
-            systems_view = v == "list" ? "list" : "icons";
+            systems_view = (v == "list" || v == "carousel" || v == "shelf" || v == "spotlight" || v == "stripes") ? v : "icons";
         } else if (k == "box_art") {
             box_art = v != "0" && v != "off";
         } else if (k == "screensaver") {
@@ -65,14 +65,30 @@ void Settings::load(const std::string& spark_dir) {
             if (v == "slideshow" || v == "wall" || v == "clock" || v == "mix") saver_style = v;
         } else if (k == "saver_games") {
             if (!v.empty()) saver_games = v;
+        } else if (k == "hidden_systems") {
+            hidden_systems.clear();
+            std::stringstream ss(v);
+            std::string id;
+            while (std::getline(ss, id, ','))
+                if (!id.empty()) hidden_systems.push_back(id);
         } else if (k == "wiki") {
             wiki = v != "off";
         } else if (k == "tgdb") {
             tgdb = v != "off";
+        } else if (k == "art_libretro") {
+            art_libretro = v != "off";
+        } else if (k == "art_screenscraper") {
+            art_ss = v != "off";
+        } else if (k == "details_libretro") {
+            meta_libretro = v != "off";
+        } else if (k == "details_gamelist") {
+            meta_gamelist = v != "off";
         } else if (k == "discord") {
             discord = v == "on";
         } else if (k == "radio_volume") {
             radio_volume = std::max(0, std::min(100, std::atoi(v.c_str())));
+        } else if (k == "detailed_log") {
+            detailed_log = v == "on";
         } else if (k == "radio_in_games") {
             radio_in_games = v == "on";
         } else if (k == "art_style") {
@@ -97,12 +113,22 @@ void Settings::save(const std::string& spark_dir) const {
       << "art_style=" << (art_composed ? "composed" : "plain") << "\n"
       << "wiki=" << (wiki ? "on" : "off") << "\n"
       << "tgdb=" << (tgdb ? "on" : "off") << "\n"
+      << "art_libretro=" << (art_libretro ? "on" : "off") << "\n"
+      << "art_screenscraper=" << (art_ss ? "on" : "off") << "\n"
+      << "details_libretro=" << (meta_libretro ? "on" : "off") << "\n"
+      << "details_gamelist=" << (meta_gamelist ? "on" : "off") << "\n"
       << "discord=" << (discord ? "on" : "off") << "\n"
       << "radio_volume=" << radio_volume << "\n"
       << "radio_in_games=" << (radio_in_games ? "on" : "off") << "\n"
+      << "detailed_log=" << (detailed_log ? "on" : "off") << "\n"
       << "screensaver=" << screensaver_min << "\n"
       << "saver_style=" << saver_style << "\n"
       << "saver_games=" << saver_games << "\n"
+      << "hidden_systems=" << [this] {
+             std::string j;
+             for (const auto& id : hidden_systems) j += (j.empty() ? "" : ",") + id;
+             return j;
+         }() << "\n"
       << "systems_view=" << systems_view << "\n"
       << "home_layout=" << home_layout << "\n"
       << "list_view=" << list_view << "\n"

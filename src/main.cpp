@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
+#include "log.h"
 #include "platform.h"
 
 #ifdef SPARK_MISTER
@@ -68,6 +69,9 @@ int main(int argc, char** argv) {
         }
     }
 
+    spark::log_start(root + "/spark/spark.log");
+    std::atexit(spark::log_stop);
+
 #ifdef SPARK_MISTER
     if (!headless) {
         // One Spark at a time (autostart plus Scripts/spark.sh, say).
@@ -121,6 +125,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::fprintf(stderr, "spark %s started\n", SPARK_VERSION);
-    spark::App app(*platform, fast || headless);
-    return app.run();
+    int status;
+    {
+        spark::App app(*platform, fast || headless);
+        status = app.run();
+    }
+    return status;
 }

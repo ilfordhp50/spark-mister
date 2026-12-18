@@ -50,11 +50,12 @@ public:
     // "12 h", "45 min", "under a minute"
     static std::string duration(long long seconds);
     static bool known_date(long long t) { return t >= 1577836800; }  // 2020-01-01
+    // A game's path as sessions store it: relative to the SD card.
+    std::string rel(const std::string& abs_path) const;
 
 private:
     void add(const Session& s, bool write);
     void write_open() const;
-    std::string rel(const std::string& abs_path) const;
 
     std::string dir_, root_;
     std::vector<Session> sessions_;

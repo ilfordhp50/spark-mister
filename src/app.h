@@ -51,6 +51,8 @@ enum class Screen {
     GameInfo,   // a game's details: picture, facts, description (View::system = the game)
     Search,     // an on-screen keyboard; results as you type
     Radio,      // internet radio: stations, and what's playing
+    Apps,       // Apps: Radio, 1Retro
+    HideSystems,  // a checklist of systems to show or hide
 };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
@@ -113,10 +115,48 @@ private:
     void draw_home();
     void draw_list();
     void draw_systems();
+    void log_header();  // spark.log: version, address, screen, settings
+    std::string art_sources_text();
+    void apply_sources();
+    std::string art_progress_text();
+    int art_have_ = 0, art_total_ = 0;
+    std::string sources_summary() const;  // Settings: how many pictures came from where
+    std::string art_src_text_;
+    double art_src_at_ = -1e9;
+    void log_tick();    // spark.log: the network, and a status line every 10 minutes
+    std::string net_logged_ip_;
+    Clock::time_point net_checked_{}, status_logged_{};
+    std::chrono::seconds status_every_{600};  // tests: SPARK_STATUS_EVERY seconds
+    // Systems layouts beyond the grid and the list (Settings > Appearance).
+    void draw_systems_carousel();
+    void draw_systems_shelf();
+    void draw_systems_spotlight();
+    void draw_systems_stripes();
+    bool draw_console(const std::string& id, int cx, int cy, int max_w, int max_h, uint8_t alpha = 255);
+    struct SysStats {
+        long long seconds = 0;    // play time on this system
+        int favorites = 0;
+        std::vector<int> recent;  // games played lately, newest first (up to 5)
+    };
+    const SysStats& sys_stats(int system);
+    std::map<int, SysStats> sys_stats_;
+    int sys_stats_rev_ = -1, sys_stats_favs_ = -1;
+    const void* sys_stats_lib_ = nullptr;
+    double sys_pos_ = 0, sys_anim_t_ = 0;  // the Carousel and Stripes slide to the selection
+    double sys_slide(int n, bool wrap);
     void draw_settings();
     void draw_activity();
     void draw_radio();
     void draw_radio_icon(int cx, int cy, int size, Color c);
+    void draw_apps_icon(int x, int y, int size, Color c);
+    void draw_cloud_icon(int cx, int cy, int size, Color c);
+    void open_radio();
+    void draw_apps();
+    void handle_apps(Button b);
+    void open_hide_systems();
+    void draw_hide_systems();
+    void handle_hide_systems(Button b);
+    std::string hidden_note(const std::string& right) const;
     void draw_eq(int x, int y, int h, int bars, int bw, int gap, Color c, bool still);
     void draw_message();
     void draw_center_status(const std::string& kicker, const std::string& title, const std::string& sub);
