@@ -56,6 +56,9 @@ public:
     ~Gfx();
     bool load_fonts(std::string& error);
 
+    // Settings > Appearance > Text size: Large makes the small text bigger.
+    void set_large_text(bool on) { large_text_ = on; }
+    bool large_text() const { return large_text_; }
     SDL_Renderer* renderer() const { return r_; }
 
     void clear(Color c);
@@ -94,6 +97,7 @@ public:
     void trim_cache();
 
 private:
+    bool large_text_ = false;
     TTF_Font* font(Font f, int size);
     SDL_Texture* corner(int radius);
     std::string ellipsize(const std::string& s, Font f, int size, int max_w);
