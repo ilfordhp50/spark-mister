@@ -761,6 +761,14 @@ void WebServer::serve(int fd, uint32_t peer) {
         handle_saves(fd);
         return;
     }
+    if (r.method == "GET" && r.path == "/api/fm/list") {
+        handle_fm_list(fd, query_param(r.query, "path"));
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/fm/download") {
+        handle_fm_download(fd, query_param(r.query, "path"));
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/file") {
         handle_file(fd, query_param(r.query, "path"));
         return;
@@ -928,6 +936,10 @@ void WebServer::serve(int fd, uint32_t peer) {
         handle_upload(fd, r, rest);
         return;
     }
+    if (r.method == "POST" && r.path == "/api/fm/upload") {
+        handle_fm_upload(fd, r, rest);
+        return;
+    }
     if (r.method == "POST" && r.path == "/api/wallpaper-image") {
         handle_wallpaper_image(fd, r, rest);
         return;
@@ -977,6 +989,9 @@ void WebServer::serve(int fd, uint32_t peer) {
     else if (r.method == "POST" && r.path == "/api/theme") handle_theme(fd, body);
     else if (r.method == "POST" && r.path == "/api/wallpaper") handle_wallpaper(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
+    else if (r.method == "POST" && r.path == "/api/fm/rename") handle_fm_change(fd, "rename", body);
+    else if (r.method == "POST" && r.path == "/api/fm/delete") handle_fm_change(fd, "delete", body);
+    else if (r.method == "POST" && r.path == "/api/fm/mkdir") handle_fm_change(fd, "mkdir", body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
     else if (r.method == "POST" && r.path == "/api/details/remove") handle_details_remove(fd, body);
@@ -1741,6 +1756,335 @@ void WebServer::handle_saves(int fd) {
                ",\"time\":" + std::to_string(f.mtime) + "}";
     }
     reply(fd, 200, "{\"ok\":true,\"files\":" + out + "]}");
+}
+
+namespace {
+const char* const kFmTops[] = {"games", "saves", "savestates"};
+
+bool remove_tree(const std::string& path) {
+    struct stat st{};
+    if (lstat(path.c_str(), &st) != 0) return false;
+    if (!S_ISDIR(st.st_mode)) return unlink(path.c_str()) == 0;
+    bool ok = true;
+    if (DIR* d = opendir(path.c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n == "." || n == "..") continue;
+            ok = remove_tree(path + "/" + n) && ok;
+        }
+        closedir(d);
+    }
+    return rmdir(path.c_str()) == 0 && ok;
+}
+}  // namespace
+
+// A path in the file manager: games/..., saves/... or savestates/..., with no
+// "..", and not leaving those folders through a link. "" for the top.
+std::string WebServer::fm_resolve(const std::string& rel_in, std::string& error) const {
+    std::string rel = rel_in;
+    while (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
+    while (!rel.empty() && rel.back() == '/') rel.pop_back();
+    std::vector<std::string> parts;
+    for (size_t a = 0; a <= rel.size() && !rel.empty();) {
+        size_t b = rel.find('/', a);
+        if (b == std::string::npos) b = rel.size();
+        std::string p = rel.substr(a, b - a);
+        if (p.empty() || p == "." || p == ".." || p.find('\\') != std::string::npos) {
+            error = "That isn't a folder Spark can open.";
+            return "";
+        }
+        for (unsigned char c : p)
+            if (c < 0x20) {
+                error = "That isn't a folder Spark can open.";
+                return "";
+            }
+        parts.push_back(p);
+        a = b + 1;
+    }
+    if (parts.empty()) return root_;
+    bool top_ok = false;
+    for (const char* t : kFmTops) top_ok |= parts[0] == t;
+    if (!top_ok) {
+        error = "Only the games, saves and savestates folders can be opened here.";
+        return "";
+    }
+    std::string path = root_ + "/" + rel;
+    // The nearest part that exists must really be inside its top folder.
+    char top_real[PATH_MAX], real[PATH_MAX];
+    std::string probe = path;
+    while (true) {
+        if (realpath(probe.c_str(), real)) break;
+        size_t s = probe.rfind('/');
+        if (s == std::string::npos || probe.size() <= root_.size()) {
+            error = "That folder isn't on the SD card.";
+            return "";
+        }
+        probe.resize(s);
+    }
+    if (!realpath((root_ + "/" + parts[0]).c_str(), top_real)) {
+        error = "That folder isn't on the SD card.";
+        return "";
+    }
+    std::string r = real, t = top_real;
+    if (r != t && r.compare(0, t.size() + 1, t + "/") != 0) {
+        error = "That folder points somewhere Spark won't open.";
+        return "";
+    }
+    return path;
+}
+
+void WebServer::handle_fm_list(int fd, const std::string& rel) {
+    std::string error, path = fm_resolve(rel, error);
+    if (path.empty()) {
+        reply_error(fd, 400, error);
+        return;
+    }
+    struct Entry {
+        std::string name;
+        bool dir;
+        long long size, mtime;
+    };
+    std::vector<Entry> list;
+    bool top = path == root_;
+    if (top) {
+        for (const char* t : kFmTops) {
+            struct stat st{};
+            if (stat((root_ + "/" + t).c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+                list.push_back({t, true, 0, (long long)st.st_mtime});
+        }
+    } else {
+        DIR* d = opendir(path.c_str());
+        if (!d) {
+            reply_error(fd, 404, "That folder isn\xE2\x80\x99t there.");
+            return;
+        }
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n == "." || n == ".." || (n.size() > 11 && n.compare(n.size() - 11, 11, ".spark-part") == 0)) continue;
+            struct stat st{};
+            if (stat((path + "/" + n).c_str(), &st) != 0) continue;
+            list.push_back({n, S_ISDIR(st.st_mode), S_ISDIR(st.st_mode) ? 0 : (long long)st.st_size, (long long)st.st_mtime});
+            if (list.size() >= 5000) break;
+        }
+        closedir(d);
+    }
+    std::sort(list.begin(), list.end(), [](const Entry& a, const Entry& b) {
+        if (a.dir != b.dir) return a.dir;
+        return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
+    std::string j = "{\"ok\":true,\"path\":" + json_str(top ? "" : path.substr(root_.size() + 1)) + ",\"entries\":[";
+    for (size_t i = 0; i < list.size(); ++i)
+        j += std::string(i ? "," : "") + "{\"name\":" + json_str(list[i].name) + ",\"dir\":" +
+             (list[i].dir ? "true" : "false") + ",\"size\":" + std::to_string(list[i].size) +
+             ",\"mtime\":" + std::to_string(list[i].mtime) + "}";
+    reply(fd, 200, j + "]}");
+}
+
+void WebServer::handle_fm_download(int fd, const std::string& rel) {
+    std::string error, path = fm_resolve(rel, error);
+    struct stat st{};
+    if (path.empty() || path == root_ || stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        reply_error(fd, 404, error.empty() ? "That file isn\xE2\x80\x99t there." : error);
+        return;
+    }
+    send_file(fd, path, st.st_size);
+}
+
+void WebServer::handle_fm_upload(int fd, const Request& r, std::string& rest) {
+    auto hp = r.headers.find("x-spark-path"), hn = r.headers.find("x-spark-name"),
+         hr = r.headers.find("x-spark-replace");
+    std::string folder_rel = url_decode(hp == r.headers.end() ? "" : hp->second);
+    std::string name = safe_name(url_decode(hn == r.headers.end() ? "" : hn->second));
+    bool replace = hr != r.headers.end() && hr->second == "1";
+    std::string error, folder = fm_resolve(folder_rel, error);
+    if (folder.empty() || folder == root_) {
+        reply_error(fd, 400, error.empty() ? "Open a folder first, then upload into it." : error);
+        return;
+    }
+    if (name.empty() || r.length < 0) {
+        reply_error(fd, 400, "No file name");
+        return;
+    }
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    struct stat st{};
+    if (stat(folder.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        reply_error(fd, 404, "That folder isn\xE2\x80\x99t there.");
+        return;
+    }
+    std::string dest = folder + "/" + name;
+    if (stat(dest.c_str(), &st) == 0) {
+        if (S_ISDIR(st.st_mode)) {
+            reply_error(fd, 409, "There\xE2\x80\x99s already a folder called " + name + " here.");
+            return;
+        }
+        if (!replace) {
+            reply(fd, 409, "{\"ok\":false,\"exists\":true,\"error\":" + json_str(name + " is already here.") + "}");
+            return;
+        }
+    }
+    struct statvfs vs{};
+    if (statvfs(root_.c_str(), &vs) == 0 &&
+        (long long)vs.f_bavail * (long long)vs.f_frsize < r.length + 16LL * 1024 * 1024) {
+        reply_error(fd, 507, "Not enough space on the SD card");
+        return;
+    }
+    std::string tmp = dest + ".spark-part";
+    int out = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out < 0) {
+        reply_error(fd, 500, "Can\xE2\x80\x99t write to the SD card");
+        return;
+    }
+    int tid;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        tid = next_transfer_++;
+        transfers_[tid] = Transfer{name, 0, r.length, now_ms()};
+    }
+    struct Done {
+        WebServer* w;
+        int id;
+        ~Done() {
+            std::lock_guard<std::mutex> l(w->mu_);
+            w->transfers_.erase(id);
+        }
+    } done_guard{this, tid};
+    auto write_all = [&](const char* p, size_t n) {
+        while (n) {
+            ssize_t w = write(out, p, n);
+            if (w <= 0) return false;
+            p += w;
+            n -= size_t(w);
+        }
+        return true;
+    };
+    long long got = 0;
+    bool ok = true;
+    if (!rest.empty()) {
+        size_t n = size_t(std::min<long long>((long long)rest.size(), r.length));
+        ok = write_all(rest.data(), n);
+        got = (long long)n;
+    }
+    std::vector<char> buf(256 * 1024);
+    while (ok && got < r.length && !stop_) {
+        ssize_t n = recv(fd, buf.data(), size_t(std::min<long long>((long long)buf.size(), r.length - got)), 0);
+        if (n <= 0) {
+            ok = false;
+            break;
+        }
+        ok = write_all(buf.data(), size_t(n));
+        got += n;
+        std::lock_guard<std::mutex> l(mu_);
+        transfers_[tid].done = got;
+    }
+    fsync(out);
+    close(out);
+    if (!ok || got != r.length || std::rename(tmp.c_str(), dest.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        std::fprintf(stderr, "spark: file manager: upload of %s cut off (%lld of %lld bytes)\n", name.c_str(), got, r.length);
+        if (got == r.length) reply_error(fd, 500, "Couldn\xE2\x80\x99t save it on the SD card");
+        return;
+    }
+    std::string rel = dest.substr(root_.size() + 1);
+    std::fprintf(stderr, "spark: file manager: uploaded %s\n", rel.c_str());
+    if (rel.rfind("games/", 0) == 0) library_changed_ = true;
+    reply(fd, 200, "{\"ok\":true,\"path\":" + json_str(rel) + "}");
+}
+
+void WebServer::handle_fm_change(int fd, const std::string& what, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    std::string error, path = fm_resolve(j["path"].text(), error);
+    if (path.empty()) {
+        reply_error(fd, 400, error);
+        return;
+    }
+    std::string rel = path == root_ ? "" : path.substr(root_.size() + 1);
+    bool top_level = rel.find('/') == std::string::npos;  // games, saves, savestates themselves
+    struct stat st{};
+    if (what == "mkdir") {
+        std::string name = safe_name(j["name"].text());
+        if (rel.empty() || name.empty()) {
+            reply_error(fd, 400, "Give the new folder a name.");
+            return;
+        }
+        std::string dir = path + "/" + name;
+        if (stat(dir.c_str(), &st) == 0) {
+            reply_error(fd, 409, name + " is already here.");
+            return;
+        }
+        if (mkdir(dir.c_str(), 0755) != 0) {
+            reply_error(fd, 500, "Couldn\xE2\x80\x99t make the folder.");
+            return;
+        }
+        std::fprintf(stderr, "spark: file manager: new folder %s/%s\n", rel.c_str(), name.c_str());
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
+    if (rel.empty() || top_level) {
+        reply_error(fd, 400, "The games, saves and savestates folders themselves can\xE2\x80\x99t be changed.");
+        return;
+    }
+    if (lstat(path.c_str(), &st) != 0) {
+        reply_error(fd, 404, "That isn\xE2\x80\x99t there any more.");
+        return;
+    }
+    if (what == "rename") {
+        std::string name = safe_name(j["name"].text());
+        if (name.empty()) {
+            reply_error(fd, 400, "Give it a name.");
+            return;
+        }
+        std::string to = path.substr(0, path.rfind('/') + 1) + name;
+        struct stat st2{};
+        if (to != path && stat(to.c_str(), &st2) == 0 && strcasecmp(to.c_str(), path.c_str()) != 0) {
+            reply_error(fd, 409, name + " is already here.");
+            return;
+        }
+        if (std::rename(path.c_str(), to.c_str()) != 0) {
+            reply_error(fd, 500, "Couldn\xE2\x80\x99t rename it.");
+            return;
+        }
+        std::fprintf(stderr, "spark: file manager: renamed %s to %s\n", rel.c_str(), name.c_str());
+    } else if (what == "delete") {
+        if (!remove_tree(path)) {
+            reply_error(fd, 500, "Couldn\xE2\x80\x99t delete all of it.");
+            return;
+        }
+        std::fprintf(stderr, "spark: file manager: deleted %s\n", rel.c_str());
+    } else {
+        reply_error(fd, 404, "Not found");
+        return;
+    }
+    sync();
+    if (rel.rfind("games/", 0) == 0) library_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+void WebServer::send_file(int fd, const std::string& path, long long size) {
+    int in = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0) {
+        reply_error(fd, 500, "Can't read it");
+        return;
+    }
+    std::string name = path.substr(path.find_last_of('/') + 1), ascii;
+    for (char ch : name) ascii += (ch == '"' || (unsigned char)ch < 0x20 || (unsigned char)ch > 0x7E) ? '_' : ch;
+    send_all(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(size) +
+                     "\r\nContent-Disposition: attachment; filename=\"" + ascii +
+                     "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+    std::vector<char> buf(64 * 1024);
+    ssize_t n;
+    while ((n = read(in, buf.data(), buf.size())) > 0) send_all(fd, std::string(buf.data(), size_t(n)));
+    close(in);
 }
 
 void WebServer::handle_file(int fd, const std::string& rel) {
