@@ -87,6 +87,7 @@ public:
     int text(const std::string& s, Font f, int size, int x, int y, Color c,
              Align align = Align::Left, int max_w = 0);
     int text_width(const std::string& s, Font f, int size);
+    std::string ellipsize(const std::string& s, Font f, int size, int max_w);
     // Text turned to read upwards from (x, bottom); max_len cuts it.
     int text_up(const std::string& s, Font f, int size, int x, int bottom, Color c, int max_len = 0);
     // A soft round glow of colour c (its alpha = strength), rx by ry.
@@ -116,7 +117,6 @@ private:
     bool large_text_ = false;
     TTF_Font* font(Font f, int size);
     SDL_Texture* corner(int radius);
-    std::string ellipsize(const std::string& s, Font f, int size, int max_w);
 
     SDL_Renderer* r_;
     std::unordered_map<int, TTF_Font*> fonts_;    // key: font * 1000 + size

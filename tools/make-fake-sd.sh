@@ -8,6 +8,13 @@ for c in NES_20250101 SNES_20250105 MegaDrive_20250101 SMS_20250101 Gameboy_2025
          TurboGrafx16_20250101 PSX_20250301 NeoGeo_20250101 Atari7800_20250101; do
   : > "$SD/_Console/$c.rbf"
 done
+# Older and other cores, for Settings > Library > Cores and Apps > Cores.
+mkdir -p "$SD/_Computer" "$SD/_Unstable" "$SD/_Other"
+for c in SNES_20241020 GBA2P_20250101 Saturn_20250101 Vectrex_20250101 WonderSwan_20250101; do : > "$SD/_Console/$c.rbf"; done
+for c in C64_20250101 Minimig_20250101 ao486_20250101 AtariST_20250101 ZX-Spectrum_20250101 MSX_20250101 \
+         Apple-II_20250101 BBCMicro_20250101 X68000_20250101; do : > "$SD/_Computer/$c.rbf"; done
+: > "$SD/_Unstable/SNES_unstable_20250210_a1b2.rbf"
+: > "$SD/_Other/Chess_20250101.rbf"
 mk() { mkdir -p "$SD/games/$1"; shift_dir=$1; shift; for f in "$@"; do : > "$SD/games/$shift_dir/$f"; done; }
 mk NES "Super Mario Bros. 3 (USA) (Rev 1).nes" "The Legend of Zelda (USA).nes" "Mega Man 2 (USA).nes" \
        "Castlevania (USA).nes" "Metroid (USA).nes" "Kirby's Adventure (USA).nes" "Contra (USA).nes" \
