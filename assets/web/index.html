@@ -831,7 +831,7 @@ function wpLoadCurrent() {
   const id = $("wp-where").value;
   wpNew = false; wpX = 0; wpY = 0;
   $("wp-zoom").value = 100;
-  $("wp-fit").value = "stretch";
+  $("wp-fit").value = "fill";
   $("wp-show").value = wpWalls[id] || 40;
   $("wp-del").classList.toggle("hidden", !wpWalls[id]);
   $("wp-msg").textContent = "";
@@ -908,7 +908,7 @@ $("wp-file").onchange = () => {
 $("wp-save").onclick = async () => {
   const id = $("wp-where").value, show = +$("wp-show").value, msg = $("wp-msg");
   if (!wpImg) { msg.textContent = "Choose a picture first."; return; }
-  const changed = wpNew || $("wp-fit").value !== "stretch" || $("wp-zoom").value != 100;
+  const changed = wpNew || $("wp-fit").value !== "fill" || $("wp-zoom").value != 100;
   try {
     if (changed) {
       const out = document.createElement("canvas"); out.width = 640; out.height = 480;
