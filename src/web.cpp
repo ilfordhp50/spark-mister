@@ -1165,6 +1165,10 @@ bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* re
                 if (g.first == f || g.first.rfind(f + "/", 0) == 0) art.push_back(g.second);
     }
     for (const std::string& f : files) {
+        // A Neo Geo romset can be a folder of files: empty it first.
+        struct stat st;
+        if (stat((root_ + "/" + f).c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+            for (const std::string& n : list_dir(root_ + "/" + f)) std::remove((root_ + "/" + f + "/" + n).c_str());
         if (std::remove((root_ + "/" + f).c_str()) != 0 && exists(root_ + "/" + f)) {
             *error = "Couldn't remove " + f;
             return false;

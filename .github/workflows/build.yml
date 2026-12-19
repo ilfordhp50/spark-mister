@@ -149,6 +149,10 @@ jobs:
         run: tools/test-updates.sh build/desktop/spark
       - name: Multi-disc games
         run: tools/test-discs.sh build/desktop/spark
+      - name: Cores
+        run: tools/test-cores.sh build/desktop/spark
+      - name: Neo Geo romsets
+        run: tools/test-neogeo.sh build/desktop/spark
       - name: Screenshots
         run: |
           tools/make-fake-sd.sh "$RUNNER_TEMP/sd"

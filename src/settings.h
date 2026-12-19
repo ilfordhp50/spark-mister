@@ -5,6 +5,7 @@
 
 #include "platform.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,7 @@ struct Settings {
     bool test_builds = false;
     bool large_text = false;  // Settings > Appearance > Text size
     bool wallpapers = true;   // Settings > Appearance > Wallpapers
+    std::map<std::string, std::string> cores;  // Settings > Library > Cores: system id -> "_Console/SNES_20261108"
     std::string time_zone;  // a POSIX TZ string for the clock; empty = the MiSTer's own (UTC unless set up)  // Settings > Updates offers test builds instead of releases
 
     void load(const std::string& spark_dir);
