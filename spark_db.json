@@ -1,0 +1,74 @@
+{
+ "base_files_url": "",
+ "db_id": "spark_mister",
+ "default_options": {},
+ "files": {
+  "Scripts/spark.sh": {
+   "hash": "5168ef30ae6258edd1f0da94605e544c",
+   "size": 946,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/Scripts--spark.sh"
+  },
+  "Scripts/spark_autostart.sh": {
+   "hash": "9b9b9089f15a8768ae9b1b26a3e4fee5",
+   "size": 1174,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/Scripts--spark_autostart.sh"
+  },
+  "spark/LICENSE.txt": {
+   "hash": "1ebbd3e34237af26da5dc08a4e440464",
+   "size": 35149,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--LICENSE.txt"
+  },
+  "spark/README.txt": {
+   "hash": "f74945e8dee92fc9f648813562f06086",
+   "size": 347,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--README.txt"
+  },
+  "spark/cacert.pem": {
+   "hash": "d60733028650e6d71d475a2396700faf",
+   "size": 180744,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--cacert.pem"
+  },
+  "spark/licenses/FreeType-FTL.txt": {
+   "hash": "9f37b4e6afa3fef9dba8932b16bd3f97",
+   "size": 6743,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--licenses--FreeType-FTL.txt"
+  },
+  "spark/licenses/Inter-OFL.txt": {
+   "hash": "5e95cb23ed621124015c5d23224ba2d3",
+   "size": 4377,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--licenses--Inter-OFL.txt"
+  },
+  "spark/licenses/SDL2-LICENSE.txt": {
+   "hash": "25231a5b96ccdd8f39eb53c07717be64",
+   "size": 884,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--licenses--SDL2-LICENSE.txt"
+  },
+  "spark/licenses/SDL2_ttf-LICENSE.txt": {
+   "hash": "2f6d9e01c97958aa851954ed5acf82ee",
+   "size": 878,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--licenses--SDL2_ttf-LICENSE.txt"
+  },
+  "spark/licenses/Silkscreen-OFL.txt": {
+   "hash": "7cbbc700e264e05ac8cc38b2d7e851f1",
+   "size": 4394,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--licenses--Silkscreen-OFL.txt"
+  },
+  "spark/spark": {
+   "hash": "1d7ef6c58766eed89c09cd848447cf2e",
+   "size": 4335032,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--spark"
+  },
+  "spark/spark_boot.sh": {
+   "hash": "6013e5a14d4af939516bc84e957106b2",
+   "size": 769,
+   "url": "https://github.com/ilfordhp50/spark-mister/releases/download/v0.3.0/spark--spark_boot.sh"
+  }
+ },
+ "folders": {
+  "Scripts": {},
+  "spark": {},
+  "spark/licenses": {}
+ },
+ "timestamp": 1797660937,
+ "zips": {}
+}
