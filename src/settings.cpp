@@ -54,6 +54,8 @@ void Settings::load(const std::string& spark_dir) {
             home_layout = v == "hero" ? "hero" : "classic";
         } else if (k == "text_size") {
             large_text = v == "large";
+        } else if (k == "wallpapers") {
+            wallpapers = v != "off";
         } else if (k == "time_zone") {
             time_zone = v.size() < 64 ? v : "";
         } else if (k == "list_view") {
@@ -141,6 +143,7 @@ void Settings::save(const std::string& spark_dir) const {
       << "list_view=" << list_view << "\n"
       << "time_zone=" << time_zone << "\n"
       << "text_size=" << (large_text ? "large" : "normal") << "\n"
+      << "wallpapers=" << (wallpapers ? "on" : "off") << "\n"
       << "hotkeys=" << (hotkeys ? 1 : 0) << "\n"
       << "web=" << (web ? 1 : 0) << "\n"
       << extra_;

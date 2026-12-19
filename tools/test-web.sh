@@ -201,4 +201,26 @@ api --data '{"remove":true}' "$U/api/theme" | grep -q '"ok":true' || fail "theme
 for _ in $(seq 20); do grep -q "^theme=midnight" "$T/sd/spark/settings.ini" && break; sleep 0.3; done
 grep -q "^theme=midnight" "$T/sd/spark/settings.ini" || fail "theme didn't go back to midnight"
 
+# Wallpapers.
+python3 -c "
+import zlib, struct, sys
+def png(w, h, path):
+    raw = b''.join(b'\\x00' + bytes([40, 90, 160]) * w for _ in range(h))
+    def ch(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    open(path, 'wb').write(b'\\x89PNG\\r\\n\\x1a\\n' + ch(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw)) + ch(b'IEND', b''))
+png(640, 480, sys.argv[1]); png(320, 240, sys.argv[2])" "$T/wall.png" "$T/small.png"
+api -H "X-Spark-Wall: home" -H "X-Spark-Show: 30" --data-binary "@$T/small.png" "$U/api/wallpaper-image" | grep -q "640" || fail "wrong-size wallpaper accepted"
+api -H "X-Spark-Wall: ../x" --data-binary "@$T/wall.png" "$U/api/wallpaper-image" | grep -q '"ok":false' || fail "bad wallpaper id accepted"
+api -H "X-Spark-Wall: home" -H "X-Spark-Show: 30" --data-binary "@$T/wall.png" "$U/api/wallpaper-image" | grep -q '"ok":true' || fail "wallpaper upload"
+cmp -s "$T/wall.png" "$T/sd/spark/wallpapers/home.png" || fail "wallpaper not saved"
+grep -qx "home=30" "$T/sd/spark/wallpapers.ini" || fail "wallpapers.ini: $(cat "$T/sd/spark/wallpapers.ini")"
+api "$U/api/wallpapers" | grep -q '"home":30' || fail "wallpaper list"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/wallpaper?pin=4321&id=home")" = 200 ] || fail "wallpaper download"
+api --data '{"id":"home","show":75}' "$U/api/wallpaper" | grep -q '"ok":true' || fail "wallpaper fade"
+grep -qx "home=75" "$T/sd/spark/wallpapers.ini" || fail "fade not saved"
+for _ in $(seq 20); do grep -q "wallpapers: 1 set" "$T/spark.log" && break; sleep 0.3; done
+grep -q "wallpapers: 1 set" "$T/spark.log" || fail "Spark didn't load the wallpaper"
+api --data '{"id":"home","remove":true}' "$U/api/wallpaper" | grep -q '"ok":true' || fail "wallpaper remove"
+[ -e "$T/sd/spark/wallpapers/home.png" ] && fail "wallpaper still there"
+
 echo "web: passed ($before -> $after games)"
