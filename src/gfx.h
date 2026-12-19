@@ -38,6 +38,10 @@ inline Color text_dim = Color::hex(0x9A9DBD);
 inline Color text_faint = Color::hex(0x5D6085);
 inline Color danger = Color::hex(0xFF6B6B);
 
+// Decorations a theme draws over Spark (the Christmas themes).
+enum Decor { kDecorSnow = 1, kDecorLights = 2, kDecorIcons = 4 };
+inline int decor = 0;
+
 struct Info {
     const char* id;    // kept in settings.ini
     const char* name;  // shown in Settings
@@ -103,6 +107,13 @@ public:
     SDL_Texture* shapes(const std::vector<std::vector<SDL_FPoint>>& polys, int w, int h, Color fill, Color border,
                         float border_w);
 
+    // Christmas decorations. Each is the same shape every frame for the
+    // same box, so nothing flickers.
+    void snow_cap(int x, int y, int w, int h);       // snow piled on a box's top edge
+    void icicles(int x, int y, int w, int max_len);  // icicles hanging from y
+    void lights(int w);                              // a string of coloured lights along the top
+    void snow_lumps(int x, int y, int w);            // a little snow on an icon
+
     // The four-point spark, centred on (cx, cy).
     void spark_icon(int cx, int cy, int size, Color c);
     // An arc spinner; t in seconds.
@@ -115,6 +126,7 @@ public:
 
 private:
     bool large_text_ = false;
+    bool in_decor_ = false;
     TTF_Font* font(Font f, int size);
     SDL_Texture* corner(int radius);
 

@@ -82,6 +82,7 @@ struct View {
     std::string title, body;  // Message
     int confirm = 0;          // Message: 0 = just OK; else what A does (App::Confirm)
     std::string yes;          // Message: label for A when confirming
+    bool about = false;       // Message: Settings > About, with the author's picture
 };
 
 class App {
@@ -179,6 +180,10 @@ private:
     void draw_radio();
     void draw_radio_icon(int cx, int cy, int size, Color c);
     void draw_apps_icon(int x, int y, int size, Color c);
+    void draw_logo_decor();
+    SDL_Texture* xmas_hat_ = nullptr;
+    SDL_Texture* about_pic_ = nullptr;
+    SDL_Texture* xmas_holly_ = nullptr;
     void draw_cloud_icon(int cx, int cy, int size, Color c);
     void open_radio();
     void draw_apps();

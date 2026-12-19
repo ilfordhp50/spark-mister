@@ -376,10 +376,14 @@ void App::change_setting(SetRow row, Button b) {
             if (b == Button::A) leave_to_mister();
             break;
         case SetRow::About:
-            if (b == Button::A)
-                show_message("Spark " SPARK_VERSION,
-                             "A games-first front end for MiSTer.\nFree software under the GPL-3.0.\n"
-                             "github.com/ilfordhp50/spark-mister");
+            if (b == Button::A) {
+                View v{Screen::Message};
+                v.title = "Spark " + pretty_version(SPARK_VERSION);
+                v.body = "A games-first front end for MiSTer.\nFree software under the GPL-3.0.\n"
+                         "github.com/ilfordhp50/spark-mister";
+                v.about = true;
+                push(v);
+            }
             break;
     }
     dirty_ = true;

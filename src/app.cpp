@@ -714,6 +714,11 @@ void App::draw() {
             break;
     }
     draw_art_status();
+    if (theme::decor & theme::kDecorLights) {
+        Screen sc = top().screen;
+        if (sc != Screen::Splash && sc != Screen::Launching && sc != Screen::InGame && sc != Screen::Returning)
+            g_->lights(kScreenW);
+    }
 }
 
 void App::draw_splash() {
@@ -735,6 +740,8 @@ void App::draw_header(const std::string& title, const std::string& right) {
 void App::draw_help(const std::vector<std::pair<const char*, std::string>>& hints) {
     g_->rect(0, kHelpY, kScreenW, kScreenH - kHelpY, theme::panel);
     g_->rect(0, kHelpY, kScreenW, 1, theme::line);
+    if (theme::decor & theme::kDecorLights) g_->icicles(0, kHelpY + 1, kScreenW, 10);
+    if (theme::decor & theme::kDecorSnow) g_->snow_cap(0, kHelpY, kScreenW, kScreenH - kHelpY);
     int x = 24;
     for (const auto& h : hints) x += g_->button_hint(x, kHelpY + 8, h.first, h.second) + 22;
     help_end_ = x - 22;
@@ -1033,12 +1040,37 @@ void App::draw_wallpaper() {
 
 void App::draw_message() {
     View& v = top();
-    g_->round_rect(60, 110, 520, 240, 18, theme::panel);
-    g_->text(v.title, Font::Heavy, 26, kScreenW / 2, 140, theme::text, Align::Center, 480);
-    // Body: split on newlines, then wrap long lines by words.
     int y = 196;
+    if (v.about) {  // Settings > About: the author's picture and name, then the text
+        g_->round_rect(60, 40, 520, 386, 18, theme::panel);
+        g_->text(v.title, Font::Heavy, 26, kScreenW / 2, 62, theme::text, Align::Center, 480);
+        if (!about_pic_) {
+            const uint8_t* data = nullptr;
+            size_t size = 0;
+            int iw = 0, ih = 0, n = 0;
+            if (picture("about-photo", &data, &size))
+                if (unsigned char* px = stbi_load_from_memory(data, int(size), &iw, &ih, &n, 4)) {
+                    about_pic_ = SDL_CreateTexture(p_.renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, iw, ih);
+                    if (about_pic_) {
+                        SDL_UpdateTexture(about_pic_, nullptr, px, iw * 4);
+                        SDL_SetTextureBlendMode(about_pic_, SDL_BLENDMODE_BLEND);
+                    }
+                    stbi_image_free(px);
+                }
+        }
+        if (about_pic_) {
+            SDL_Rect d{kScreenW / 2 - 60, 106, 120, 120};
+            SDL_RenderCopy(p_.renderer(), about_pic_, nullptr, &d);
+        }
+        g_->text("ilfordhp5", Font::Semi, 18, kScreenW / 2, 236, theme::accent, Align::Center);
+        y = 288;
+    } else {
+        g_->round_rect(60, 110, 520, 240, 18, theme::panel);
+        g_->text(v.title, Font::Heavy, 26, kScreenW / 2, 140, theme::text, Align::Center, 480);
+    }
+    // Body: split on newlines, then wrap long lines by words.
     size_t start = 0;
-    while (start <= v.body.size() && y < 330) {
+    while (start <= v.body.size() && y < (v.about ? 400 : 330)) {
         size_t nl = v.body.find('\n', start);
         std::string para = v.body.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
         std::string line;

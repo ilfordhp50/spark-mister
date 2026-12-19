@@ -26,7 +26,7 @@ bool picture(const std::string& name, const uint8_t** data, size_t* size) {
 }
 
 const char* theme_picture(const std::string& theme_id) {
-    if (theme_id == "christmas") return "christmas-night";
+    if (theme_id.compare(0, 9, "christmas") == 0) return "christmas-night";
     return "";
 }
 
