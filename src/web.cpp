@@ -2,6 +2,8 @@
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
+#include "gfx.h"
+#include "stb_image.h"
 #include "log.h"
 
 #include "boxart.h"
@@ -33,6 +35,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <random>
 #include <set>
 #include <sstream>
@@ -45,6 +48,13 @@ extern const size_t web_index_html_size;
 #endif
 
 namespace spark {
+
+namespace {
+bool wall_id_ok(const std::string& id) {
+    return !id.empty() && id.size() <= 24 &&
+           id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos;
+}
+}  // namespace
 
 namespace {
 
@@ -744,6 +754,58 @@ void WebServer::serve(int fd) {
         handle_art_missing(fd);
         return;
     }
+    if (r.method == "GET" && r.path == "/api/wallpapers") {
+        std::string out = "{\"ok\":true,\"walls\":{";
+        bool first = true;
+        for (const auto& w : read_wallpapers()) {
+            out += std::string(first ? "" : ",") + json_str(w.first) + ":" + std::to_string(w.second);
+            first = false;
+        }
+        reply(fd, 200, out + "}}");
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/wallpaper") {
+        std::string id = query_param(r.query, "id");
+        std::ifstream in(spark_dir_ + "/wallpapers/" + id + ".png", std::ios::binary);
+        if (!wall_id_ok(id) || !in) {
+            reply_error(fd, 404, "No picture");
+            return;
+        }
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        send_bytes(fd, "image/png", data, 0);
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/theme") {
+        auto hex = [](unsigned v) {
+            char b[16];
+            std::snprintf(b, sizeof b, "\"#%06X\"", v & 0xFFFFFF);
+            return std::string(b);
+        };
+        std::string out = "{\"ok\":true,\"bases\":[";
+        bool first = true;
+        for (const theme::Base& b : theme::bases()) {
+            out += std::string(first ? "" : ",") + "{\"id\":\"" + b.id + "\",\"name\":" + json_str(b.name) +
+                   ",\"bg\":" + hex(b.bg) + ",\"panel\":" + hex(b.panel) + ",\"accent\":" + hex(b.accent) +
+                   ",\"text\":" + hex(b.text) + "}";
+            first = false;
+        }
+        out += "],\"custom\":";
+        std::ifstream f(spark_dir_ + "/theme.ini");
+        std::map<std::string, std::string> kv;
+        std::string line;
+        while (std::getline(f, line)) {
+            size_t eq = line.find('=');
+            if (eq != std::string::npos) kv[line.substr(0, eq)] = line.substr(eq + 1);
+        }
+        if (kv.count("bg") && kv.count("panel") && kv.count("accent") && kv.count("text"))
+            out += "{\"name\":" + json_str(kv["name"]) + ",\"bg\":" + json_str(kv["bg"]) + ",\"panel\":" +
+                   json_str(kv["panel"]) + ",\"accent\":" + json_str(kv["accent"]) + ",\"text\":" + json_str(kv["text"]) +
+                   "}";
+        else
+            out += "null";
+        reply(fd, 200, out + "}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/prefs") {
         std::string out;
         {
@@ -842,6 +904,10 @@ void WebServer::serve(int fd) {
         handle_upload(fd, r, rest);
         return;
     }
+    if (r.method == "POST" && r.path == "/api/wallpaper-image") {
+        handle_wallpaper_image(fd, r, rest);
+        return;
+    }
     if (r.method == "POST" && r.path == "/api/restore") {
         handle_restore(fd, r, rest);
         return;
@@ -884,6 +950,8 @@ void WebServer::serve(int fd) {
     else if (r.method == "POST" && r.path == "/api/thegamesdb") handle_tgdb_key(fd, body);
     else if (r.method == "POST" && r.path == "/api/radio") handle_radio(fd, body);
     else if (r.method == "POST" && r.path == "/api/prefs") handle_prefs(fd, body);
+    else if (r.method == "POST" && r.path == "/api/theme") handle_theme(fd, body);
+    else if (r.method == "POST" && r.path == "/api/wallpaper") handle_wallpaper(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
@@ -1086,6 +1154,11 @@ bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* re
             *error = "Not in Spark's list (any more)";
             return false;
         }
+        auto d = discs_.find(rel);  // and every disc of it
+        if (d != discs_.end())
+            for (const std::string& other : d->second)
+                for (const std::string& f : files_of_game(root_, other))
+                    if (std::find(files.begin(), files.end(), f) == files.end()) files.push_back(f);
         // A zip goes with every game in it: their pictures too.
         for (const auto& g : games_)
             for (const std::string& f : files)
@@ -1102,10 +1175,12 @@ bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* re
     for (const std::string& a : art)
         if (!a.empty()) std::remove((root_ + "/" + a).c_str());
     // A game in its own folder (games/PSX/Game/...): drop the folder if it's empty now.
-    size_t slash = rel.find_last_of('/');
-    if (slash != std::string::npos && std::count(rel.begin(), rel.end(), '/') >= 3 &&
-        lower(rel).find(".zip/") == std::string::npos)
-        rmdir((root_ + "/" + rel.substr(0, slash)).c_str());
+    for (const std::string& f : files) {  // each disc may have its own folder
+        size_t slash = f.find_last_of('/');
+        if (slash != std::string::npos && std::count(f.begin(), f.end(), '/') >= 3 &&
+            lower(f).find(".zip/") == std::string::npos)
+            rmdir((root_ + "/" + f.substr(0, slash)).c_str());
+    }
     std::lock_guard<std::mutex> l(mu_);
     for (auto it = games_.begin(); it != games_.end();) {
         bool gone = false;
@@ -1280,6 +1355,143 @@ void WebServer::handle_restore(int fd, const Request& r, const std::string& rest
                  j["version"].text().c_str());
     restored_ = true;
     reply(fd, 200, "{\"ok\":true,\"files\":" + std::to_string(put.size()) + "}");
+}
+
+// The theme maker: {"name", "bg", "panel", "accent", "text" (#RRGGBB), "use"},
+// or {"remove": true}.
+// ---- wallpapers ----------------------------------------------------------------
+// spark/wallpapers/<id>.png, 640x480, already sized by the page; spark/wallpapers.ini
+// holds id=percent (how much of the picture shows).
+
+std::map<std::string, int> WebServer::read_wallpapers() const {
+    std::map<std::string, int> w;
+    std::ifstream in(spark_dir_ + "/wallpapers.ini");
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos || !wall_id_ok(line.substr(0, eq))) continue;
+        w[line.substr(0, eq)] = std::max(5, std::min(100, std::atoi(line.c_str() + eq + 1)));
+    }
+    return w;
+}
+
+bool WebServer::write_wallpapers(const std::map<std::string, int>& w) const {
+    std::string path = spark_dir_ + "/wallpapers.ini";
+    std::ofstream o(path + ".new", std::ios::trunc);
+    for (const auto& e : w) o << e.first << "=" << e.second << "\n";
+    if (!o.flush()) return false;
+    o.close();
+    return std::rename((path + ".new").c_str(), path.c_str()) == 0;
+}
+
+// The picture itself: a PNG the page made at 640x480. Headers: X-Spark-Wall (id), X-Spark-Show (percent).
+void WebServer::handle_wallpaper_image(int fd, const Request& r, const std::string& rest) {
+    auto h = r.headers.find("x-spark-wall");
+    std::string id = h == r.headers.end() ? "" : h->second;
+    if (!wall_id_ok(id)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    if (r.length <= 0 || r.length > 4LL * 1024 * 1024) {
+        reply_error(fd, 413, "That picture is too big. Try a smaller one.");
+        return;
+    }
+    std::string body = rest;
+    char chunk[16384];
+    while ((long long)body.size() < r.length) {
+        ssize_t n = recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) return;
+        body.append(chunk, size_t(n));
+    }
+    int w = 0, hgt = 0, n = 0;
+    if (body.size() < 8 || body.compare(0, 8, "\x89PNG\r\n\x1a\n") != 0 ||
+        !stbi_info_from_memory(reinterpret_cast<const unsigned char*>(body.data()), int(body.size()), &w, &hgt, &n) ||
+        w != 640 || hgt != 480) {
+        reply_error(fd, 400, "Spark needs a 640 \xC3\x97 480 PNG. The upload page makes one for you: try again from there.");
+        return;
+    }
+    std::string dir = spark_dir_ + "/wallpapers";
+    mkdir(dir.c_str(), 0755);
+    std::string path = dir + "/" + id + ".png";
+    std::ofstream o(path + ".new", std::ios::binary | std::ios::trunc);
+    if (!o || !(o << body) || !o.flush()) {
+        reply_error(fd, 500, "Spark couldn\xE2\x80\x99t save to the SD card. Check that it isn\xE2\x80\x99t full.");
+        return;
+    }
+    o.close();
+    std::rename((path + ".new").c_str(), path.c_str());
+    auto s = r.headers.find("x-spark-show");
+    std::map<std::string, int> all = read_wallpapers();
+    all[id] = std::max(5, std::min(100, s == r.headers.end() ? 40 : std::atoi(s->second.c_str())));
+    write_wallpapers(all);
+    wall_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+// {"id": id, "show": percent} or {"id": id, "remove": true}.
+void WebServer::handle_wallpaper(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j) || !wall_id_ok(j["id"].text())) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string id = j["id"].text();
+    std::map<std::string, int> all = read_wallpapers();
+    if (j["remove"].text() == "true") {
+        all.erase(id);
+        std::remove((spark_dir_ + "/wallpapers/" + id + ".png").c_str());
+    } else {
+        if (!all.count(id)) {
+            reply_error(fd, 404, "There\xE2\x80\x99s no picture there yet.");
+            return;
+        }
+        all[id] = std::max(5, std::min(100, std::atoi(j["show"].text().c_str())));
+    }
+    if (!write_wallpapers(all)) {
+        reply_error(fd, 500, "Spark couldn\xE2\x80\x99t save to the SD card. Check that it isn\xE2\x80\x99t full.");
+        return;
+    }
+    wall_changed_ = true;
+    reply(fd, 200, "{\"ok\":true}");
+}
+
+void WebServer::handle_theme(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string path = spark_dir_ + "/theme.ini";
+    if (j["remove"].text() == "true") {
+        std::remove(path.c_str());
+        theme_cmd_ = 3;
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
+    std::string out;
+    std::string name = j["name"].text();
+    for (char& c : name)
+        if (c == '\n' || c == '\r' || c == '=') c = ' ';
+    if (name.size() > 24) name.resize(24);
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    out += "name=" + (name.empty() ? std::string("My theme") : name) + "\n";
+    for (const char* k : {"bg", "panel", "accent", "text"}) {
+        std::string v = j[k].text();
+        if (v.size() != 7 || v[0] != '#' || v.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) {
+            reply_error(fd, 400, "Colors are written like #FFB547.");
+            return;
+        }
+        out += std::string(k) + "=" + v + "\n";
+    }
+    std::ofstream o(path + ".new", std::ios::trunc);
+    if (!(o << out)) {
+        reply_error(fd, 500, "Spark couldn\xE2\x80\x99t save to the SD card. Check that it isn\xE2\x80\x99t full.");
+        return;
+    }
+    o.close();
+    std::rename((path + ".new").c_str(), path.c_str());
+    theme_cmd_ = j["use"].text() == "true" ? 2 : 1;
+    reply(fd, 200, "{\"ok\":true}");
 }
 
 // {"source": key, "on": bool} or {"system": id, "hidden": bool}.

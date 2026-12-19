@@ -12,6 +12,7 @@
 #include <sstream>
 #include <cctype>
 #include <map>
+#include "stb_image.h"
 #include <cstdlib>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -46,7 +47,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::Wallpapers, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
@@ -67,7 +68,7 @@ bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
-           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone || r == SetRow::TextSize;
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone || r == SetRow::TextSize || r == SetRow::Wallpapers;
 }
 
 // Controller setup asks for these, in this order.
@@ -127,6 +128,8 @@ App::App(Platform& platform, bool fast_start) : p_(platform), lib_(platform.root
 
 App::~App() {
     if (scan_thread_.joinable()) scan_thread_.join();
+    for (auto& w : wall_vis_)
+        if (w.second.tex) SDL_DestroyTexture(w.second.tex);
     if (pad_body_) SDL_DestroyTexture(pad_body_);
     if (pad_back_) SDL_DestroyTexture(pad_back_);
 }
@@ -156,6 +159,8 @@ int App::run() {
     apply_time_zone();
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
+    theme::load_custom(p_.spark_dir());
+    load_wallpapers();
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
@@ -410,7 +415,7 @@ void App::open_systems() {
     push(v);
 }
 
-void App::launch(int game) {
+void App::launch(int game, int disc) {
     const Game& g = lib_.games()[game];
     std::string err;
     // A BIOS the core can't run without: say which file, and where it goes.
@@ -424,7 +429,21 @@ void App::launch(int game) {
                          (web_address_.empty() ? std::string(".") : ": " + web_address_));
         return;
     }
-    std::string path = lib_.prepare_launch(g, p_.temp_dir(), err);
+    if (g.discs.size() > 1 && disc < 0) {  // ask which disc, starting from the last one played
+        View v{Screen::DiscPick};
+        v.system = game;
+        for (int i = 0; i < int(g.discs.size()); ++i) v.items.push_back(i);
+        v.sel = std::max(0, std::min(last_disc(g), int(g.discs.size()) - 1));
+        push(v);
+        return;
+    }
+    Game one = g;
+    if (disc >= 0 && disc < int(g.discs.size())) {
+        one.path = g.discs[disc];
+        set_last_disc(g, disc);
+        std::fprintf(stderr, "spark: %s: disc %d of %d\n", g.title.c_str(), disc + 1, int(g.discs.size()));
+    }
+    std::string path = lib_.prepare_launch(one, p_.temp_dir(), err);
     if (path.empty()) {
         show_message("Can\xE2\x80\x99t start this game", err);
         return;
@@ -594,7 +613,7 @@ void App::publish_prefs() {
                ",\"can\":" + (can ? "true" : "false") + "}";
         first = false;
     }
-    out += "],\"systems\":[";
+    out += "],\"theme\":" + json_str(settings_.theme) + ",\"systems\":[";
     first = true;
     const auto& systems = Library::systems();
     for (int i = 0; i < int(systems.size()); ++i) {
@@ -863,6 +882,9 @@ void App::handle(Button b) {
             break;
         case Screen::HideSystems:
             handle_hide_systems(b);
+            break;
+        case Screen::DiscPick:
+            handle_disc_pick(b);
             break;
         case Screen::ArtFinder:
             handle_art_finder(b);
@@ -1166,6 +1188,10 @@ void App::handle_settings(Button b) {
 void App::change_setting(SetRow row, Button b) {
     int step = b == Button::Left ? -1 : 1;
     switch (row) {
+        case SetRow::Wallpapers:
+            settings_.wallpapers = !settings_.wallpapers;
+            settings_.save(p_.spark_dir());
+            break;
         case SetRow::TextSize:
             settings_.large_text = !settings_.large_text;
             settings_.save(p_.spark_dir());
@@ -1569,6 +1595,21 @@ void App::update_web() {
         dirty_ = true;
     }
     if (web_->take_restored()) reload_after_restore();
+    if (int tc = web_->take_theme_cmd()) {
+        bool have = theme::load_custom(p_.spark_dir());
+        if (tc == 2 && have) settings_.theme = "custom";
+        if (settings_.theme == "custom" && !have) settings_.theme = "midnight";
+        settings_.save(p_.spark_dir());
+        theme::apply(settings_.theme);
+        std::fprintf(stderr, "spark: theme maker: %s\n", tc == 3 ? "removed your theme" : tc == 2 ? "using your theme" : "saved your theme");
+        dirty_ = true;
+        publish_prefs();
+    }
+    if (web_->take_wallpapers_changed()) {
+        load_wallpapers();
+        dirty_ = true;
+        std::fprintf(stderr, "spark: wallpapers: %d set\n", int(wall_vis_.size()));
+    }
     if (web_->take_radio_changed()) {
         radio_->reload();
         dirty_ = true;
@@ -1607,12 +1648,14 @@ void App::update_web() {
         };
         std::string json = "[";
         std::map<std::string, std::string> art, sys;
+        std::map<std::string, std::vector<std::string>> discs;
         for (int i : lib_.all_sorted(true)) {
             const Game& g = lib_.games()[i];
             const System& s = Library::systems()[g.system];
             std::string r = rel(g.path);
             art[r] = rel(art_->file_for(g));
             sys[r] = s.id;
+            for (size_t d = 1; d < g.discs.size(); ++d) discs[r].push_back(rel(g.discs[d]));
             if (json.size() > 1) json += ",";
             json += "{\"p\":" + js(r) + ",\"t\":" + js(g.title) + ",\"g\":" + js(g.tags) + ",\"s\":" + js(s.name) +
                     ",\"i\":" + js(s.id) + ",\"h\":" + js(s.short_name) + ",\"k\":\"" + [&] {
@@ -1622,6 +1665,7 @@ void App::update_web() {
                     }() + "\"}";
         }
         json += "]";
+        web_->set_discs(std::move(discs));
         web_->set_games(std::move(json), std::move(art), std::move(sys));
     }
     if (activity_.revision() != web_activity_rev_) {
@@ -1903,10 +1947,9 @@ void App::draw_info() {
                  fx, fy, theme::text_dim, Align::Left, fw);
         fy += 26;
         if (!meta_->busy()) {
-            g_->text("Skraper\xE2\x80\x99s gamelist.xml adds them:", Font::Body, 14, fx, fy, theme::text_faint,
-                     Align::Left, fw);
-            g_->text("see the upload page.", Font::Body, 14, fx, fy + 19, theme::text_faint, Align::Left, fw);
-            fy += 38;
+            int n = g_->text_lines("Skraper\xE2\x80\x99s gamelist.xml adds them: see the upload page.", Font::Body, 14, fx,
+                                   fy, theme::text_faint, fw, 3, g_->line_height(Font::Body, 14) - 1);
+            fy += n * (g_->line_height(Font::Body, 14) - 1) + 4;
         }
     }
     if (tall && wiki_pending) {
@@ -2664,6 +2707,7 @@ void App::draw_pad_setup() {
 void App::draw() {
     if (saver_on_) return draw_saver();
     g_->clear(theme::bg);
+    draw_wallpaper();
     switch (top().screen) {
         case Screen::Splash: draw_splash(); break;
         case Screen::Home: draw_home(); break;
@@ -2674,6 +2718,7 @@ void App::draw() {
         case Screen::Radio: draw_radio(); break;
         case Screen::Apps: draw_apps(); break;
         case Screen::HideSystems: draw_hide_systems(); break;
+        case Screen::DiscPick: draw_disc_pick(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::ArtFinder: draw_art_finder(); break;
@@ -2889,7 +2934,8 @@ void App::draw_apps() {
         if (i == kAppRadio) draw_radio_icon(x + 46, y + 46, 36, ic);
         else draw_cloud_icon(x + 46, y + 47, 38, ic);
         g_->text(apps[i].name, Font::Heavy, 20, x + 94, y + 16, theme::text);
-        g_->text(apps[i].about, Font::Body, 14, x + 94, y + 46, theme::text_dim, Align::Left, w - 120);
+        g_->text_lines(apps[i].about, Font::Body, 14, x + 94, y + 46, theme::text_dim, w - 120, 2,
+                       g_->line_height(Font::Body, 14) - 2);
         bool live = i == kAppRadio && (rs == Radio::State::Playing || rs == Radio::State::Connecting);
         int sw = g_->text_width(apps[i].status, Font::Semi, 12) + 20;
         g_->round_rect(x + w - 16 - sw, y + 16, sw, 24, 12, live ? theme::accent : theme::line);
@@ -3373,6 +3419,7 @@ static const char* screen_name(Screen s) {
         case Screen::Radio: return "radio";
         case Screen::Apps: return "apps";
         case Screen::HideSystems: return "hide-systems";
+        case Screen::DiscPick: return "disc-pick";
     }
     return "?";
 }
@@ -3443,6 +3490,7 @@ void App::reload_after_restore() {
     apply_time_zone();
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
+    theme::load_custom(p_.spark_dir());
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     p_.set_pad_maps(pad_maps_);
@@ -4567,9 +4615,98 @@ void App::draw_net_panel(int x, int y, int w, int h) {
     g_->text("top " + net_rate(top), Font::Body, 13, gx + gw, gy + gh + 6, theme::text_faint, Align::Right);
 }
 
+// ---------------------------------------------------------------------------
+// Wallpapers: spark/wallpapers/<id>.png (640x480, made by the upload page) and
+// spark/wallpapers.ini (id=percent). A system's picture shows on its game list,
+// then the screen's own ("home", "games", "settings"), then "all".
+// ---------------------------------------------------------------------------
+
+void App::load_wallpapers() {
+    for (auto& w : wall_vis_)
+        if (w.second.tex) SDL_DestroyTexture(w.second.tex);
+    wall_vis_.clear();
+    std::ifstream in(p_.spark_dir() + "/wallpapers.ini");
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos || eq == 0) continue;
+        std::string id = line.substr(0, eq);
+        if (id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) continue;
+        struct stat st{};
+        if (stat((p_.spark_dir() + "/wallpapers/" + id + ".png").c_str(), &st) != 0) continue;
+        Wallpaper w;
+        w.vis = std::max(5, std::min(100, std::atoi(line.c_str() + eq + 1)));
+        wall_vis_[id] = w;
+    }
+}
+
+void App::draw_wallpaper() {
+    if (!settings_.wallpapers || wall_vis_.empty()) return;
+    const View& v = top();
+    std::vector<std::string> want;
+    switch (v.screen) {
+        case Screen::Splash:
+        case Screen::Launching:
+        case Screen::InGame: return;
+        case Screen::Home: want = {"home"}; break;
+        case Screen::Games:
+            if (v.system >= 0 && v.system < int(Library::systems().size())) want.push_back(Library::systems()[v.system].id);
+            want.push_back("games");
+            break;
+        case Screen::Systems:
+            if (v.sel >= 0 && v.sel < int(v.items.size()) && v.items[v.sel] >= 0 &&
+                v.items[v.sel] < int(Library::systems().size()))
+                want.push_back(Library::systems()[v.items[v.sel]].id);
+            want.push_back("games");
+            break;
+        case Screen::Settings:
+        case Screen::HideSystems:
+        case Screen::PadSetup:
+        case Screen::Hotkeys: want = {"settings"}; break;
+        default: break;
+    }
+    want.push_back("all");
+    for (const std::string& id : want) {
+        auto it = wall_vis_.find(id);
+        if (it == wall_vis_.end()) continue;
+        Wallpaper& w = it->second;
+        if (!w.tex && !w.tried) {
+            w.tried = true;
+            int iw = 0, ih = 0, n = 0;
+            std::string file = p_.spark_dir() + "/wallpapers/" + id + ".png";
+            if (unsigned char* px = stbi_load(file.c_str(), &iw, &ih, &n, 4)) {
+                if (iw == kScreenW && ih == kScreenH) {
+                    w.tex = SDL_CreateTexture(p_.renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, iw, ih);
+                    if (w.tex) {
+                        SDL_UpdateTexture(w.tex, nullptr, px, iw * 4);
+                        SDL_SetTextureBlendMode(w.tex, SDL_BLENDMODE_BLEND);
+                    }
+                }
+                stbi_image_free(px);
+            }
+            if (!w.tex) std::fprintf(stderr, "spark: wallpapers: couldn't read %s\n", file.c_str());
+        }
+        if (!w.tex) continue;
+        SDL_SetTextureAlphaMod(w.tex, Uint8(w.vis * 255 / 100));
+        SDL_RenderCopy(p_.renderer(), w.tex, nullptr, nullptr);
+        return;
+    }
+}
+
 // A Settings row's name, value and help line (also for the upload page).
 void App::row_text(SetRow row, std::string& label, std::string& value, std::string& about) {
     switch (row) {
+        case SetRow::Wallpapers:
+            label = "Wallpapers";
+            if (wall_vis_.empty()) {
+                value = "None yet";
+                about = "Add your own pictures behind Spark\xE2\x80\x99s menus on the upload page, under Theme maker.";
+            } else {
+                value = settings_.wallpapers ? "On" : "Off";
+                about = settings_.wallpapers ? "Your pictures show faintly behind the menus. Change them on the upload page, under Theme maker."
+                                             : "Your pictures are kept, but Spark shows its plain background.";
+            }
+            break;
         case SetRow::TextSize:
             label = "Text size";
             value = settings_.large_text ? "Large" : "Normal";
@@ -4969,8 +5106,9 @@ void App::draw_settings() {
             g_->text(kSetGroups[g].name, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
             g_->text(value + "  \xE2\x80\xBA", Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right, 360);
         }
-        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, std::max(kListTop + 4 + kRows * kRowStep + 4, kListTop + 4 + kSetGroupCount * gstep + 4),
-                 theme::text_faint, Align::Left, 584);
+        g_->text_lines(kSetGroups[v.sel].about, Font::Body, 16, 28,
+                       std::max(kListTop + 4 + kRows * kRowStep + 4, kListTop + 4 + kSetGroupCount * gstep + 4),
+                       theme::text_faint, 584, 2, g_->line_height(Font::Body, 16) - 2);
         draw_help({{"A", "Open"}, {"B", "Back"}});
         return;
     }
@@ -5001,7 +5139,8 @@ void App::draw_settings() {
         int py = kListTop + 4 + kSetRowCount * kRowStep + 6;
         draw_net_panel(20, py, 600, kListTop + 4 + kRows * kRowStep - 6 - py);
     }
-    g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+    g_->text_lines(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, 584, 2,
+                   g_->line_height(Font::Body, 16) - 2);
     bool has_value = row_cycles(rows[v.sel]);
     if (rows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
     else if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});
@@ -5268,6 +5407,88 @@ void App::draw_hide_systems() {
         g_->round_rect(x + w + 6, top + pos, 4, bar, 2, theme::line);
     }
     draw_help({{"A", lib_.hidden(v.items[v.sel]) ? "Show" : "Hide"}, {"B", "Back"}});
+}
+
+// Which disc was played last, per game (spark/discs.txt: disc 1's path, tab,
+// the disc number counted from 0).
+int App::last_disc(const Game& g) {
+    std::ifstream f(p_.spark_dir() + "/discs.txt");
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t tab = line.rfind('\t');
+        if (tab != std::string::npos && line.compare(0, tab, g.path) == 0 && tab == g.path.size())
+            return std::max(0, std::atoi(line.c_str() + tab + 1));
+    }
+    return -1;
+}
+
+void App::set_last_disc(const Game& g, int disc) {
+    std::string path = p_.spark_dir() + "/discs.txt", out = g.path + "\t" + std::to_string(disc) + "\n";
+    {
+        std::ifstream f(path);
+        std::string line;
+        int kept = 0;
+        while (std::getline(f, line) && kept < 500) {
+            size_t tab = line.rfind('\t');
+            if (tab == std::string::npos || line.compare(0, tab, g.path) == 0) continue;
+            out += line + "\n";
+            ++kept;
+        }
+    }
+    std::ofstream o(path + ".new", std::ios::trunc);
+    if (o << out) {
+        o.close();
+        std::rename((path + ".new").c_str(), path.c_str());
+    }
+}
+
+void App::handle_disc_pick(Button b) {
+    View& v = top();
+    const int n = int(v.items.size());
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up:
+        case Button::Left: v.sel = (v.sel + n - 1) % n; break;
+        case Button::Down:
+        case Button::Right: v.sel = (v.sel + 1) % n; break;
+        case Button::A: {
+            int game = v.system, disc = v.items[v.sel];
+            pop();
+            launch(game, disc);
+            return;
+        }
+        default: return;
+    }
+    dirty_ = true;
+}
+
+void App::draw_disc_pick() {
+    View& v = top();
+    const Game& g = lib_.games()[v.system];
+    draw_header(g.title, Library::systems()[g.system].name);
+    if (settings_.box_art && art_->get(p_.renderer(), g)) {
+        draw_art(g, 24, 76, 240, 330);
+    } else {  // no picture: the system's color, as in the game lists
+        const System& s = Library::systems()[g.system];
+        g_->round_rect(44, 150, 200, 182, 12, Color::hex(s.color));
+        g_->text(s.short_name, Font::Pixel, 34, 144, 216, Color::hex(0x0D0E1A, 200), Align::Center);
+    }
+    const int x = 288, w = 328, h = 48, gap = 8;
+    g_->text("Which disc?", Font::Semi, 20, x, 82, theme::text);
+    g_->text("To change discs while you play, press Home", Font::Body, 14, x, 108, theme::text_dim);
+    g_->text("and load the next one from MiSTer\xE2\x80\x99s menu.", Font::Body, 14, x, 126, theme::text_dim);
+    int last = last_disc(g);
+    int rows = std::min(int(v.items.size()), 4), first = std::max(0, std::min(v.sel - 2, int(v.items.size()) - rows));
+    for (int r = 0; r < rows; ++r) {
+        int k = first + r;
+        bool sel = k == v.sel;
+        int y = 160 + r * (h + gap);
+        g_->round_rect(x, y, w, h, 12, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, h, 12, 2, theme::accent);
+        g_->text("Disc " + std::to_string(k + 1), Font::Semi, 18, x + 18, y + 12, theme::text);
+        if (k == last) g_->text("Played last", Font::Body, 14, x + w - 18, y + 15, theme::text_dim, Align::Right);
+    }
+    draw_help({{"A", "Play"}, {"B", "Back"}});
 }
 
 }  // namespace spark

@@ -76,6 +76,38 @@
   li.st .fav.on { color: var(--accent); }
   li.st button.p { padding: 6px 12px; font-size: 14px; }
   li.st button.p:not(.on) { background: var(--panel-hi); color: var(--text); }
+  .tm { display: grid; grid-template-columns: 260px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 720px) { .tm { grid-template-columns: 1fr; } }
+  .tm label { display: block; margin: 12px 0 4px; color: var(--dim); font-size: 14px; }
+  .tm .cl { display: flex; gap: 10px; align-items: center; }
+  .tm input[type=color] { width: 48px; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: none; padding: 2px; }
+  .tm code { color: var(--dim); font-size: 13px; }
+  .pv { width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; position: relative;
+        font-family: Inter, system-ui, sans-serif; border: 1px solid var(--line); container-type: inline-size; }
+  .pv * { box-sizing: border-box; }
+  .pv .hd { position: absolute; left: 4.4%; right: 4.4%; top: 4%; display: flex; justify-content: space-between;
+            font-size: 3.4cqw; font-weight: 800; letter-spacing: .25em; }
+  .pv .hd small { font-size: 2.3cqw; font-weight: 400; letter-spacing: 0; }
+  .pv .cp { position: absolute; left: 4.4%; top: 13.5%; font-size: 2.6cqw; }
+  .pv .cards { position: absolute; left: 4.4%; right: 4.4%; top: 19.5%; height: 36%; display: flex; gap: 2.5%; }
+  .pv .card { flex: 1; border-radius: 2cqw; padding: 2.4cqw; display: flex; flex-direction: column; justify-content: flex-end; }
+  .pv .card b { font-size: 2.6cqw; } .pv .card span { font-size: 2cqw; }
+  .pv .card i { flex: 1; border-radius: 1.2cqw; margin-bottom: 1.6cqw; }
+  .pv .tiles { position: absolute; left: 4.4%; right: 4.4%; top: 61%; display: grid; grid-template-columns: repeat(3, 1fr);
+               gap: 2.2cqw 2.5%; }
+  .pv .tile { border-radius: 1.8cqw; padding: 2.6cqw 3cqw; font-size: 3cqw; font-weight: 600; }
+  .pv .help { position: absolute; left: 0; right: 0; bottom: 0; height: 8.3%; display: flex; align-items: center; gap: 3cqw;
+              padding: 0 4.4%; font-size: 2.4cqw; }
+  .pv .help em { font-style: normal; font-weight: 800; border-radius: 99px; width: 3.6cqw; height: 3.6cqw; display: inline-grid;
+                 place-items: center; margin-right: 1cqw; font-size: 2cqw; }
+  .wp { display: grid; grid-template-columns: 260px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 720px) { .wp { grid-template-columns: 1fr; } }
+  .wp label { display: block; margin: 12px 0 4px; color: var(--dim); font-size: 14px; }
+  .wp input[type=range] { width: 100%; accent-color: var(--accent); }
+  #wp-canvas { width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; border: 1px solid var(--line); display: block;
+               touch-action: none; cursor: grab; }
+  .wp-set { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .wp-set button { padding: 6px 12px; font-size: 13px; }
   .sw { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
   .sw:first-of-type { border-top: 0; }
   .sw div { flex: 1; min-width: 0; }
@@ -528,6 +560,79 @@
       <table id="d-cov"></table>
     </section>
 
+    <div data-tab="theme"><h2 class="page">Theme maker</h2>
+      <p class="lead">Make Spark your own colors. You'll find your theme on the TV in Settings › Appearance › Theme.</p>
+      <section>
+        <div class="tm">
+          <div>
+            <label for="tm-base">Start from</label>
+            <select id="tm-base"></select>
+            <label for="tm-name">Name</label>
+            <input id="tm-name" type="text" maxlength="24" placeholder="My theme">
+            <label>Background</label><div class="cl"><input type="color" id="tm-bg"><code id="tm-bg-v"></code></div>
+            <label>Panels</label><div class="cl"><input type="color" id="tm-panel"><code id="tm-panel-v"></code></div>
+            <label>Highlight</label><div class="cl"><input type="color" id="tm-accent"><code id="tm-accent-v"></code></div>
+            <label>Text</label><div class="cl"><input type="color" id="tm-text"><code id="tm-text-v"></code></div>
+            <p class="note" id="tm-warn"></p>
+          </div>
+          <div>
+            <div class="pv" id="tm-pv">
+              <div class="hd"><span>✦ SPARK</span><small>2,803 games</small></div>
+              <div class="cp">Continue playing</div>
+              <div class="cards">
+                <div class="card sel"><i></i><b>Super Metroid</b><span>2 h 10 min</span></div>
+                <div class="card"><i></i><b>Chrono Trigger</b><span>Yesterday</span></div>
+                <div class="card"><i></i><b>Castlevania</b><span>Tuesday</span></div>
+              </div>
+              <div class="tiles"><div class="tile">All games</div><div class="tile">Systems</div><div class="tile">Activity</div>
+                <div class="tile">Favorites</div><div class="tile">Settings</div><div class="tile">Apps</div></div>
+              <div class="help"><span><em>A</em>Play</span><span><em>Y</em>Info</span></div>
+            </div>
+            <div class="zips" style="margin-top:14px">
+              <button id="tm-use">Save and use it</button>
+              <button class="ghost" id="tm-save">Save</button>
+              <button class="ghost hidden" id="tm-del">Remove my theme</button>
+            </div>
+            <div class="msg" id="tm-msg"></div>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h3>Wallpapers</h3>
+        <p class="note">Put your own picture behind Spark's menus. It shows faintly, so the menus stay easy to read.
+          A picture for a system shows on that system's game list. Best size: 640 × 480 or bigger, in a 4:3 shape.
+          Spark resizes anything else for you.</p>
+        <div class="wp">
+          <div>
+            <label for="wp-where">Where</label>
+            <select id="wp-where"></select>
+            <div class="zips"><button class="ghost" id="wp-pick">Choose a picture…</button></div>
+            <input id="wp-file" type="file" accept="image/*" class="hidden">
+            <label for="wp-fit">Fit</label>
+            <select id="wp-fit">
+              <option value="fill">Fill the screen (crops the edges)</option>
+              <option value="fit">Show the whole picture</option>
+              <option value="stretch">Stretch to fit</option>
+            </select>
+            <label for="wp-zoom">Zoom <span id="wp-zoom-v"></span></label>
+            <input type="range" id="wp-zoom" min="100" max="300" value="100">
+            <label for="wp-show">How much it shows <span id="wp-show-v"></span></label>
+            <input type="range" id="wp-show" min="5" max="100" value="40">
+            <p class="note">Drag the picture to move it. The preview uses the colors above.</p>
+          </div>
+          <div>
+            <canvas id="wp-canvas" width="640" height="480"></canvas>
+            <div class="zips" style="margin-top:14px">
+              <button id="wp-save">Save</button>
+              <button class="ghost hidden" id="wp-del">Remove this picture</button>
+            </div>
+            <div class="msg" id="wp-msg"></div>
+            <div class="wp-set" id="wp-set"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <div data-tab="radio"><h2 class="page">Radio</h2>
       <p class="lead">Plays on the MiSTer while you're in Spark. You can also open <b>Radio</b> on Spark's Home screen.</p>
       <section>
@@ -617,6 +722,214 @@ function api(path, opts = {}) {
     return j;
   });
 }
+
+// Theme maker: four colors, the rest worked out the way Spark does.
+let tmBases = [], tmCustom = null;
+const TM = ["bg", "panel", "accent", "text"];
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+function rgbHex(c) { return "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase(); }
+function mixHex(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return rgbHex(x.map((v, i) => v + (y[i] - v) * t)); }
+function luma(h) { const c = hexRgb(h); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+function lum(h) {  // relative luminance, for the contrast check
+  return hexRgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); })
+    .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+}
+function contrast(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+function tmVals() { const o = {}; for (const k of TM) o[k] = $("tm-" + k).value.toUpperCase(); return o; }
+function tmPreview() {
+  const v = tmVals();
+  for (const k of TM) $("tm-" + k + "-v").textContent = v[k];
+  const hi = mixHex(v.panel, v.text, 0.06), line = mixHex(v.panel, v.text, 0.14), muted = mixHex(v.text, v.bg, 0.38);
+  const onAcc = luma(v.accent) <= 150 ? "#FFFFFF" : luma(v.bg) < 128 ? v.bg : "#111111";
+  const pv = $("tm-pv");
+  pv.style.background = v.bg; pv.style.color = v.text;
+  pv.querySelector(".hd span").style.color = v.text;
+  pv.querySelector(".hd small").style.color = muted;
+  pv.querySelector(".cp").style.color = muted;
+  pv.querySelectorAll(".card").forEach((c, i) => {
+    c.style.background = i === 0 ? hi : v.panel;
+    c.style.outline = i === 0 ? "0.5cqw solid " + v.accent : "none";
+    c.querySelector("i").style.background = mixHex(v.accent, v.panel, 0.3 + i * 0.2);
+    c.querySelector("span").style.color = muted;
+  });
+  pv.querySelectorAll(".tile").forEach((t, i) => {
+    t.style.background = v.panel; t.style.color = i === 0 ? v.text : muted;
+    t.style.outline = i === 0 ? "0.5cqw solid " + v.accent : "none";
+  });
+  const h = pv.querySelector(".help");
+  h.style.background = v.panel; h.style.borderTop = "1px solid " + line; h.style.color = muted;
+  h.querySelectorAll("em").forEach((e) => { e.style.background = v.text; e.style.color = v.bg; });
+  const w = [];
+  if (contrast(v.text, v.bg) < 4.5 || contrast(v.text, v.panel) < 4.5) w.push("The text may be hard to read on this background.");
+  if (contrast(v.accent, v.panel) < 2) w.push("The highlight is close to the panel color, so it'll be hard to see where you are.");
+  $("tm-warn").textContent = w.join(" ");
+}
+function tmSet(c) { for (const k of TM) $("tm-" + k).value = c[k].toLowerCase(); tmPreview(); }
+async function loadTheme() {
+  let j;
+  try { j = await api("/api/theme"); } catch (e) { return; }
+  tmBases = j.bases; tmCustom = j.custom;
+  const sel = $("tm-base");
+  sel.textContent = "";
+  const add = (val, label) => { const o = document.createElement("option"); o.value = val; o.textContent = label; sel.appendChild(o); };
+  if (tmCustom) add("custom", tmCustom.name || "My theme");
+  for (const b of tmBases) add(b.id, b.name);
+  $("tm-name").value = tmCustom ? tmCustom.name : "";
+  tmSet(tmCustom || tmBases[0]);
+  $("tm-del").classList.toggle("hidden", !tmCustom);
+}
+$("tm-base").onchange = () => {
+  const id = $("tm-base").value;
+  tmSet(id === "custom" ? tmCustom : tmBases.find((b) => b.id === id));
+};
+for (const k of TM) $("tm-" + k).addEventListener("input", tmPreview);
+async function tmSend(use) {
+  const msg = $("tm-msg");
+  try {
+    await api("/api/theme", {method: "POST", body: JSON.stringify(Object.assign({name: $("tm-name").value.trim(), use}, tmVals()))});
+    msg.textContent = use ? "Saved. Spark is using your theme now." : "Saved. Pick it on the TV in Settings › Appearance › Theme.";
+    loadTheme();
+  } catch (e) { if (e.message !== "pin") msg.textContent = e.message; }
+}
+$("tm-use").onclick = () => tmSend(true);
+$("tm-save").onclick = () => tmSend(false);
+$("tm-del").onclick = async () => {
+  if (!confirm("Remove your theme? If Spark is using it, it goes back to Midnight Amber.")) return;
+  try { await api("/api/theme", {method: "POST", body: JSON.stringify({remove: true})}); $("tm-msg").textContent = "Removed."; loadTheme(); }
+  catch (e) { if (e.message !== "pin") $("tm-msg").textContent = e.message; }
+};
+
+// Wallpapers: the page sizes the picture to 640x480 and sends a PNG.
+let wpWalls = {}, wpImg = null, wpNew = false, wpX = 0, wpY = 0, wpNames = {};
+const wpBase = [["all", "Everywhere"], ["home", "Home"], ["games", "Game lists and Systems"], ["settings", "Settings"]];
+async function loadWalls() {
+  let j, pr;
+  try { j = await api("/api/wallpapers"); pr = await api("/api/prefs"); } catch (e) { return; }
+  wpWalls = j.walls || {};
+  const sel = $("wp-where"), keep = sel.value;
+  sel.textContent = "";
+  wpNames = {};
+  const add = (id, name) => {
+    wpNames[id] = name;
+    const o = document.createElement("option"); o.value = id;
+    o.textContent = name + (wpWalls[id] ? " ✓" : ""); sel.appendChild(o);
+  };
+  for (const [id, name] of wpBase) add(id, name);
+  for (const y of pr.systems || []) add(y.id, y.name);
+  if (keep && wpNames[keep]) sel.value = keep;
+  const set = $("wp-set");
+  set.textContent = "";
+  for (const id of Object.keys(wpWalls)) {
+    const b = document.createElement("button"); b.className = "ghost";
+    b.textContent = (wpNames[id] || id) + " · " + wpWalls[id] + "%";
+    b.onclick = () => { sel.value = id; wpLoadCurrent(); };
+    set.appendChild(b);
+  }
+  wpLoadCurrent();
+}
+function wpLoadCurrent() {
+  const id = $("wp-where").value;
+  wpNew = false; wpX = 0; wpY = 0;
+  $("wp-zoom").value = 100;
+  $("wp-fit").value = "stretch";
+  $("wp-show").value = wpWalls[id] || 40;
+  $("wp-del").classList.toggle("hidden", !wpWalls[id]);
+  $("wp-msg").textContent = "";
+  wpImg = null;
+  if (wpWalls[id]) {
+    const im = new Image();
+    im.onload = () => { wpImg = im; wpDraw(); };
+    im.src = "/api/wallpaper?pin=" + encodeURIComponent(pin) + "&id=" + encodeURIComponent(id) + "&t=" + Date.now();
+  }
+  wpDraw();
+}
+function wpRect() {  // where the picture goes on the 640x480 screen
+  const W = 640, H = 480, iw = wpImg.naturalWidth, ih = wpImg.naturalHeight;
+  const fit = $("wp-fit").value, z = $("wp-zoom").value / 100;
+  if (fit === "stretch") return [0, 0, W, H];
+  const k = (fit === "fill" ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih)) * z;
+  const w = iw * k, h = ih * k;
+  return [(W - w) / 2 + wpX, (H - h) / 2 + wpY, w, h];
+}
+function wpPaint(ctx) { if (wpImg) { const r = wpRect(); ctx.drawImage(wpImg, r[0], r[1], r[2], r[3]); } }
+function wpDraw() {
+  const c = $("wp-canvas"), ctx = c.getContext("2d"), v = tmVals(), show = $("wp-show").value;
+  $("wp-zoom-v").textContent = $("wp-zoom").value + "%";
+  $("wp-show-v").textContent = show + "%";
+  $("wp-zoom").disabled = $("wp-fit").value === "stretch";
+  ctx.globalAlpha = 1; ctx.fillStyle = v.bg; ctx.fillRect(0, 0, 640, 480);
+  if (!wpImg) {
+    ctx.fillStyle = mixHex(v.text, v.bg, 0.5); ctx.font = "20px Inter, system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("No picture here yet", 320, 240);
+    return;
+  }
+  ctx.globalAlpha = show / 100; wpPaint(ctx); ctx.globalAlpha = 1;
+  // A rough Home screen on top, as on the TV: the panels hide the picture.
+  const box = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill(); };
+  ctx.fillStyle = v.text; ctx.font = "bold 22px Inter, system-ui, sans-serif"; ctx.textAlign = "left";
+  ctx.fillText("SPARK", 40, 46);
+  box(28, 96, 584, 172, v.panel);
+  for (let i = 0; i < 6; i++) box(28 + (i % 3) * 199, 294 + Math.floor(i / 3) * 74, 185, 60, v.panel);
+  ctx.strokeStyle = v.accent; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(28, 294, 185, 60, 12); ctx.stroke();
+  ctx.fillStyle = v.panel; ctx.fillRect(0, 440, 640, 40);
+}
+$("wp-where").onchange = wpLoadCurrent;
+for (const id of ["wp-fit", "wp-zoom", "wp-show"]) $(id).addEventListener("input", wpDraw);
+$("wp-fit").addEventListener("change", () => { wpX = 0; wpY = 0; wpDraw(); });
+$("wp-pick").onclick = () => $("wp-file").click();
+$("wp-file").onchange = () => {
+  const f = $("wp-file").files[0];
+  $("wp-file").value = "";
+  if (!f) return;
+  const im = new Image();
+  im.onload = () => {
+    wpImg = im; wpNew = true; wpX = 0; wpY = 0;
+    $("wp-fit").value = "fill"; $("wp-zoom").value = 100;
+    $("wp-msg").textContent = im.naturalWidth < 640 || im.naturalHeight < 480
+      ? "This picture is smaller than the screen, so it may look soft." : "";
+    wpDraw();
+  };
+  im.onerror = () => { $("wp-msg").textContent = "Spark can't read that picture. Try a JPG or PNG."; };
+  im.src = URL.createObjectURL(f);
+};
+(() => {  // drag to move
+  const c = $("wp-canvas");
+  let drag = null;
+  c.addEventListener("pointerdown", (e) => { if (wpImg) { drag = [e.clientX, e.clientY, wpX, wpY]; c.setPointerCapture(e.pointerId); } });
+  c.addEventListener("pointermove", (e) => {
+    if (!drag || $("wp-fit").value === "stretch") return;
+    const k = 640 / c.getBoundingClientRect().width;
+    wpX = drag[2] + (e.clientX - drag[0]) * k; wpY = drag[3] + (e.clientY - drag[1]) * k;
+    if (!wpNew) wpNew = true;
+    wpDraw();
+  });
+  c.addEventListener("pointerup", () => { drag = null; });
+})();
+$("wp-save").onclick = async () => {
+  const id = $("wp-where").value, show = +$("wp-show").value, msg = $("wp-msg");
+  if (!wpImg) { msg.textContent = "Choose a picture first."; return; }
+  const changed = wpNew || $("wp-fit").value !== "stretch" || $("wp-zoom").value != 100;
+  try {
+    if (changed) {
+      const out = document.createElement("canvas"); out.width = 640; out.height = 480;
+      wpPaint(out.getContext("2d"));
+      const blob = await new Promise((r) => out.toBlob(r, "image/png"));
+      await api("/api/wallpaper-image", {method: "POST", body: blob,
+        headers: {"X-Spark-Wall": id, "X-Spark-Show": String(show), "Content-Type": "image/png"}});
+    } else {
+      await api("/api/wallpaper", {method: "POST", body: JSON.stringify({id, show})});
+    }
+    msg.textContent = "Saved. It's on the TV now.";
+    loadWalls();
+  } catch (e) { if (e.message !== "pin") msg.textContent = e.message; }
+};
+$("wp-del").onclick = async () => {
+  const id = $("wp-where").value;
+  if (!confirm("Remove the picture for " + (wpNames[id] || id) + "?")) return;
+  try { await api("/api/wallpaper", {method: "POST", body: JSON.stringify({id, remove: true})}); loadWalls(); }
+  catch (e) { if (e.message !== "pin") $("wp-msg").textContent = e.message; }
+};
+for (const k of TM) $("tm-" + k).addEventListener("input", wpDraw);
 
 // Settings backup: download, and put one back.
 $("bk-up").onclick = () => $("bk-file").click();
@@ -1308,7 +1621,7 @@ $("r-vol").oninput = () => { $("r-vol-v").textContent = $("r-vol").value + "%"; 
 $("r-vol").onchange = () => radioCmd("volume", {value: Number($("r-vol").value)});
 
 // ---- sections ----
-const TABS = [["home", "⌂", "Home"], ["games", "▦", "Games"], ["art", "▣", "Box art & details"], ["saves", "⬒", "Saves"],
+const TABS = [["home", "⌂", "Home"], ["games", "▦", "Games"], ["art", "▣", "Box art & details"], ["saves", "⬒", "Saves"], ["theme", "◐", "Theme maker"],
               ["radio", "♪", "Radio"], ["activity", "◷", "Activity"], ["-"], ["network", "⇅", "Network"],
               ["accounts", "⚿", "Accounts"]];
 let tab = "home";
@@ -1342,6 +1655,7 @@ function go(t) {
   if (on) on.scrollIntoView({block: "nearest", inline: "nearest"});
   if (t === "art" || t === "home") loadNoArt().then(showArtCount);
   if (t === "art") loadPrefs();
+  if (t === "theme") { loadTheme().then(loadWalls); }
   if (t === "network") loadLog();
   if (t === "saves") $("bk-dl").href = "/api/backup?pin=" + encodeURIComponent(pin);
   window.scrollTo(0, 0);

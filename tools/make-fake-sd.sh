@@ -22,7 +22,7 @@ mk GAMEBOY "Tetris (World) (Rev 1).gb" "Pokemon - Red Version (USA, Europe).gb" 
 mk GBA "Metroid Fusion (USA).gba" "Advance Wars (USA).gba" boot.rom
 mk TGFX16 "Bonk's Adventure (USA).pce"
 mk PSX/"Castlevania - Symphony of the Night (USA)" "Castlevania - Symphony of the Night (USA).cue" "Castlevania - Symphony of the Night (USA).bin"
-mk PSX "Final Fantasy VII (USA) (Disc 1).chd" "Crash Bandicoot (USA).chd" boot.rom
+mk PSX "Final Fantasy VII (USA) (Disc 1).chd" "Final Fantasy VII (USA) (Disc 2).chd" "Final Fantasy VII (USA) (Disc 3).chd" "Crash Bandicoot (USA).chd" boot.rom
 mk NEOGEO "mslug.neo"
 mk ATARI2600 "Pitfall! (USA).a26" "Adventure (USA).a26"
 : > "$SD/_Arcade/Pac-Man (Midway).mra"
