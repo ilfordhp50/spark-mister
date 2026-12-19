@@ -106,6 +106,11 @@ after repeated failures.
 
 ## Splitting up `app.cpp`
 
+**Done (19 Dec 2026).** `app.cpp` is now about 1,100 lines; the screens live in
+`src/screens/*.cpp` (the upload-page code is `screens/web.cpp`), and the shared
+constants and helpers are in `src/app_common.h`. All tests and the 12 pretend-MiSTer
+scenarios pass unchanged. The plan as written:
+
 `app.cpp` is 5,856 lines: every screen's drawing and button handling lives in one
 file. It works, but it's slow to find things in, and every change rebuilds all of
 it. A split that changes nothing on the TV:

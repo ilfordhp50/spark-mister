@@ -55,6 +55,16 @@ add_custom_command(
 set(SPARK_SOURCES
   src/main.cpp
   src/app.cpp
+  src/screens/activity.cpp
+  src/screens/apps.cpp
+  src/screens/controllers.cpp
+  src/screens/details.cpp
+  src/screens/home.cpp
+  src/screens/lists.cpp
+  src/screens/saver.cpp
+  src/screens/settings.cpp
+  src/screens/systems.cpp
+  src/screens/web.cpp
   src/gfx.cpp
   src/library.cpp
   src/zip.cpp
