@@ -1086,6 +1086,11 @@ bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* re
             *error = "Not in Spark's list (any more)";
             return false;
         }
+        auto d = discs_.find(rel);  // and every disc of it
+        if (d != discs_.end())
+            for (const std::string& other : d->second)
+                for (const std::string& f : files_of_game(root_, other))
+                    if (std::find(files.begin(), files.end(), f) == files.end()) files.push_back(f);
         // A zip goes with every game in it: their pictures too.
         for (const auto& g : games_)
             for (const std::string& f : files)
@@ -1102,10 +1107,12 @@ bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* re
     for (const std::string& a : art)
         if (!a.empty()) std::remove((root_ + "/" + a).c_str());
     // A game in its own folder (games/PSX/Game/...): drop the folder if it's empty now.
-    size_t slash = rel.find_last_of('/');
-    if (slash != std::string::npos && std::count(rel.begin(), rel.end(), '/') >= 3 &&
-        lower(rel).find(".zip/") == std::string::npos)
-        rmdir((root_ + "/" + rel.substr(0, slash)).c_str());
+    for (const std::string& f : files) {  // each disc may have its own folder
+        size_t slash = f.find_last_of('/');
+        if (slash != std::string::npos && std::count(f.begin(), f.end(), '/') >= 3 &&
+            lower(f).find(".zip/") == std::string::npos)
+            rmdir((root_ + "/" + f.substr(0, slash)).c_str());
+    }
     std::lock_guard<std::mutex> l(mu_);
     for (auto it = games_.begin(); it != games_.end();) {
         bool gone = false;
