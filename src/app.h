@@ -55,6 +55,9 @@ enum class Screen {
     HideSystems,  // a checklist of systems to show or hide
 };
 
+// A row in Settings.
+enum class SetRow { TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
 
 struct View {
@@ -89,6 +92,14 @@ private:
     void handle_home(Button b);
     void handle_list(Button b);
     void handle_settings(Button b);
+    void change_setting(SetRow row, Button b);
+    void set_system_hidden(const std::string& id, bool hide);
+    bool source_on(SetRow r) const;
+    void publish_prefs();
+    void handle_web_prefs();
+    void reload_after_restore();
+    void apply_time_zone();
+    void row_text(SetRow row, std::string& label, std::string& value, std::string& about);
     void start_screen();  // what Settings > "When Spark starts" asks for
     void open_pad_setup();
     void pad_setup_tick();

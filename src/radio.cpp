@@ -75,16 +75,17 @@ bool Radio::save_own(const std::string& spark_dir, const std::vector<Station>& o
 
 Radio::Radio(std::string spark_dir) : dir_(std::move(spark_dir)) {
     signal(SIGPIPE, SIG_IGN);  // a player that quits must not take Spark with it
-    std::ifstream f(dir_ + "/radio-favorites.txt");
-    std::string line;
-    while (std::getline(f, line))
-        if (!line.empty()) favorites_.push_back(line);
     reload();
 }
 
 Radio::~Radio() { stop(); }
 
 void Radio::reload() {
+    favorites_.clear();
+    std::ifstream f(dir_ + "/radio-favorites.txt");
+    std::string line;
+    while (std::getline(f, line))
+        if (!line.empty()) favorites_.push_back(line);
     stations_.clear();
     std::vector<Station> all = builtin();
     for (const Station& s : load_own(dir_)) all.push_back(s);

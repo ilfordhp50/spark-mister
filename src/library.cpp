@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cctype>
 #include <fstream>
 #include <functional>
@@ -334,12 +335,14 @@ std::string Library::prepare_launch(const Game& g, const std::string& temp_dir, 
 
     std::string core = find_core(s);
     if (core.empty()) {
-        error = "The " + s.name + " core isn't installed.\nLooked for " + s.rbf + "_*.rbf on the SD card.";
+        error = "The " + s.name + " core isn\xE2\x80\x99t on the SD card. To install it, run update_all from the "
+                "Scripts menu in MiSTer\xE2\x80\x99s own menu (press Home).";
         return "";
     }
     const LoadRule* r = rule_for(s, g.ext);
     if (!r) {
-        error = "Spark doesn't know how to load " + g.ext + " files yet.";
+        error = "Spark can\xE2\x80\x99t start " + g.ext + " files yet. You can still start this game from MiSTer\xE2\x80\x99s own "
+                "menu (press Home).";
         return "";
     }
 
@@ -355,7 +358,8 @@ std::string Library::prepare_launch(const Game& g, const std::string& temp_dir, 
     std::string out = temp_dir + "/launch.mgl";
     std::ofstream f(out, std::ios::trunc);
     if (!f || !(f << mgl)) {
-        error = "Couldn't write " + out;
+        error = "Spark couldn\xE2\x80\x99t get this game ready. Check that the SD card isn\xE2\x80\x99t full.";
+        std::fprintf(stderr, "spark: couldn't write %s\n", out.c_str());
         return "";
     }
     return out;
