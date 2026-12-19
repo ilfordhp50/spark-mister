@@ -97,6 +97,7 @@ private:
     bool source_on(SetRow r) const;
     void publish_prefs();
     void handle_web_prefs();
+    void reload_after_restore();
     void row_text(SetRow row, std::string& label, std::string& value, std::string& about);
     void start_screen();  // what Settings > "When Spark starts" asks for
     void open_pad_setup();
