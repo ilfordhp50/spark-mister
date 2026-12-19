@@ -52,7 +52,7 @@ const SetGroup kSetGroups[] = {
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
     {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::HideSystems, SetRow::Details}},
     {"Sources", "Choose where box art and game details come from.", {SetRow::SrcArtLibretro, SetRow::SrcArtSS, SetRow::SrcGuess, SetRow::SrcMetaLibretro, SetRow::TheGamesDB, SetRow::Wiki, SetRow::SrcGamelist}},
-    {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::Channel, SetRow::UpdateAll, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
+    {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::Channel, SetRow::UpdateAll, SetRow::TimeZone, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);
 enum Confirm { kConfirmNone, kConfirmUninstall, kConfirmRestart, kConfirmInstall };
@@ -67,7 +67,7 @@ bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
-           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel;
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone;
 }
 
 // Controller setup asks for these, in this order.
@@ -77,6 +77,35 @@ const Button kPadSteps[] = {Button::Up, Button::Down, Button::Left, Button::Righ
 constexpr int kPadStepCount = int(sizeof kPadSteps / sizeof kPadSteps[0]);
 constexpr double kPadSkipHold = 2.0;  // seconds: hold to skip a step, or B to start over
 const Color kSetGreen = Color::hex(0x7BD88F);
+
+// Time zones for the clock, as POSIX TZ strings (these work without the
+// zoneinfo files the MiSTer doesn't have), with daylight saving where it's used.
+const char* kTimeZones[][2] = {
+    {"", "MiSTer\xE2\x80\x99s own"},
+    {"HST10", "Hawaii"},
+    {"AKST9AKDT,M3.2.0,M11.1.0", "Alaska"},
+    {"PST8PDT,M3.2.0,M11.1.0", "US Pacific"},
+    {"MST7", "Arizona"},
+    {"MST7MDT,M3.2.0,M11.1.0", "US Mountain"},
+    {"CST6CDT,M3.2.0,M11.1.0", "US Central"},
+    {"EST5EDT,M3.2.0,M11.1.0", "US Eastern"},
+    {"AST4ADT,M3.2.0,M11.1.0", "Atlantic Canada"},
+    {"<-03>3", "Brazil (S\xC3\xA3o Paulo)"},
+    {"GMT0BST,M3.5.0/1,M10.5.0", "UK and Ireland"},
+    {"CET-1CEST,M3.5.0,M10.5.0/3", "Central Europe"},
+    {"EET-2EEST,M3.5.0/3,M10.5.0/4", "Eastern Europe"},
+    {"MSK-3", "Moscow"},
+    {"<+04>-4", "Dubai"},
+    {"IST-5:30", "India"},
+    {"<+07>-7", "Bangkok, Jakarta"},
+    {"<+08>-8", "China, Singapore, Perth"},
+    {"JST-9", "Japan, Korea"},
+    {"AEST-10AEDT,M10.1.0,M4.1.0/3", "Sydney, Melbourne"},
+    {"AEST-10", "Brisbane"},
+    {"NZST-12NZDT,M9.5.0,M4.1.0/3", "New Zealand"},
+    {"UTC0", "UTC"},
+};
+constexpr int kTimeZoneCount = int(sizeof kTimeZones / sizeof kTimeZones[0]);
 
 const char* kStartOptions[][2] = {
     {"home", "Home screen"}, {"library", "All games"}, {"favorites", "Favorites"}, {"resume", "Last game played"}};
@@ -124,6 +153,7 @@ int App::run() {
     lib_.load_favorites(p_.spark_dir());
     activity_.load(p_.spark_dir(), p_.root);
     settings_.load(p_.spark_dir());
+    apply_time_zone();
     lib_.set_hidden(settings_.hidden_systems);
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
@@ -1135,6 +1165,15 @@ void App::handle_settings(Button b) {
 void App::change_setting(SetRow row, Button b) {
     int step = b == Button::Left ? -1 : 1;
     switch (row) {
+        case SetRow::TimeZone: {
+            int cur = 0;
+            for (int i = 0; i < kTimeZoneCount; ++i)
+                if (settings_.time_zone == kTimeZones[i][0]) cur = i;
+            settings_.time_zone = kTimeZones[(cur + step + kTimeZoneCount) % kTimeZoneCount][0];
+            settings_.save(p_.spark_dir());
+            apply_time_zone();
+            break;
+        }
         case SetRow::StartWith: {
             int n = 4, cur = 0;
             for (int i = 0; i < n; ++i)
@@ -3394,6 +3433,7 @@ void App::reload_after_restore() {
     activity_.load(p_.spark_dir(), p_.root);
     settings_ = Settings();
     settings_.load(p_.spark_dir());
+    apply_time_zone();
     lib_.set_hidden(settings_.hidden_systems);
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
@@ -3413,6 +3453,17 @@ void App::reload_after_restore() {
         while (stack_.size() > 1) stack_.pop_back();
     show_message("Your settings are back",
                  "Spark put back the settings, favorites, play history and controller setup from your backup.");
+    dirty_ = true;
+}
+
+// The clock's time zone: TZ for this process (Spark only, not the MiSTer).
+void App::apply_time_zone() {
+    static const std::string original = std::getenv("TZ") ? std::getenv("TZ") : "";
+    static const bool had = std::getenv("TZ") != nullptr;
+    if (!settings_.time_zone.empty()) setenv("TZ", settings_.time_zone.c_str(), 1);
+    else if (had) setenv("TZ", original.c_str(), 1);
+    else unsetenv("TZ");
+    tzset();
     dirty_ = true;
 }
 
@@ -4511,6 +4562,21 @@ void App::draw_net_panel(int x, int y, int w, int h) {
 // A Settings row's name, value and help line (also for the upload page).
 void App::row_text(SetRow row, std::string& label, std::string& value, std::string& about) {
     switch (row) {
+        case SetRow::TimeZone: {
+            label = "Time zone";
+            value = "Custom";
+            for (int i = 0; i < kTimeZoneCount; ++i)
+                if (settings_.time_zone == kTimeZones[i][0]) value = kTimeZones[i][1];
+            char hm[16] = "", ampm[8] = "";
+            time_t tt = time(nullptr);
+            struct tm lt{};
+            localtime_r(&tt, &lt);
+            std::strftime(hm, sizeof hm, "%I:%M", &lt);
+            std::strftime(ampm, sizeof ampm, "%p", &lt);
+            std::string t = hm[0] == '0' ? hm + 1 : hm;
+            about = "It\xE2\x80\x99s " + t + " " + ampm + " there. Used by the screensaver clock and your play history.";
+            break;
+        }
         case SetRow::StartWith:
             label = "When Spark starts";
             for (auto& o : kStartOptions)

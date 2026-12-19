@@ -38,7 +38,8 @@ struct Settings {
     bool art_guess = false;  // ...and download the closest name for games the collection doesn't have exactly
     bool web = true;      // the upload page (a web server on the network)
     bool hotkeys = true;  // in-game hotkeys, written into Main's button maps
-    bool test_builds = false;  // Settings > Updates offers test builds instead of releases
+    bool test_builds = false;
+    std::string time_zone;  // a POSIX TZ string for the clock; empty = the MiSTer's own (UTC unless set up)  // Settings > Updates offers test builds instead of releases
 
     void load(const std::string& spark_dir);
     void save(const std::string& spark_dir) const;
