@@ -417,7 +417,11 @@ int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure
     for (auto& a : args) argv.push_back(&a[0]);
     argv.push_back(nullptr);
     pid_t pid;
-    int sp = posix_spawnp(&pid, "curl", &fa, nullptr, argv.data(), environ);
+    int sp;
+    {
+        std::lock_guard<std::mutex> env(env_lock());
+        sp = posix_spawnp(&pid, "curl", &fa, nullptr, argv.data(), environ);
+    }
     posix_spawn_file_actions_destroy(&fa);
     if (sp != 0) return -1;
     *pid_slot = pid;

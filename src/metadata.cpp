@@ -411,7 +411,12 @@ int Metadata::fetch(const std::string& url, const std::string& dest) {
         for (auto& a : args) argv.push_back(&a[0]);
         argv.push_back(nullptr);
         pid_t pid;
-        if (posix_spawnp(&pid, "curl", nullptr, nullptr, argv.data(), environ) != 0) return -1;
+        int sp;
+        {
+            std::lock_guard<std::mutex> env(env_lock());
+            sp = posix_spawnp(&pid, "curl", nullptr, nullptr, argv.data(), environ);
+        }
+        if (sp != 0) return -1;
         curl_pid_ = pid;
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {

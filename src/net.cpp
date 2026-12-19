@@ -32,4 +32,9 @@ void add_tls_args(std::vector<std::string>& args, bool insecure) {
     }
 }
 
+std::mutex& env_lock() {
+    static std::mutex m;
+    return m;
+}
+
 }  // namespace spark

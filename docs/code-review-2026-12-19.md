@@ -78,21 +78,21 @@ after repeated failures.
 
 ## Small things
 
-5. **Two pictures uploaded at the same moment** share one temporary file
+5. **(fixed)** **Two pictures uploaded at the same moment** share one temporary file
    (`boxart/upload.part`), so one could end up on the other game. Rare.
    `src/web.cpp`, `handle_art_upload`. Fix: use a numbered temporary file, like
    game uploads already do.
-6. **Zip files over 2 GB** aren't looked inside, because `zip_list` uses `fseek` and
+6. **(fixed)** **Zip files over 2 GB** aren't looked inside, because `zip_list` uses `fseek` and
    `ftell`, which stop at 2 GB on the MiSTer. Rare for game zips. `src/zip.cpp`.
    Fix: `fseeko` and `ftello`.
-7. **Changing the time zone** sets an environment variable while background
+7. **(fixed: a lock shared with every program start)** **Changing the time zone** sets an environment variable while background
    downloads may be starting curl, which reads the same variables. In theory this
    can crash; in practice it's very unlikely. `src/app.cpp`, `apply_time_zone`.
    Fix: set it once at start-up, or pass the time zone directly.
-8. **Removing a Neo Geo romset folder** that has a folder inside it (some packs do)
+8. **(fixed)** **Removing a Neo Geo romset folder** that has a folder inside it (some packs do)
    deletes the files but reports "Couldn't remove". This is from today's Neo Geo
    change. `src/web.cpp`, `remove_game`. Fix: remove the inner folders too.
-9. **`hotkeys.ini`** is saved straight over the old file, unlike Spark's other
+9. **(fixed)** **`hotkeys.ini`** is saved straight over the old file, unlike Spark's other
    settings files. A power cut at the wrong moment could empty it. Fix: use the same
    `write_atomic` as `settings.ini`.
 10. **The upload page uses plain HTTP**, so the PIN and the ScreenScraper password
