@@ -2,6 +2,7 @@
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "web.h"
+#include "gfx.h"
 #include "log.h"
 
 #include "boxart.h"
@@ -33,6 +34,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <random>
 #include <set>
 #include <sstream>
@@ -744,6 +746,37 @@ void WebServer::serve(int fd) {
         handle_art_missing(fd);
         return;
     }
+    if (r.method == "GET" && r.path == "/api/theme") {
+        auto hex = [](unsigned v) {
+            char b[16];
+            std::snprintf(b, sizeof b, "\"#%06X\"", v & 0xFFFFFF);
+            return std::string(b);
+        };
+        std::string out = "{\"ok\":true,\"bases\":[";
+        bool first = true;
+        for (const theme::Base& b : theme::bases()) {
+            out += std::string(first ? "" : ",") + "{\"id\":\"" + b.id + "\",\"name\":" + json_str(b.name) +
+                   ",\"bg\":" + hex(b.bg) + ",\"panel\":" + hex(b.panel) + ",\"accent\":" + hex(b.accent) +
+                   ",\"text\":" + hex(b.text) + "}";
+            first = false;
+        }
+        out += "],\"custom\":";
+        std::ifstream f(spark_dir_ + "/theme.ini");
+        std::map<std::string, std::string> kv;
+        std::string line;
+        while (std::getline(f, line)) {
+            size_t eq = line.find('=');
+            if (eq != std::string::npos) kv[line.substr(0, eq)] = line.substr(eq + 1);
+        }
+        if (kv.count("bg") && kv.count("panel") && kv.count("accent") && kv.count("text"))
+            out += "{\"name\":" + json_str(kv["name"]) + ",\"bg\":" + json_str(kv["bg"]) + ",\"panel\":" +
+                   json_str(kv["panel"]) + ",\"accent\":" + json_str(kv["accent"]) + ",\"text\":" + json_str(kv["text"]) +
+                   "}";
+        else
+            out += "null";
+        reply(fd, 200, out + "}");
+        return;
+    }
     if (r.method == "GET" && r.path == "/api/prefs") {
         std::string out;
         {
@@ -884,6 +917,7 @@ void WebServer::serve(int fd) {
     else if (r.method == "POST" && r.path == "/api/thegamesdb") handle_tgdb_key(fd, body);
     else if (r.method == "POST" && r.path == "/api/radio") handle_radio(fd, body);
     else if (r.method == "POST" && r.path == "/api/prefs") handle_prefs(fd, body);
+    else if (r.method == "POST" && r.path == "/api/theme") handle_theme(fd, body);
     else if (r.method == "POST" && r.path == "/api/remove") handle_remove(fd, body);
     else if (r.method == "POST" && r.path == "/api/art/pick") handle_art_change(fd, "pick", body);
     else if (r.method == "POST" && r.path == "/api/art/clear") handle_art_change(fd, "clear", body);
@@ -1287,6 +1321,47 @@ void WebServer::handle_restore(int fd, const Request& r, const std::string& rest
                  j["version"].text().c_str());
     restored_ = true;
     reply(fd, 200, "{\"ok\":true,\"files\":" + std::to_string(put.size()) + "}");
+}
+
+// The theme maker: {"name", "bg", "panel", "accent", "text" (#RRGGBB), "use"},
+// or {"remove": true}.
+void WebServer::handle_theme(int fd, const std::string& body) {
+    Json j;
+    if (!Json::parse(body, j)) {
+        reply_error(fd, 400, "Bad request");
+        return;
+    }
+    std::string path = spark_dir_ + "/theme.ini";
+    if (j["remove"].text() == "true") {
+        std::remove(path.c_str());
+        theme_cmd_ = 3;
+        reply(fd, 200, "{\"ok\":true}");
+        return;
+    }
+    std::string out;
+    std::string name = j["name"].text();
+    for (char& c : name)
+        if (c == '\n' || c == '\r' || c == '=') c = ' ';
+    if (name.size() > 24) name.resize(24);
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    out += "name=" + (name.empty() ? std::string("My theme") : name) + "\n";
+    for (const char* k : {"bg", "panel", "accent", "text"}) {
+        std::string v = j[k].text();
+        if (v.size() != 7 || v[0] != '#' || v.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) {
+            reply_error(fd, 400, "Colors are written like #FFB547.");
+            return;
+        }
+        out += std::string(k) + "=" + v + "\n";
+    }
+    std::ofstream o(path + ".new", std::ios::trunc);
+    if (!(o << out)) {
+        reply_error(fd, 500, "Spark couldn\xE2\x80\x99t save to the SD card. Check that it isn\xE2\x80\x99t full.");
+        return;
+    }
+    o.close();
+    std::rename((path + ".new").c_str(), path.c_str());
+    theme_cmd_ = j["use"].text() == "true" ? 2 : 1;
+    reply(fd, 200, "{\"ok\":true}");
 }
 
 // {"source": key, "on": bool} or {"system": id, "hidden": bool}.

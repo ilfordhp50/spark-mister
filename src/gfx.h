@@ -45,6 +45,18 @@ struct Info {
 const std::vector<Info>& all();
 // Switches to the theme with this id; unknown ids get Midnight Amber.
 void apply(const std::string& id);
+// The player's own theme (id "custom"), made on the upload page and kept in
+// spark/theme.ini: a name and four colours, the rest worked out from them.
+// Reads it again; returns true if there is one (then all() lists it last).
+bool load_custom(const std::string& spark_dir);
+// A built-in theme's four main colours (bg, panel, accent, text), for the
+// upload page to start from.
+struct Base {
+    const char* id;
+    const char* name;
+    unsigned bg, panel, accent, text;
+};
+std::vector<Base> bases();
 }  // namespace theme
 
 enum class Font { Body, Semi, Heavy, Pixel };

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <map>
 
 extern const uint8_t font_Inter_Regular_ttf[];
 extern const size_t font_Inter_Regular_ttf_size;
@@ -425,19 +427,70 @@ Color mix(Color a, Color b, double t) {
 }
 }  // namespace
 
+std::vector<Info> g_list;
+bool g_has_custom = false;
+std::string g_custom_name = "My theme";
+Palette g_custom{{"custom", "My theme"}, 0, 0, 0, 0, 0, 0, 0, 0};
+
 const std::vector<Info>& all() {
-    static const std::vector<Info> list = [] {
-        std::vector<Info> v;
-        for (const Palette& p : kPalettes) v.push_back(p.info);
-        return v;
-    }();
-    return list;
+    if (g_list.empty() || g_list.size() != sizeof kPalettes / sizeof kPalettes[0] + (g_has_custom ? 1 : 0)) {
+        g_list.clear();
+        for (const Palette& p : kPalettes) g_list.push_back(p.info);
+        if (g_has_custom) g_list.push_back({"custom", g_custom_name.c_str()});
+    }
+    return g_list;
+}
+
+std::vector<Base> bases() {
+    std::vector<Base> v;
+    for (const Palette& p : kPalettes) v.push_back({p.info.id, p.info.name, p.bg, p.panel, p.accent, p.text});
+    return v;
+}
+
+namespace {
+unsigned pack(Color c) { return (unsigned(c.r) << 16) | (unsigned(c.g) << 8) | c.b; }
+double luma(Color c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }
+}  // namespace
+
+bool load_custom(const std::string& spark_dir) {
+    std::ifstream f(spark_dir + "/theme.ini");
+    std::map<std::string, std::string> kv;
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t eq = line.find('=');
+        if (eq != std::string::npos) kv[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    auto col = [&](const char* k, unsigned& out) {
+        auto it = kv.find(k);
+        if (it == kv.end()) return false;
+        std::string v = it->second;
+        if (!v.empty() && v[0] == '#') v.erase(0, 1);
+        if (v.size() != 6 || v.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return false;
+        out = unsigned(std::stoul(v, nullptr, 16));
+        return true;
+    };
+    Palette p = g_custom;
+    g_has_custom = col("bg", p.bg) && col("panel", p.panel) && col("accent", p.accent) && col("text", p.text);
+    g_list.clear();
+    if (!g_has_custom) return false;
+    g_custom_name = kv.count("name") && !kv["name"].empty() ? kv["name"].substr(0, 24) : "My theme";
+    // The rest follows from the four: a raised panel and lines a little
+    // towards the text, muted text halfway to the background, and dark or
+    // white text on the accent, whichever reads better.
+    Color bgc = Color::hex(p.bg), pc = Color::hex(p.panel), tc = Color::hex(p.text), ac = Color::hex(p.accent);
+    p.panel_hi = pack(mix(pc, tc, 0.06));
+    p.line = pack(mix(pc, tc, 0.14));
+    p.muted = pack(mix(tc, bgc, 0.38));
+    p.on_accent = luma(ac) <= 150 ? 0xFFFFFF : luma(bgc) < 128 ? p.bg : 0x111111;
+    g_custom = p;
+    return true;
 }
 
 void apply(const std::string& id) {
     const Palette* p = &kPalettes[0];
     for (const Palette& q : kPalettes)
         if (id == q.info.id) p = &q;
+    if (id == "custom" && g_has_custom) p = &g_custom;
     bg = Color::hex(p->bg);
     panel = Color::hex(p->panel);
     panel_hi = Color::hex(p->panel_hi);
