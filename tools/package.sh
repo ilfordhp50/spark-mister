@@ -14,6 +14,14 @@ mkdir -p "$STAGE/spark/licenses" "$STAGE/Scripts"
 cp "$BUILD/spark" "$STAGE/spark/spark"
 cp "$ROOT/dist/spark/spark_boot.sh" "$STAGE/spark/"
 cp "$ROOT/dist/Scripts/"*.sh "$STAGE/Scripts/"
+# Mozilla's certificate authorities (from Python's certifi package), so curl can
+# check GitHub and the other servers on a card whose Linux has no list.
+CACERT=${SPARK_CACERT:-$(python3 -c 'import certifi; print(certifi.where())' 2>/dev/null || true)}
+if [ -z "$CACERT" ] || [ ! -s "$CACERT" ]; then
+    echo "package.sh: no certificate list: pip install certifi, or set SPARK_CACERT" >&2
+    exit 1
+fi
+cp "$CACERT" "$STAGE/spark/cacert.pem"
 cp "$ROOT/LICENSE" "$STAGE/spark/LICENSE.txt"
 cp "$ROOT/LICENSES/"* "$STAGE/spark/licenses/"
 cp "$BUILD/_deps/sdl2-src/LICENSE.txt" "$STAGE/spark/licenses/SDL2-LICENSE.txt"

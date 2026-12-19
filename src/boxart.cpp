@@ -3,11 +3,13 @@
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boxart.h"
+#include "net.h"
 
 #include "artcompose.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_MAX_DIMENSIONS 4096  // a broken or fake picture can't ask for gigabytes
 #define STBI_ONLY_JPEG
 #define STBI_NO_STDIO_FAILURE_STRINGS
 #include "stb_image.h"
@@ -400,7 +402,7 @@ int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure
     if (!pid_slot) pid_slot = &curl_pid_;
     std::vector<std::string> args = {"curl", http ? "-sL" : "-sfL", "--connect-timeout", "8", "--max-time", "30",
                                      "-o",   dest};
-    if (insecure) args.push_back("-k");
+    add_tls_args(args, insecure);
     std::string code_file = dest + ".http";
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -432,13 +434,10 @@ int BoxArt::fetch(const std::string& url, const std::string& dest, bool insecure
 }
 
 bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std::string& dest) {
+    // ScreenScraper requests carry the account and developer passwords,
+    // so they never go without the certificate check.
     auto get = [&](const std::string& url, const std::string& to, int* http) {
-        int rc = fetch(url, to, insecure_, http);
-        if ((rc == 60 || rc == 77) && !insecure_) {
-            insecure_ = true;
-            rc = fetch(url, to, true, http);
-        }
-        return rc;
+        return fetch(url, to, false, http);
     };
     std::string key = job.system_id + "/" + job.stem;
     ScreenScraper::Media m;
@@ -476,13 +475,10 @@ bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std
 void BoxArt::download_loop() {
     int net_failures = 0;
     if (ss_->state() == ScreenScraper::State::Checking) {
+        // ScreenScraper requests carry the account and developer passwords,
+        // so they never go without the certificate check.
         auto get = [&](const std::string& url, const std::string& to, int* http) {
-            int rc = fetch(url, to, insecure_, http);
-            if ((rc == 60 || rc == 77) && !insecure_) {
-                insecure_ = true;
-                rc = fetch(url, to, true, http);
-            }
-            return rc;
+            return fetch(url, to, false, http);
         };
         ss_->check_login(get, art_dir_ + "/login.part");
         changed_ = true;
@@ -650,13 +646,10 @@ void BoxArt::run_carts(int* net_failures) {
         games.swap(cart_games_);
     }
     if (games.empty() || !ss_->usable()) return;
+    // ScreenScraper requests carry the account and developer passwords,
+    // so they never go without the certificate check.
     auto get = [&](const std::string& url, const std::string& to, int* http) {
-        int rc = fetch(url, to, insecure_, http);
-        if ((rc == 60 || rc == 77) && !insecure_) {
-            insecure_ = true;
-            rc = fetch(url, to, true, http);
-        }
-        return rc;
+        return fetch(url, to, false, http);
     };
     int asked = 0;
     for (auto& [key, g] : games) {

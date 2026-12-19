@@ -2,6 +2,8 @@
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
+#include "net.h"
+#include "launchlog.h"
 #include "log.h"
 
 #include <set>
@@ -152,6 +154,8 @@ int App::run() {
         return 1;
     }
 
+    net_init(p_.spark_dir());
+    launch_log_init(p_.spark_dir());
     lib_.load_recent(p_.spark_dir());
     lib_.load_favorites(p_.spark_dir());
     activity_.load(p_.spark_dir(), p_.root);
@@ -444,10 +448,48 @@ void App::launch(int game, int disc) {
         set_last_disc(g, disc);
         std::fprintf(stderr, "spark: %s: disc %d of %d\n", g.title.c_str(), disc + 1, int(g.discs.size()));
     }
+    launch_log("---- %s (%s)", g.title.c_str(), sys.name.c_str());
+    launch_log("file: %s", one.path.c_str());
+    if (sys.id == "NeoGeo") {
+        NeoCheck nc = neogeo_check(one.path, p_.root + "/games/NEOGEO");
+        if (nc.romset) {
+            launch_log("neo geo set \"%s\": file list %s%s; %s; %d file(s) listed, %d missing", nc.set.c_str(),
+                       nc.xml.c_str(), nc.xml_found ? "" : " (not found)",
+                       nc.in_xml ? "the set is in it" : "the set is NOT in it", nc.listed, int(nc.missing.size()));
+            for (const std::string& m : nc.missing) launch_log("  missing: %s", m.c_str());
+            launch_log("system BIOS the core will load: %s", nc.bios.c_str());
+            std::string why;
+            if (!nc.xml_found)
+                why = "MiSTer needs romsets.xml in games/NEOGEO to load Neo Geo romsets, and it isn\xE2\x80\x99t there.";
+            else if (!nc.in_xml)
+                why = "MiSTer\xE2\x80\x99s romsets.xml has no entry for \"" + nc.set + "\", so the Neo Geo core can\xE2\x80\x99t "
+                      "load it. A romsets.xml made for MAME romsets is needed.";
+            else if (nc.listed == 0)
+                why = "Your romsets.xml lists \"" + nc.set + "\" without its files. That kind of romsets.xml is made for "
+                      "Darksoft packs, not MAME .zip romsets, so the game would load as a blank screen. A romsets.xml "
+                      "made for MAME romsets is needed.";
+            else if (!nc.missing.empty()) {
+                why = "This romset is missing " + std::to_string(nc.missing.size()) + " file(s) MiSTer needs, starting with " +
+                      nc.missing[0] + ". It may be a different version of the game than MiSTer expects, or a clone "
+                      "that also needs its parent game\xE2\x80\x99s zip.";
+            }
+            if (!why.empty()) {
+                launch_log("not started: %s", why.c_str());
+                show_message("This Neo Geo game won\xE2\x80\x99t load", why + "\n\nThe details are in spark/launch.log.");
+                return;
+            }
+        }
+    }
     std::string path = lib_.prepare_launch(one, p_.temp_dir(), err);
     if (path.empty()) {
+        launch_log("not started: %s", err.c_str());
         show_message("Can\xE2\x80\x99t start this game", err);
         return;
+    }
+    {
+        std::ifstream mf(path);
+        std::string mgl((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+        if (!mgl.empty()) launch_log_text("mgl: ", mgl);
     }
     sync_hotkeys();  // controllers connected since
     launching_game_ = game;
@@ -462,6 +504,7 @@ void App::launch(int game, int disc) {
     }
     lib_.add_recent(g, p_.spark_dir());
     if (!p_.launch(path, err)) {
+        launch_log("MiSTer didn't take the launch: %s", err.c_str());
         pop();
         show_message("Can\xE2\x80\x99t start this game", err);
         return;
@@ -745,11 +788,19 @@ void App::tick() {
             show_message("Controller reset", "This controller is back to its normal buttons. To set it up again, go to Settings, then Controllers.");
     }
     View& v = top();
-    // Take a finished scan, but only where no list of games is on screen
-    // (lists hold indexes into games()).
+    // Take a finished scan, but only when no screen anywhere on the stack
+    // holds indexes into games(): a list under a message would otherwise
+    // point at the wrong games once the message closes.
     Screen s = v.screen;
-    if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings || s == Screen::Activity ||
-                             s == Screen::Message)) {
+    bool holds_games = false;
+    for (const View& w : stack_)
+        if (w.screen == Screen::Games || w.screen == Screen::GameInfo || w.screen == Screen::ArtFinder ||
+            w.screen == Screen::Search || w.screen == Screen::DiscPick || w.screen == Screen::Launching ||
+            w.screen == Screen::InGame || w.screen == Screen::Returning)
+            holds_games = true;
+    if (!lib_.scanning() && !holds_games &&
+        (s == Screen::Splash || s == Screen::Home || s == Screen::Settings || s == Screen::Activity ||
+         s == Screen::Message)) {
         bool first = !scan_logged_;
         bool changed = lib_.apply_scan();
         if (first) {
@@ -763,6 +814,7 @@ void App::tick() {
             start_metadata();
         }
         if (changed) {
+            if (saver_on_) saver_start();  // its games are indexes too
             int n = int(lib_.recent().size());
             if (home_card_ >= n) home_card_ = std::max(0, n - 1);
             if (n == 0) home_area_ = 1;
@@ -790,10 +842,15 @@ void App::tick() {
             HostState h = p_.host_state();
             if (game_phase_ == 0) {
                 if (h == HostState::Game) {
+                    launch_log("core running after %.1f s (MiSTer says \"%s\")",
+                               std::chrono::duration<double>(Clock::now() - state_since_).count(), p_.core_name().c_str());
                     game_phase_ = 1;
                     begin_session();
                 } else if ((launching_game_ >= 0 || !launching_core_.empty()) && since(state_since_) > kCoreStartTimeout) {
                     // Main never left the menu: the load failed.
+                    launch_log("the core didn't start within %d s (MiSTer still says \"%s\")",
+                               int(kCoreStartTimeout),
+                               p_.core_name().c_str());
                     std::string err;
                     p_.reclaim_screen(err);
                     pop();
@@ -809,6 +866,8 @@ void App::tick() {
                                  "own menu (press Home).");
                 }
             } else if (h == HostState::Menu && game_phase_ == 1) {
+                launch_log("back to Spark after %d min", int(std::chrono::duration_cast<std::chrono::minutes>(
+                                                                 Clock::now() - state_since_).count()));
                 launching_core_.clear();
                 activity_.end();
                 publish_now_playing();
@@ -5753,6 +5812,12 @@ void App::launch_core(const CoreFile& c) {
     launching_game_ = -1;
     launching_core_ = ci ? ci->name : c.base;
     std::fprintf(stderr, "spark: starting the %s core with nothing loaded (%s)\n", launching_core_.c_str(), c.rel.c_str());
+    launch_log("---- the %s core, nothing loaded", launching_core_.c_str());
+    {
+        std::ifstream mf(path);
+        std::string mgl((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+        if (!mgl.empty()) launch_log_text("mgl: ", mgl);
+    }
     push(View{Screen::Launching});
     state_since_ = Clock::now();
     for (int i = 0; i < 20; ++i) {

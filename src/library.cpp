@@ -89,7 +89,13 @@ std::unordered_map<std::string, std::string> neogeo_names(const std::string& dir
         if (r == std::string::npos) continue;
         std::string tag = line.substr(r);
         std::string name = attr(tag, "name"), alt = attr(tag, "altname");
-        if (!name.empty() && !alt.empty()) out[lower(name)] = unescape(alt);
+        if (alt.empty()) continue;
+        for (size_t a = 0; a <= name.size();) {  // "samsho2,samsh2a": each name of the set
+            size_t c = name.find(',', a);
+            if (c == std::string::npos) c = name.size();
+            if (c > a) out[lower(name.substr(a, c - a))] = unescape(alt);
+            a = c + 1;
+        }
     }
     return out;
 }
@@ -715,6 +721,113 @@ std::string Library::prepare_launch(const Game& g, const std::string& temp_dir, 
         return "";
     }
     return out;
+}
+
+namespace {
+bool exists(const std::string& p) {
+    struct stat st{};
+    return stat(p.c_str(), &st) == 0;
+}
+
+std::string lc(std::string s) {
+    for (char& c : s) c = char(std::tolower((unsigned char)c));
+    return s;
+}
+
+// Main's has_name: a romset's name may be a comma list of set names.
+bool set_named(const std::string& names, const std::string& set) {
+    if (names.find(',') == std::string::npos) return lc(names) == lc(set);
+    return ("," + lc(names) + ",").find("," + lc(set) + ",") != std::string::npos;
+}
+
+std::string attr(const std::string& tag, const char* name) {
+    std::string key = std::string(name) + "=\"";
+    size_t at = 0;
+    while ((at = tag.find(key, at)) != std::string::npos) {
+        if (at == 0 || std::isspace((unsigned char)tag[at - 1])) {
+            size_t b = at + key.size(), e = tag.find('"', b);
+            return e == std::string::npos ? "" : tag.substr(b, e - b);
+        }
+        at += key.size();
+    }
+    return "";
+}
+}  // namespace
+
+NeoCheck neogeo_check(const std::string& game_path, const std::string& neogeo_dir) {
+    NeoCheck c;
+    std::string path = game_path;
+    while (path.size() > 1 && path.back() == '/') path.pop_back();
+    bool zip = path.size() > 4 && lc(path.substr(path.size() - 4)) == ".zip";
+    struct stat st{};
+    bool folder = !zip && stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    if (!zip && !folder) return c;                                                    // a .neo file
+    if (folder && exists(path + "/crom0") && exists(path + "/prom")) return c;        // Darksoft pack
+    c.romset = true;
+    size_t slash = path.rfind('/');
+    c.set = path.substr(slash + 1);
+    if (zip) c.set.resize(c.set.size() - 4);
+
+    std::string parent = slash == std::string::npos ? "." : path.substr(0, slash);
+    c.xml = path + "/romset.xml";
+    if (!folder || !exists(c.xml)) {
+        c.xml = parent + "/romsets.xml";
+        if (!exists(c.xml)) c.xml = neogeo_dir + "/romsets.xml";
+    }
+    if (exists(neogeo_dir + "/uni-bios.rom")) c.bios = "uni-bios.rom";
+    else c.bios = std::string("neo-epo.sp1 (console mode") + (exists(neogeo_dir + "/neo-epo.sp1") ? "" : ", missing") +
+                  ") or sp-s2.sp1 (arcade mode" + (exists(neogeo_dir + "/sp-s2.sp1") ? "" : ", missing") + ")";
+
+    std::ifstream f(c.xml, std::ios::binary);
+    if (!f) return c;
+    c.xml_found = true;
+    std::string x((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    for (size_t a; (a = x.find("<!--")) != std::string::npos;) {  // comments can hold sample tags
+        size_t b = x.find("-->", a);
+        x.erase(a, b == std::string::npos ? std::string::npos : b + 3 - a);
+    }
+    bool many = x.find("<romsets") != std::string::npos;
+
+    std::vector<std::string> files;
+    size_t at = 0;
+    while ((at = x.find("<romset", at)) != std::string::npos) {
+        size_t end = x.find('>', at);
+        if (end == std::string::npos) break;
+        if (x.compare(at, 8, "<romsets") == 0) { at = end; continue; }
+        std::string tag = x.substr(at, end - at);
+        at = end;
+        if (many && !set_named(attr(tag, "name"), c.set)) continue;
+        c.in_xml = true;
+        if (tag.back() == '/') break;  // <romset .../>: no file list
+        size_t close = x.find("</romset>", at);
+        std::string body = x.substr(at, close == std::string::npos ? std::string::npos : close - at);
+        for (size_t p = 0; (p = body.find("<file", p)) != std::string::npos; ++p) {
+            size_t e = body.find('>', p);
+            std::string n = attr(body.substr(p, e == std::string::npos ? std::string::npos : e - p), "name");
+            if (!n.empty()) files.push_back(n);
+        }
+        break;
+    }
+    c.listed = int(files.size());
+
+    std::vector<std::string> inside;
+    if (zip) zip_list(path, inside);
+    for (const std::string& name : files) {
+        // Main's make_path: each "../" climbs out of the set (out of the zip too).
+        std::string base = path, n = name;
+        bool climbed = false;
+        while (n.compare(0, 3, "../") == 0) {
+            n.erase(0, 3);
+            size_t s2 = base.rfind('/');
+            if (s2 != std::string::npos) base.resize(s2);
+            climbed = true;
+        }
+        bool ok;
+        if (zip && !climbed) ok = std::find(inside.begin(), inside.end(), n) != inside.end();
+        else ok = exists(base + "/" + n);
+        if (!ok) c.missing.push_back(name);
+    }
+    return c;
 }
 
 namespace {

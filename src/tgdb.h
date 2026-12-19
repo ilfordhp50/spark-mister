@@ -85,7 +85,7 @@ private:
     std::string problem_;
     std::thread thread_;
     bool stop_ = false, refused_ = false, own_key_ = false;
-    std::atomic<bool> paused_{false}, changed_{false}, insecure_{false};
+    std::atomic<bool> paused_{false}, changed_{false}, cert_warned_{false};
     std::atomic<int> curl_pid_{0}, remaining_{-1};
 };
 

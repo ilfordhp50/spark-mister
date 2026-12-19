@@ -154,4 +154,20 @@ private:
 // tags "(Japan, USA) (En,Ja)". Exposed for tests.
 void split_title(const std::string& filename_no_ext, std::string& title, std::string& tags);
 
+// What MiSTer's Neo Geo loader will find for a romset (a .zip or a folder),
+// checked the way it checks: the set's file list in romset.xml or
+// romsets.xml, then each file. A set it can't find files for loads as a black
+// screen, so Spark says what's wrong instead.
+struct NeoCheck {
+    bool romset = false;       // a zip or folder set (not .neo, not a Darksoft folder)
+    std::string set;           // e.g. "mslug"
+    std::string xml;           // the file list Main will read
+    bool xml_found = false;
+    bool in_xml = false;       // the set has an entry
+    int listed = 0;            // files the entry lists
+    std::vector<std::string> missing;
+    std::string bios;          // which system BIOS the core will load
+};
+NeoCheck neogeo_check(const std::string& game_path, const std::string& neogeo_dir);
+
 }  // namespace spark
