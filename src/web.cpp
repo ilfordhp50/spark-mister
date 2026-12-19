@@ -602,6 +602,22 @@ void list_tree(const std::string& root, const std::string& rel, int depth, std::
     }
 }
 
+bool remove_tree(const std::string& path) {
+    struct stat st{};
+    if (lstat(path.c_str(), &st) != 0) return false;
+    if (!S_ISDIR(st.st_mode)) return unlink(path.c_str()) == 0;
+    bool ok = true;
+    if (DIR* d = opendir(path.c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n == "." || n == "..") continue;
+            ok = remove_tree(path + "/" + n) && ok;
+        }
+        closedir(d);
+    }
+    return rmdir(path.c_str()) == 0 && ok;
+}
+
 bool is_save_path(const std::string& rel) {
     return (rel.rfind("saves/", 0) == 0 || rel.rfind("savestates/", 0) == 0) && rel.find("..") == std::string::npos &&
            rel.find("//") == std::string::npos && rel.find('\\') == std::string::npos;
@@ -1207,7 +1223,7 @@ bool WebServer::remove_game(const std::string& rel, std::vector<std::string>* re
         // A Neo Geo romset can be a folder of files: empty it first.
         struct stat st;
         if (stat((root_ + "/" + f).c_str(), &st) == 0 && S_ISDIR(st.st_mode))
-            for (const std::string& n : list_dir(root_ + "/" + f)) std::remove((root_ + "/" + f + "/" + n).c_str());
+            remove_tree(root_ + "/" + f);  // folders inside it too
         if (std::remove((root_ + "/" + f).c_str()) != 0 && exists(root_ + "/" + f)) {
             *error = "Couldn't remove " + f;
             return false;
@@ -1761,21 +1777,6 @@ void WebServer::handle_saves(int fd) {
 namespace {
 const char* const kFmTops[] = {"games", "saves", "savestates"};
 
-bool remove_tree(const std::string& path) {
-    struct stat st{};
-    if (lstat(path.c_str(), &st) != 0) return false;
-    if (!S_ISDIR(st.st_mode)) return unlink(path.c_str()) == 0;
-    bool ok = true;
-    if (DIR* d = opendir(path.c_str())) {
-        while (dirent* e = readdir(d)) {
-            std::string n = e->d_name;
-            if (n == "." || n == "..") continue;
-            ok = remove_tree(path + "/" + n) && ok;
-        }
-        closedir(d);
-    }
-    return rmdir(path.c_str()) == 0 && ok;
-}
 }  // namespace
 
 // A path in the file manager: games/..., saves/... or savestates/..., with no
@@ -2319,7 +2320,11 @@ void WebServer::handle_art_upload(int fd, const Request& r, std::string& rest) {
         data.append(chunk, size_t(n));
     }
     data.resize(size_t(r.length));
-    std::string tmp = spark_dir_ + "/boxart/upload.part";
+    std::string tmp;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        tmp = spark_dir_ + "/boxart/upload-" + std::to_string(next_token_++) + ".part";
+    }
     mkdir((spark_dir_ + "/boxart").c_str(), 0755);
     {
         std::ofstream out(tmp, std::ios::binary);
@@ -2329,7 +2334,9 @@ void WebServer::handle_art_upload(int fd, const Request& r, std::string& rest) {
             return;
         }
     }
-    if (!art_->use_file(sid, game, tmp, &err)) {
+    bool used = art_->use_file(sid, game, tmp, &err);
+    std::remove(tmp.c_str());  // use_file copies it; nothing left behind either way
+    if (!used) {
         reply_error(fd, 400, err);
         return;
     }

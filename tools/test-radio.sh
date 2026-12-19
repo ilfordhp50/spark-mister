@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 srv=
 trap '[ -n "$srv" ] && kill "$srv" 2>/dev/null; rm -rf "$out"' EXIT
-${CXX:-c++} -std=c++17 -O1 -Wall -pthread -o "$out/t" tests/radio_test.cpp src/radio.cpp
+${CXX:-c++} -std=c++17 -O1 -Wall -pthread -o "$out/t" tests/radio_test.cpp src/radio.cpp src/net.cpp
 "$out/t"
 [ -n "$1" ] || exit 0
 spark=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")

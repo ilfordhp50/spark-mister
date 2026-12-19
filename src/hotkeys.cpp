@@ -155,7 +155,10 @@ void Hotkeys::load(const std::string& spark_dir) {
 }
 
 bool Hotkeys::save(const std::string& spark_dir) const {
-    std::ofstream f(spark_dir + "/hotkeys.ini");
+    // Written to a new file and renamed, so a power cut never leaves it empty.
+    const std::string path = spark_dir + "/hotkeys.ini", tmp = path + ".new";
+    {
+    std::ofstream f(tmp, std::ios::trunc);
     if (!f) return false;
     f << "# Spark in-game hotkeys: action=Button+Button (empty: off)\n";
     for (int a = 0; a < kHotActions; ++a) {
@@ -163,7 +166,9 @@ bool Hotkeys::save(const std::string& spark_dir) const {
         for (size_t i = 0; i < combos[a].size(); ++i) f << (i ? "+" : "") << button_name(combos[a][i]);
         f << "\n";
     }
-    return bool(f);
+    if (!f) return false;
+    }
+    return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
 
 HotAction Hotkeys::clash(HotAction a, const Combo& c) const {

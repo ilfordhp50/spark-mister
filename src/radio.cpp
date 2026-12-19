@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "radio.h"
+#include "net.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -232,7 +233,11 @@ pid_t spawn(const std::vector<std::string>& args, int in_fd, int out_fd, bool sh
     for (auto& s : a) argv.push_back(const_cast<char*>(s.c_str()));
     argv.push_back(nullptr);
     pid_t pid = 0;
-    int rc = posix_spawnp(&pid, argv[0], &fa, nullptr, argv.data(), environ);
+    int rc;
+    {
+        std::lock_guard<std::mutex> env(env_lock());
+        rc = posix_spawnp(&pid, argv[0], &fa, nullptr, argv.data(), environ);
+    }
     posix_spawn_file_actions_destroy(&fa);
     return rc == 0 ? pid : -1;
 }

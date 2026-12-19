@@ -3630,6 +3630,7 @@ void App::reload_after_restore() {
 
 // The clock's time zone: TZ for this process (Spark only, not the MiSTer).
 void App::apply_time_zone() {
+    std::lock_guard<std::mutex> env(env_lock());  // background downloads start curl with this environment
     static const std::string original = std::getenv("TZ") ? std::getenv("TZ") : "";
     static const bool had = std::getenv("TZ") != nullptr;
     if (!settings_.time_zone.empty()) setenv("TZ", settings_.time_zone.c_str(), 1);

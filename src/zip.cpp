@@ -24,22 +24,22 @@ bool zip_list(const std::string& path, std::vector<std::string>& names, size_t m
 
     bool ok = false;
     std::vector<uint8_t> tail;
-    long size = 0;
-    if (std::fseek(f, 0, SEEK_END) == 0) size = std::ftell(f);
+    off_t size = 0;  // off_t: zips over 2 GB too
+    if (fseeko(f, 0, SEEK_END) == 0) size = ftello(f);
     if (size >= 22) {
         // The end-of-central-directory record is in the last 64 KiB + 22 bytes.
-        long want = size < 65557 ? size : 65557;
+        off_t want = size < 65557 ? size : 65557;
         tail.resize(size_t(want));
-        if (std::fseek(f, size - want, SEEK_SET) == 0 && std::fread(tail.data(), 1, tail.size(), f) == tail.size()) {
-            for (long i = want - 22; i >= 0; --i) {
+        if (fseeko(f, size - want, SEEK_SET) == 0 && std::fread(tail.data(), 1, tail.size(), f) == tail.size()) {
+            for (long i = long(want) - 22; i >= 0; --i) {
                 const uint8_t* e = tail.data() + i;
                 if (rd32(e) != 0x06054b50) continue;
                 uint32_t count = rd16(e + 10);
                 uint32_t cd_size = rd32(e + 12);
                 uint32_t cd_off = rd32(e + 16);
-                if (cd_off == 0xFFFFFFFFu || cd_size > 64u * 1024 * 1024 || long(cd_off) + long(cd_size) > size) break;  // zip64 or bogus
+                if (cd_off == 0xFFFFFFFFu || cd_size > 64u * 1024 * 1024 || off_t(cd_off) + off_t(cd_size) > size) break;  // zip64 or bogus
                 std::vector<uint8_t> cd(cd_size);
-                if (std::fseek(f, long(cd_off), SEEK_SET) != 0 || std::fread(cd.data(), 1, cd.size(), f) != cd.size()) break;
+                if (fseeko(f, off_t(cd_off), SEEK_SET) != 0 || std::fread(cd.data(), 1, cd.size(), f) != cd.size()) break;
                 size_t p = 0;
                 for (uint32_t n = 0; n < count && p + 46 <= cd.size(); ++n) {
                     const uint8_t* h = cd.data() + p;

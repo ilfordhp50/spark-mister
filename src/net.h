@@ -7,6 +7,7 @@
 // card whose Linux has no list of its own.
 #pragma once
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -22,5 +23,9 @@ const std::string& ca_bundle();
 // check) is only honored when Spark has no list of its own, and is only ever
 // asked for public downloads with nothing secret in them.
 void add_tls_args(std::vector<std::string>& args, bool insecure);
+
+// Held while the environment changes (the time zone) and while a program is
+// started with it, so a background download never reads it half-changed.
+std::mutex& env_lock();
 
 }  // namespace spark
