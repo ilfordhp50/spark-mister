@@ -1923,10 +1923,9 @@ void App::draw_info() {
                  fx, fy, theme::text_dim, Align::Left, fw);
         fy += 26;
         if (!meta_->busy()) {
-            g_->text("Skraper\xE2\x80\x99s gamelist.xml adds them:", Font::Body, 14, fx, fy, theme::text_faint,
-                     Align::Left, fw);
-            g_->text("see the upload page.", Font::Body, 14, fx, fy + 19, theme::text_faint, Align::Left, fw);
-            fy += 38;
+            int n = g_->text_lines("Skraper\xE2\x80\x99s gamelist.xml adds them: see the upload page.", Font::Body, 14, fx,
+                                   fy, theme::text_faint, fw, 3, g_->line_height(Font::Body, 14) - 1);
+            fy += n * (g_->line_height(Font::Body, 14) - 1) + 4;
         }
     }
     if (tall && wiki_pending) {
@@ -2910,7 +2909,8 @@ void App::draw_apps() {
         if (i == kAppRadio) draw_radio_icon(x + 46, y + 46, 36, ic);
         else draw_cloud_icon(x + 46, y + 47, 38, ic);
         g_->text(apps[i].name, Font::Heavy, 20, x + 94, y + 16, theme::text);
-        g_->text(apps[i].about, Font::Body, 14, x + 94, y + 46, theme::text_dim, Align::Left, w - 120);
+        g_->text_lines(apps[i].about, Font::Body, 14, x + 94, y + 46, theme::text_dim, w - 120, 2,
+                       g_->line_height(Font::Body, 14) - 2);
         bool live = i == kAppRadio && (rs == Radio::State::Playing || rs == Radio::State::Connecting);
         int sw = g_->text_width(apps[i].status, Font::Semi, 12) + 20;
         g_->round_rect(x + w - 16 - sw, y + 16, sw, 24, 12, live ? theme::accent : theme::line);
@@ -4991,8 +4991,9 @@ void App::draw_settings() {
             g_->text(kSetGroups[g].name, Font::Semi, 19, 40, ty, sel ? theme::text : theme::text_dim);
             g_->text(value + "  \xE2\x80\xBA", Font::Semi, 18, 600, ty + 1, sel ? theme::accent : theme::text_faint, Align::Right, 360);
         }
-        g_->text(kSetGroups[v.sel].about, Font::Body, 16, 28, std::max(kListTop + 4 + kRows * kRowStep + 4, kListTop + 4 + kSetGroupCount * gstep + 4),
-                 theme::text_faint, Align::Left, 584);
+        g_->text_lines(kSetGroups[v.sel].about, Font::Body, 16, 28,
+                       std::max(kListTop + 4 + kRows * kRowStep + 4, kListTop + 4 + kSetGroupCount * gstep + 4),
+                       theme::text_faint, 584, 2, g_->line_height(Font::Body, 16) - 2);
         draw_help({{"A", "Open"}, {"B", "Back"}});
         return;
     }
@@ -5023,7 +5024,8 @@ void App::draw_settings() {
         int py = kListTop + 4 + kSetRowCount * kRowStep + 6;
         draw_net_panel(20, py, 600, kListTop + 4 + kRows * kRowStep - 6 - py);
     }
-    g_->text(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, Align::Left, 584);
+    g_->text_lines(hint, Font::Body, 16, 28, kListTop + 4 + kRows * kRowStep + 4, theme::text_faint, 584, 2,
+                   g_->line_height(Font::Body, 16) - 2);
     bool has_value = row_cycles(rows[v.sel]);
     if (rows[v.sel] == SetRow::Hotkeys) draw_help({{"A", "Change"}, {"\xE2\x80\xB9\xE2\x80\xBA", "On / Off"}, {"B", "Back"}});
     else if (has_value) draw_help({{"A", "Change"}, {"B", "Back"}});

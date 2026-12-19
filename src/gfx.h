@@ -60,6 +60,10 @@ public:
     void set_large_text(bool on) { large_text_ = on; }
     bool large_text() const { return large_text_; }
     SDL_Renderer* renderer() const { return r_; }
+    // Text that wraps at spaces onto at most max_lines lines (the last one
+    // ends in "…" if it still doesn't fit). Returns the number of lines drawn.
+    int text_lines(const std::string& str, Font f, int size, int x, int y, Color c, int max_w, int max_lines = 2,
+                   int line_h = 0);
 
     void clear(Color c);
     void rect(int x, int y, int w, int h, Color c);
