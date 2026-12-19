@@ -56,7 +56,7 @@ enum class Screen {
 };
 
 // A row in Settings.
-enum class SetRow { TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+enum class SetRow { TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
 

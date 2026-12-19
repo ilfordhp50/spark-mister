@@ -46,7 +46,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
@@ -67,7 +67,7 @@ bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
-           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone;
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone || r == SetRow::TextSize;
 }
 
 // Controller setup asks for these, in this order.
@@ -154,6 +154,7 @@ int App::run() {
     activity_.load(p_.spark_dir(), p_.root);
     settings_.load(p_.spark_dir());
     apply_time_zone();
+    g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
@@ -1165,6 +1166,12 @@ void App::handle_settings(Button b) {
 void App::change_setting(SetRow row, Button b) {
     int step = b == Button::Left ? -1 : 1;
     switch (row) {
+        case SetRow::TextSize:
+            settings_.large_text = !settings_.large_text;
+            settings_.save(p_.spark_dir());
+            g_->set_large_text(settings_.large_text);
+            info_lines_game_ = -1;
+            break;
         case SetRow::TimeZone: {
             int cur = 0;
             for (int i = 0; i < kTimeZoneCount; ++i)
@@ -3434,6 +3441,7 @@ void App::reload_after_restore() {
     settings_ = Settings();
     settings_.load(p_.spark_dir());
     apply_time_zone();
+    g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
@@ -4562,6 +4570,12 @@ void App::draw_net_panel(int x, int y, int w, int h) {
 // A Settings row's name, value and help line (also for the upload page).
 void App::row_text(SetRow row, std::string& label, std::string& value, std::string& about) {
     switch (row) {
+        case SetRow::TextSize:
+            label = "Text size";
+            value = settings_.large_text ? "Large" : "Normal";
+            about = settings_.large_text ? "Bigger text for lists, hints and details. Easier to read from the couch."
+                                         : "The standard size.";
+            break;
         case SetRow::TimeZone: {
             label = "Time zone";
             value = "Custom";
