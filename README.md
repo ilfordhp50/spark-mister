@@ -15,11 +15,13 @@ games. MiSTer's own menu (F12) is still there in every game.
 
 - **Straight back to your games:** Continue playing on Home, Favorites, All
   games, a page per system, search (Start) and jumping by letter (L2/R2).
+  Multi-disc games are listed once, and Spark asks which disc.
 - **Box art and details:** covers with the region flag and the real cartridge
   or disc, plus year, genre, players and a description. You choose where they
   come from (libretro, ScreenScraper, TheGamesDB, Wikipedia or your Skraper
   lists), and Spark shows the source and how far along it is.
-- **Make it yours:** five themes, two Home layouts, game lists as names or
+- **Make it yours:** five themes or your own colors, wallpapers behind the
+  menus (everywhere, per screen or per system), text size, two Home layouts, game lists as names or
   covers, six ways to show your systems, and hiding the systems you don't use.
 - **Screensaver:** slideshow, cover wall or clock. Press A to play the game it's
   showing.
@@ -50,6 +52,8 @@ here; play history and game details are made up too.
 | ![Sources: switches for box art from libretro and ScreenScraper, best guesses, details from libretro and TheGamesDB, and Wikipedia](docs/screenshots/sources.png) | ![Hide systems: a checklist of systems, each Shown or Hidden, with Genesis and Master System hidden](docs/screenshots/hide-systems.png) |
 | **Radio** | **Apps** |
 | ![Radio: a list of stations, and the one playing with the song, moving bars and the volume](docs/screenshots/radio.png) | ![Apps: Radio and 1Retro](docs/screenshots/apps.png) |
+| **Your own wallpaper** | **Which disc?** |
+| ![Home with a faint sunset picture behind the menus](docs/screenshots/home-wallpaper.png) | ![Final Fantasy VII: pick disc 1, 2 or 3, with the last one played marked](docs/screenshots/disc-picker.png) |
 
 **Systems:** pick the look in Settings → Appearance. Here are Carousel,
 Spotlight, Shelf and Stripes; Icons and List are the others.
@@ -90,7 +94,7 @@ Spotlight, Shelf and Stripes; Icons and List are the others.
 Open the MiSTer's address in a browser on your phone or computer (Settings →
 Network → Upload page shows it, with a PIN). From there you can add and remove
 games, upload BIOS files and your own box art, download saves, play the radio,
-see your activity and network speed, and sign in to ScreenScraper and
+see your activity and network speed, make your own theme and wallpapers, and sign in to ScreenScraper and
 TheGamesDB. Those accounts are your own free ones, and they're saved only on
 the MiSTer's SD card.
 
@@ -106,6 +110,8 @@ the MiSTer's SD card.
 | ![Game details: add a Skraper gamelist.xml for a system, and see how many games have details](docs/screenshots/web-details.png) | ![Network: live download and upload speed, a one-minute graph and a speed test](docs/screenshots/web-network.png) |
 | **Saves and save states** | **Activity** |
 | ![Saves and save states: download one, or all of them as a zip](docs/screenshots/web-saves.png) | ![Activity: play time by range, a 6-month day grid, most played and time per system](docs/screenshots/web-activity.png) |
+| **Theme maker** | **Wallpapers** |
+| ![Theme maker: four colors with a live preview of the Home screen](docs/screenshots/web-theme.png) | ![Wallpapers: where it shows, fit, zoom, how much it shows, and a preview behind a rough Home screen](docs/screenshots/web-wallpapers.png) |
 
 </details>
 
