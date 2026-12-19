@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app.h"
+#include "net.h"
 #include "log.h"
 
 #include <set>
@@ -152,6 +153,7 @@ int App::run() {
         return 1;
     }
 
+    net_init(p_.spark_dir());
     lib_.load_recent(p_.spark_dir());
     lib_.load_favorites(p_.spark_dir());
     activity_.load(p_.spark_dir(), p_.root);
@@ -745,11 +747,19 @@ void App::tick() {
             show_message("Controller reset", "This controller is back to its normal buttons. To set it up again, go to Settings, then Controllers.");
     }
     View& v = top();
-    // Take a finished scan, but only where no list of games is on screen
-    // (lists hold indexes into games()).
+    // Take a finished scan, but only when no screen anywhere on the stack
+    // holds indexes into games(): a list under a message would otherwise
+    // point at the wrong games once the message closes.
     Screen s = v.screen;
-    if (!lib_.scanning() && (s == Screen::Splash || s == Screen::Home || s == Screen::Settings || s == Screen::Activity ||
-                             s == Screen::Message)) {
+    bool holds_games = false;
+    for (const View& w : stack_)
+        if (w.screen == Screen::Games || w.screen == Screen::GameInfo || w.screen == Screen::ArtFinder ||
+            w.screen == Screen::Search || w.screen == Screen::DiscPick || w.screen == Screen::Launching ||
+            w.screen == Screen::InGame || w.screen == Screen::Returning)
+            holds_games = true;
+    if (!lib_.scanning() && !holds_games &&
+        (s == Screen::Splash || s == Screen::Home || s == Screen::Settings || s == Screen::Activity ||
+         s == Screen::Message)) {
         bool first = !scan_logged_;
         bool changed = lib_.apply_scan();
         if (first) {
@@ -763,6 +773,7 @@ void App::tick() {
             start_metadata();
         }
         if (changed) {
+            if (saver_on_) saver_start();  // its games are indexes too
             int n = int(lib_.recent().size());
             if (home_card_ >= n) home_card_ = std::max(0, n - 1);
             if (n == 0) home_area_ = 1;

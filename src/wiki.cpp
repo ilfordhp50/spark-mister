@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "wiki.h"
+#include "net.h"
 
 #include <dirent.h>
 
@@ -271,7 +272,7 @@ int Wiki::fetch(const std::string& url, const std::string& dest) {
     auto once = [&](bool insecure) {
         std::vector<std::string> args = {"curl", "-sfL", "--connect-timeout", "8", "--max-time", "30",
                                          "-A", "Spark/0.2 (MiSTer FPGA front end)", "-o", dest};
-        if (insecure) args.push_back("-k");
+        add_tls_args(args, insecure);
         args.push_back(url);
         std::vector<char*> argv;
         for (auto& a : args) argv.push_back(&a[0]);

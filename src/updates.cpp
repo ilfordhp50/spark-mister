@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "updates.h"
+#include "net.h"
 
 #include "screenscraper.h"  // Json
 #include "settings.h"
@@ -40,9 +41,11 @@ std::string read_file(const std::string& path) {
 }
 
 // curl url -> dest. Returns curl's exit code (-1 if it couldn't run).
-int curl(const std::string& url, const std::string& dest, bool insecure) {
+// The certificate check is never skipped here: the MD5 sums come from the
+// same download as the files, so only the check proves they're GitHub's.
+int fetch(const std::string& url, const std::string& dest) {
     std::vector<std::string> args = {"curl", "-sfL", "--connect-timeout", "10", "--max-time", "300", "-o", dest};
-    if (insecure) args.push_back("-k");
+    add_tls_args(args, false);
     args.push_back(url);
     std::vector<char*> argv;
     for (auto& a : args) argv.push_back(&a[0]);
@@ -55,10 +58,12 @@ int curl(const std::string& url, const std::string& dest, bool insecure) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-int fetch(const std::string& url, const std::string& dest) {
-    int rc = curl(url, dest, false);
-    if (rc == 60 || rc == 77) rc = curl(url, dest, true);  // no usable certificates; the md5 still checks the files
-    return rc;
+// What to tell the user when curl fails.
+std::string curl_problem(int rc, const char* what) {
+    if (rc == 60 || rc == 77)
+        return std::string("Can\xE2\x80\x99t check GitHub\xE2\x80\x99s certificate, so Spark won\xE2\x80\x99t ") + what +
+               ". Run update_all once from the Scripts menu, or copy the newest Spark zip to the SD card.";
+    return std::string("Can\xE2\x80\x99t reach GitHub (curl ") + std::to_string(rc) + ")";
 }
 
 // ---- MD5 (RFC 1321) ----
@@ -240,7 +245,7 @@ void Updater::run_check() {
     std::remove(tmp.c_str());
     if (rc != 0)
         return fail(rc == 22 ? (test_ ? "No test build published yet" : "No release published yet")
-                             : "Can't reach GitHub (curl " + std::to_string(rc) + ")");
+                             : curl_problem(rc, "check for updates"));
     Json j;
     if (!Json::parse(body, j) || j["version"].text().empty()) return fail("Odd answer from GitHub");
     std::string v = j["version"].text();
@@ -261,7 +266,7 @@ void Updater::run_install() {
     int rc = fetch(base() + "/spark_db.json", tmp);
     std::string body = read_file(tmp);
     std::remove(tmp.c_str());
-    if (rc != 0) return fail("Can't download the update (curl " + std::to_string(rc) + ")");
+    if (rc != 0) return fail(curl_problem(rc, "download the update"));
     Json db;
     if (!Json::parse(body, db)) return fail("Odd answer from GitHub");
     const Json& files = db["files"];
@@ -288,7 +293,7 @@ void Updater::run_install() {
         if (rc != 0 || md5_file(part) != want) {
             std::remove(part.c_str());
             cleanup();
-            return fail(rc ? "Download failed (curl " + std::to_string(rc) + ")" : "A file didn't check out: " + rel);
+            return fail(rc ? curl_problem(rc, "download the update") : "A file didn't check out: " + rel);
         }
         ready.emplace_back(part, dest);
         ++done_;
