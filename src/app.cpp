@@ -318,11 +318,14 @@ void App::open_games(int system) {
     v.items = system < 0 ? lib_.all_sorted() : lib_.games_for(system);
     if (v.items.empty()) {
         if (system < 0)
-            show_message("No games yet", "Spark looks for games in " + p_.games_dir() +
-                                             "\n(one folder per system, like games/SNES).");
+            show_message("No games yet", "Put games on the SD card in a folder for each system, like games/SNES. "
+                                         "You can also add them from your phone or computer on the upload page" +
+                                             (web_address_.empty() ? std::string(".") : ": " + web_address_));
         else
-            show_message("No " + Library::systems()[system].name + " games",
-                         "Put games in " + p_.games_dir() + "/" + Library::systems()[system].folders[0] + ".");
+            show_message("No " + Library::systems()[system].name + " games yet",
+                         "Put them in games/" + Library::systems()[system].folders[0] +
+                             " on the SD card, or add them on the upload page" +
+                             (web_address_.empty() ? std::string(".") : ": " + web_address_));
         return;
     }
     push(v);
@@ -368,8 +371,9 @@ void App::open_systems() {
         return;
     }
     if (v.items.empty()) {
-        show_message("No games yet", "Spark looks for games in " + p_.games_dir() +
-                                         "\n(one folder per system, like games/SNES).");
+        show_message("No games yet", "Put games on the SD card in a folder for each system, like games/SNES. "
+                                     "You can also add them from your phone or computer on the upload page" +
+                                         (web_address_.empty() ? std::string(".") : ": " + web_address_));
         return;
     }
     push(v);
@@ -378,9 +382,20 @@ void App::open_systems() {
 void App::launch(int game) {
     const Game& g = lib_.games()[game];
     std::string err;
+    // A BIOS the core can't run without: say which file, and where it goes.
+    const System& sys = Library::systems()[g.system];
+    for (const BiosCheck& c : check_bios(p_.root)) {
+        if (c.system != sys.name || !c.required || c.present) continue;
+        std::string file = c.file == "System BIOS" ? "a system BIOS file (" + c.note + ")" : c.file;
+        show_message(sys.name + " needs a BIOS file",
+                     "Put " + file + " in " + c.folder + " on the SD card, then try again.\n\nYou can add it from "
+                     "your phone or computer on Spark\xE2\x80\x99s upload page" +
+                         (web_address_.empty() ? std::string(".") : ": " + web_address_));
+        return;
+    }
     std::string path = lib_.prepare_launch(g, p_.temp_dir(), err);
     if (path.empty()) {
-        show_message("Can't start this game", err);
+        show_message("Can\xE2\x80\x99t start this game", err);
         return;
     }
     sync_hotkeys();  // controllers connected since
@@ -397,7 +412,7 @@ void App::launch(int game) {
     lib_.add_recent(g, p_.spark_dir());
     if (!p_.launch(path, err)) {
         pop();
-        show_message("Can't start this game", err);
+        show_message("Can\xE2\x80\x99t start this game", err);
         return;
     }
     top().screen = Screen::InGame;
@@ -722,8 +737,13 @@ void App::tick() {
                     std::string err;
                     p_.reclaim_screen(err);
                     pop();
-                    show_message("The game didn't start",
-                                 "MiSTer couldn't start this system. Check that its core, and any BIOS file it needs, are on the SD card.");
+                    std::string name = launching_game_ < int(lib_.games().size())
+                                           ? Library::systems()[lib_.games()[launching_game_].system].name
+                                           : std::string("this system");
+                    show_message("The game didn\xE2\x80\x99t start",
+                                 "The MiSTer didn\xE2\x80\x99t start " + name + ". Check that its core, and any BIOS file "
+                                 "it needs, are on the SD card. If that all looks right, try the game from MiSTer\xE2\x80\x99s "
+                                 "own menu (press Home).");
                 }
             } else if (h == HostState::Menu && game_phase_ == 1) {
                 activity_.end();
