@@ -73,9 +73,9 @@ grep -q 'spark_mister' "$T/sd/downloader.ini" && fail "not removed from download
 grep -q '^\[distribution_mister\]' "$T/sd/downloader.ini" || fail "other database lost"
 # Uninstall: B on the question keeps everything; A removes Spark only.
 echo "other" > "$T/sd/Scripts/update_all.sh"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,down,a,b" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,down,down,a,b" > "$T/run.log" 2>&1 || true
 test -d "$T/sd/spark" || fail "B on the question uninstalled"
-"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,down,a,a" > "$T/run.log" 2>&1 || true
+"$SPARK" --headless --root "$T/sd" --fast --keys "wait,$nav,down,down,down,down,down,down,down,a,a" > "$T/run.log" 2>&1 || true
 test -e "$T/sd/spark" && fail "spark folder still there"
 test -e "$T/sd/Scripts/spark.sh" && fail "Scripts/spark.sh still there"
 test -s "$T/sd/Scripts/update_all.sh" || fail "another script was removed"
