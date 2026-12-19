@@ -59,6 +59,7 @@ set(SPARK_SOURCES
   src/library.cpp
   src/zip.cpp
   src/net.cpp
+  src/launchlog.cpp
   src/settings.cpp
   src/boxart.cpp src/artmatch.cpp src/artcompose.cpp src/metadata.cpp src/wiki.cpp src/tgdb.cpp src/radio.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp src/log.cpp
     src/hotkeys.cpp
