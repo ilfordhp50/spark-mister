@@ -439,7 +439,9 @@ public:
         // from here on Spark runs on its own.
         script_session_ = false;
         if (!send_main_command("load_core " + path)) {
-            error = "Couldn't talk to MiSTer Main (" + std::string(kCmdFifo) + ").";
+            error = "Spark couldn\xE2\x80\x99t reach the MiSTer to start the game. Try again in a moment. If it keeps "
+                    "happening, restart the MiSTer.";
+            std::fprintf(stderr, "spark: couldn't write to %s\n", kCmdFifo);
             std::string ignored;
             claim(false, ignored);
             return false;

@@ -107,6 +107,28 @@ public:
         out.swap(radio_cmds_);
         return out;
     }
+    // The page's Sources and Hide systems switches: the TV's settings as JSON
+    // (set by the app), and the page's changes (key = a source, or a system id
+    // with is_system).
+    void set_prefs(std::string json) {
+        std::lock_guard<std::mutex> l(mu_);
+        prefs_ = std::move(json);
+    }
+    struct PrefCmd {
+        std::string key;
+        bool on = false, is_system = false;
+    };
+    std::vector<PrefCmd> take_pref_cmds() {
+        std::lock_guard<std::mutex> l(mu_);
+        std::vector<PrefCmd> out;
+        out.swap(pref_cmds_);
+        return out;
+    }
+    // A settings backup was put back: Spark reads its files again.
+    bool take_restored() { return restored_.exchange(false); }
+    // The files in a settings backup (in the spark folder). Accounts and keys
+    // are left out on purpose.
+    static const std::vector<std::string>& backup_files();
     // A gamelist.xml was added or removed: game details need reading again.
     bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
@@ -126,6 +148,8 @@ private:
     void handle_account(int fd, const std::string& body);
     void handle_tgdb_key(int fd, const std::string& body);
     void handle_radio(int fd, const std::string& body);
+    void handle_prefs(int fd, const std::string& body);
+    void handle_restore(int fd, const Request& r, const std::string& rest);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
@@ -154,7 +178,7 @@ private:
     int listen_fd_ = -1, port_ = 0;
     std::thread thread_;
     std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false}, tgdb_changed_{false},
-        details_changed_{false}, radio_changed_{false};
+        details_changed_{false}, radio_changed_{false}, restored_{false};
     std::atomic<int> added_{0};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below
@@ -165,6 +189,8 @@ private:
     std::string now_playing_;
     std::string live_ = "{}";
     std::vector<RadioCmd> radio_cmds_;
+    std::string prefs_ = "{}";
+    std::vector<PrefCmd> pref_cmds_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)
     std::map<std::string, std::string> game_systems_;  // relative path -> system id

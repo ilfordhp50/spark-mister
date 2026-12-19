@@ -151,4 +151,41 @@ api "$U/api/details" | grep -q '{"id":"SNES","name":"Super Nintendo","have":1,"g
 api --data '{"system":"SNES"}' "$U/api/details/remove" | grep -q '"ok":true' || fail "remove gamelist"
 test ! -e "$T/sd/spark/meta/SNES.xml" || fail "gamelist not removed"
 
+# Sources and Hide systems, as on the TV's Settings.
+for _ in $(seq 20); do api "$U/api/prefs" | grep -q '"sources"' && break; sleep 0.3; done
+api "$U/api/prefs" | grep -q '"key":"art_libretro","label":"Box art from libretro","about":"[^"]*","on":true' || fail "prefs: $(api "$U/api/prefs")"
+api --data '{"source":"art_libretro","on":false}' "$U/api/prefs" | grep -q '"ok":true' || fail "source switch"
+for _ in $(seq 20); do grep -q "^art_libretro=off" "$T/sd/spark/settings.ini" 2>/dev/null && break; sleep 0.3; done
+grep -q "^art_libretro=off" "$T/sd/spark/settings.ini" || fail "libretro not switched off"
+api --data '{"system":"NES","hidden":true}' "$U/api/prefs" | grep -q '"ok":true' || fail "hide switch"
+for _ in $(seq 20); do api "$U/api/prefs" | grep -q '"id":"NES","name":"[^"]*","games":[0-9]*,"hidden":true' && break; sleep 0.3; done
+api "$U/api/prefs" | grep -q '"id":"NES","name":"[^"]*","games":[0-9]*,"hidden":true' || fail "NES not hidden: $(api "$U/api/prefs")"
+grep -q "^hidden_systems=NES" "$T/sd/spark/settings.ini" || fail "hidden not saved"
+api --data '{"nothing":1}' "$U/api/prefs" | grep -q '"ok":false' || fail "bad prefs accepted"
+
+# Settings backup: download, change things, put the backup back.
+printf 'https://example.com/a.mp3\n' > "$T/sd/spark/radio-favorites.txt"
+curl -s -o "$T/backup.json" "$U/api/backup?pin=4321"
+python3 -c '
+import json,sys
+j=json.load(open(sys.argv[1]))
+f=j["files"]
+assert j["spark_backup"]==1, j
+assert "settings.ini" in f and "hidden_systems=NES" in f["settings.ini"], f.keys()
+assert f["radio-favorites.txt"]=="https://example.com/a.mp3\n"
+assert not any(k in f for k in ("web.ini","screenscraper.ini","thegamesdb.ini")), f.keys()' "$T/backup.json" || fail "backup contents"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$U/api/backup")" = 401 ] || fail "backup without PIN"
+api --data '{"system":"NES","hidden":false}' "$U/api/prefs" >/dev/null
+for _ in $(seq 20); do grep -q "^hidden_systems=$" "$T/sd/spark/settings.ini" && break; sleep 0.3; done
+printf 'x\n' > "$T/sd/spark/radio-favorites.txt"
+api --data '{"files":{}}' "$U/api/restore" | grep -q "a Spark backup" || fail "bad backup accepted"
+api --data '{"spark_backup":1,"files":{"web.ini":"pin=0000"}}' "$U/api/restore" | grep -q "empty" || fail "backup of other files accepted"
+grep -q "^pin=4321" "$T/sd/spark/web.ini" || fail "restore wrote web.ini"
+api --data-binary "@$T/backup.json" "$U/api/restore" | grep -q '"ok":true' || fail "restore"
+grep -q "^hidden_systems=NES" "$T/sd/spark/settings.ini" || fail "settings not restored"
+grep -q "example.com" "$T/sd/spark/radio-favorites.txt" || fail "radio favorites not restored"
+for _ in $(seq 20); do grep -q "settings restored from a backup" "$T/spark.log" && break; sleep 0.3; done
+for _ in $(seq 20); do api "$U/api/prefs" | grep -q '"id":"NES","name":"[^"]*","games":[0-9]*,"hidden":true' && break; sleep 0.3; done
+api "$U/api/prefs" | grep -q '"id":"NES","name":"[^"]*","games":[0-9]*,"hidden":true' || fail "Spark didn't reload after the restore"
+
 echo "web: passed ($before -> $after games)"

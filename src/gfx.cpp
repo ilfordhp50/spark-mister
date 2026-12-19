@@ -44,6 +44,8 @@ bool Gfx::load_fonts(std::string& error) {
 }
 
 TTF_Font* Gfx::font(Font f, int size) {
+    // Large text: the small sizes (hints, lists, details) grow; titles stay.
+    if (large_text_ && f != Font::Pixel && size <= 18) size += 2;
     int key = int(f) * 1000 + size;
     auto it = fonts_.find(key);
     if (it != fonts_.end()) return it->second;
@@ -253,7 +255,7 @@ int Gfx::line_height(Font f, int size) {
 }
 
 Gfx::Cached* Gfx::cached(const std::string& s, Font f, int size) {
-    std::string key = std::to_string(int(f) * 1000 + size) + '|' + s;
+    std::string key = std::to_string(int(f) * 1000 + size) + (large_text_ ? "L|" : "|") + s;
     auto it = text_cache_.find(key);
     if (it == text_cache_.end()) {
         TTF_Font* fn = font(f, size);
