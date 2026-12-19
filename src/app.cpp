@@ -12,6 +12,7 @@
 #include <sstream>
 #include <cctype>
 #include <map>
+#include "stb_image.h"
 #include <cstdlib>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -46,7 +47,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::Wallpapers, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
@@ -67,7 +68,7 @@ bool row_cycles(SetRow r) {
     return r == SetRow::StartWith || r == SetRow::Theme || r == SetRow::HomeLayout || r == SetRow::ListView || r == SetRow::SystemsView || r == SetRow::BootStart || r == SetRow::BoxArt || r == SetRow::ArtStyle ||
            r == SetRow::Upload || r == SetRow::UpdateAll || r == SetRow::Wiki || r == SetRow::TheGamesDB || r == SetRow::Discord || r == SetRow::RadioInGames || r == SetRow::DetailedLog || r == SetRow::Screensaver ||
            r == SetRow::SaverStyle || r == SetRow::SaverGames || r == SetRow::SrcArtLibretro || r == SetRow::SrcArtSS ||
-           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone || r == SetRow::TextSize;
+           r == SetRow::SrcGuess || r == SetRow::SrcMetaLibretro || r == SetRow::SrcGamelist || r == SetRow::Channel || r == SetRow::TimeZone || r == SetRow::TextSize || r == SetRow::Wallpapers;
 }
 
 // Controller setup asks for these, in this order.
@@ -127,6 +128,8 @@ App::App(Platform& platform, bool fast_start) : p_(platform), lib_(platform.root
 
 App::~App() {
     if (scan_thread_.joinable()) scan_thread_.join();
+    for (auto& w : wall_vis_)
+        if (w.second.tex) SDL_DestroyTexture(w.second.tex);
     if (pad_body_) SDL_DestroyTexture(pad_body_);
     if (pad_back_) SDL_DestroyTexture(pad_back_);
 }
@@ -157,6 +160,7 @@ int App::run() {
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
     theme::load_custom(p_.spark_dir());
+    load_wallpapers();
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
@@ -1184,6 +1188,10 @@ void App::handle_settings(Button b) {
 void App::change_setting(SetRow row, Button b) {
     int step = b == Button::Left ? -1 : 1;
     switch (row) {
+        case SetRow::Wallpapers:
+            settings_.wallpapers = !settings_.wallpapers;
+            settings_.save(p_.spark_dir());
+            break;
         case SetRow::TextSize:
             settings_.large_text = !settings_.large_text;
             settings_.save(p_.spark_dir());
@@ -1596,6 +1604,11 @@ void App::update_web() {
         std::fprintf(stderr, "spark: theme maker: %s\n", tc == 3 ? "removed your theme" : tc == 2 ? "using your theme" : "saved your theme");
         dirty_ = true;
         publish_prefs();
+    }
+    if (web_->take_wallpapers_changed()) {
+        load_wallpapers();
+        dirty_ = true;
+        std::fprintf(stderr, "spark: wallpapers: %d set\n", int(wall_vis_.size()));
     }
     if (web_->take_radio_changed()) {
         radio_->reload();
@@ -2694,6 +2707,7 @@ void App::draw_pad_setup() {
 void App::draw() {
     if (saver_on_) return draw_saver();
     g_->clear(theme::bg);
+    draw_wallpaper();
     switch (top().screen) {
         case Screen::Splash: draw_splash(); break;
         case Screen::Home: draw_home(); break;
@@ -4601,9 +4615,98 @@ void App::draw_net_panel(int x, int y, int w, int h) {
     g_->text("top " + net_rate(top), Font::Body, 13, gx + gw, gy + gh + 6, theme::text_faint, Align::Right);
 }
 
+// ---------------------------------------------------------------------------
+// Wallpapers: spark/wallpapers/<id>.png (640x480, made by the upload page) and
+// spark/wallpapers.ini (id=percent). A system's picture shows on its game list,
+// then the screen's own ("home", "games", "settings"), then "all".
+// ---------------------------------------------------------------------------
+
+void App::load_wallpapers() {
+    for (auto& w : wall_vis_)
+        if (w.second.tex) SDL_DestroyTexture(w.second.tex);
+    wall_vis_.clear();
+    std::ifstream in(p_.spark_dir() + "/wallpapers.ini");
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos || eq == 0) continue;
+        std::string id = line.substr(0, eq);
+        if (id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) continue;
+        struct stat st{};
+        if (stat((p_.spark_dir() + "/wallpapers/" + id + ".png").c_str(), &st) != 0) continue;
+        Wallpaper w;
+        w.vis = std::max(5, std::min(100, std::atoi(line.c_str() + eq + 1)));
+        wall_vis_[id] = w;
+    }
+}
+
+void App::draw_wallpaper() {
+    if (!settings_.wallpapers || wall_vis_.empty()) return;
+    const View& v = top();
+    std::vector<std::string> want;
+    switch (v.screen) {
+        case Screen::Splash:
+        case Screen::Launching:
+        case Screen::InGame: return;
+        case Screen::Home: want = {"home"}; break;
+        case Screen::Games:
+            if (v.system >= 0 && v.system < int(Library::systems().size())) want.push_back(Library::systems()[v.system].id);
+            want.push_back("games");
+            break;
+        case Screen::Systems:
+            if (v.sel >= 0 && v.sel < int(v.items.size()) && v.items[v.sel] >= 0 &&
+                v.items[v.sel] < int(Library::systems().size()))
+                want.push_back(Library::systems()[v.items[v.sel]].id);
+            want.push_back("games");
+            break;
+        case Screen::Settings:
+        case Screen::HideSystems:
+        case Screen::PadSetup:
+        case Screen::Hotkeys: want = {"settings"}; break;
+        default: break;
+    }
+    want.push_back("all");
+    for (const std::string& id : want) {
+        auto it = wall_vis_.find(id);
+        if (it == wall_vis_.end()) continue;
+        Wallpaper& w = it->second;
+        if (!w.tex && !w.tried) {
+            w.tried = true;
+            int iw = 0, ih = 0, n = 0;
+            std::string file = p_.spark_dir() + "/wallpapers/" + id + ".png";
+            if (unsigned char* px = stbi_load(file.c_str(), &iw, &ih, &n, 4)) {
+                if (iw == kScreenW && ih == kScreenH) {
+                    w.tex = SDL_CreateTexture(p_.renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, iw, ih);
+                    if (w.tex) {
+                        SDL_UpdateTexture(w.tex, nullptr, px, iw * 4);
+                        SDL_SetTextureBlendMode(w.tex, SDL_BLENDMODE_BLEND);
+                    }
+                }
+                stbi_image_free(px);
+            }
+            if (!w.tex) std::fprintf(stderr, "spark: wallpapers: couldn't read %s\n", file.c_str());
+        }
+        if (!w.tex) continue;
+        SDL_SetTextureAlphaMod(w.tex, Uint8(w.vis * 255 / 100));
+        SDL_RenderCopy(p_.renderer(), w.tex, nullptr, nullptr);
+        return;
+    }
+}
+
 // A Settings row's name, value and help line (also for the upload page).
 void App::row_text(SetRow row, std::string& label, std::string& value, std::string& about) {
     switch (row) {
+        case SetRow::Wallpapers:
+            label = "Wallpapers";
+            if (wall_vis_.empty()) {
+                value = "None yet";
+                about = "Add your own pictures behind Spark\xE2\x80\x99s menus on the upload page, under Theme maker.";
+            } else {
+                value = settings_.wallpapers ? "On" : "Off";
+                about = settings_.wallpapers ? "Your pictures show faintly behind the menus. Change them on the upload page, under Theme maker."
+                                             : "Your pictures are kept, but Spark shows its plain background.";
+            }
+            break;
         case SetRow::TextSize:
             label = "Text size";
             value = settings_.large_text ? "Large" : "Normal";
