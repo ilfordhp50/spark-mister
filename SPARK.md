@@ -97,7 +97,7 @@ Tested on Casey's MiSTer (8BitDo receiver, 2803 games in 11 systems). Test plan:
 - To check on hardware: framebuffer pixel format (Spark reads it from the driver), boot timing, the F9 retry loop at boot, Atari 2600 core choice.
 
 - Refresh (built Dec 2026, Casey asked): Settings > Appearance > Find missing box art forgets the not-found lists (libretro, ScreenScraper, best guesses; "No box art" choices stay) and downloads again for every game without art, even after Spark gave up as offline. Settings > Library > Refresh game details downloads libretro's tables again (ignoring the 30-day cache), rereads gamelist.xml files, and forgets Wikipedia "no page" answers so they're looked up again on Y.
-- Next time (Casey): upload your own box art for a game (from the upload page; converted to what Spark needs).
+- DONE: upload your own box art for a game (upload page › Box art finder › Use my own picture; made into a PNG on the page). Was: next time (Casey).
 - On hold (Casey, Dec 2026: waiting for a second Bluetooth dongle to test with): two-player support. MiSTer already numbers players by first button press in a game and remembers them across cores; `PLAYER_n_CONTROLLER` in MiSTer.ini pins a pad to a player by id, sysfs path or unique id (input.cpp). Planned, mockups first: (1) a "New controller: set it up?" prompt for pads Spark has no layout for; (2) Settings > Controllers > Players: list connected pads with P1/P2..., press a button to claim a slot, saved as PLAYER_n_CONTROLLER lines (back up MiSTer.ini first, change only those lines); (3) a 2P mark in game lists, a 2+ players filter, and who-is-P1/P2 before a multiplayer game starts.
 
 ## Integrations (research done)
