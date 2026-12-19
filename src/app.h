@@ -133,6 +133,8 @@ private:
     void handle_disc_pick(Button b);
     void load_wallpapers();
     void draw_wallpaper();
+    Wallpaper theme_wall_;          // the theme's own picture (Christmas), when it has one
+    std::string theme_wall_name_;
     std::map<std::string, Wallpaper> wall_vis_;  // "all", "home", "games", "settings" or a system id
     void draw_disc_pick();
     int last_disc(const Game& g);

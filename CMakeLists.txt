@@ -52,6 +52,18 @@ add_custom_command(
   COMMENT "Embedding console pictures"
   VERBATIM)
 
+file(GLOB SPARK_PICTURES ${CMAKE_SOURCE_DIR}/assets/pictures/*.png)
+list(SORT SPARK_PICTURES)
+set(EMBED_PIC_CPP ${CMAKE_BINARY_DIR}/embedded_pictures.cpp)
+string(REPLACE ";" "," SPARK_PICTURES_ARG "${SPARK_PICTURES}")
+add_custom_command(
+  OUTPUT ${EMBED_PIC_CPP}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${EMBED_PIC_CPP} "-DFILES=${SPARK_PICTURES_ARG}" -DPREFIX=pic_
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${SPARK_PICTURES} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  COMMENT "Embedding theme and wallpaper pictures"
+  VERBATIM)
+
 set(SPARK_SOURCES
   src/main.cpp
   src/app.cpp
@@ -77,6 +89,8 @@ set(SPARK_SOURCES
   src/platform_headless.cpp
   ${EMBED_CPP}
   ${EMBED_IMG_CPP}
+  ${EMBED_PIC_CPP}
+  src/pictures.cpp
   ${EMBED_WEB_CPP})
 
 # ---------------------------------------------------------------------------

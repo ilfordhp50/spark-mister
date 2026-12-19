@@ -1,6 +1,7 @@
 // Spark - a games-first front end for MiSTer FPGA
 // Copyright (C) 2026 ilfordhp50
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "pictures.h"
 #include "web.h"
 #include "gfx.h"
 #include "stb_image.h"
@@ -820,6 +821,16 @@ void WebServer::serve(int fd, uint32_t peer) {
         }
         std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         send_bytes(fd, "image/png", data, 0);
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/picture") {  // ready-made wallpapers
+        const uint8_t* data = nullptr;
+        size_t size = 0;
+        if (!picture(query_param(r.query, "name"), &data, &size)) {
+            reply_error(fd, 404, "No picture");
+            return;
+        }
+        send_bytes(fd, "image/png", std::string(reinterpret_cast<const char*>(data), size), 0);
         return;
     }
     if (r.method == "GET" && r.path == "/api/theme") {
