@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "tgdb.h"
+#include "net.h"
 
 #include <dirent.h>
 #include <signal.h>
@@ -259,7 +260,7 @@ int TheGamesDB::fetch(const std::string& url, const std::string& dest) {
     auto once = [&](bool insecure) {
         std::vector<std::string> args = {"curl", "-sfL", "--connect-timeout", "8", "--max-time", "60",
                                          "-A", "Spark/0.2 (MiSTer FPGA front end)", "-o", dest};
-        if (insecure) args.push_back("-k");
+        add_tls_args(args, insecure);
         args.push_back(url);
         std::vector<char*> argv;
         for (auto& a : args) argv.push_back(&a[0]);
@@ -273,10 +274,12 @@ int TheGamesDB::fetch(const std::string& url, const std::string& dest) {
         curl_pid_ = 0;
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     };
-    int rc = once(insecure_);
-    if ((rc == 60 || rc == 77) && !insecure_) {
-        insecure_ = true;
-        rc = once(true);
+    // Every request carries an API key, so it's never sent without the
+    // certificate check.
+    int rc = once(false);
+    if ((rc == 60 || rc == 77) && !cert_warned_) {
+        cert_warned_ = true;
+        std::fprintf(stderr, "spark: thegamesdb: can't check the server's certificate (curl %d); not sending the key\n", rc);
     }
     return rc;
 }
