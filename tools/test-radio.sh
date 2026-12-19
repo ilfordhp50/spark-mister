@@ -53,7 +53,7 @@ printf 'Pretend station\thttp://127.0.0.1:%s/redirect\tA test\nAAC station\thttp
 SPARK_RADIO_PLAYER="cat > '$out/played.mp3'" SPARK_ART_BASE=http://127.0.0.1:1 SPARK_META_BASE=http://127.0.0.1:1 \
 SPARK_WIKI_BASE=http://127.0.0.1:1 SPARK_TGDB_BASE=http://127.0.0.1:1 SPARK_WEB_PORT=28994 \
     "$spark" --headless --root "$out/sd" \
-    --keys "wait,down,right,right,a,a,down,down,down,down,down,down,down,down,a,wait,wait,wait,b,a,down,a,wait,wait,x" \
+    --keys "wait,down,right,right,a,down,a,down,down,down,down,down,down,down,down,a,wait,wait,wait,b,a,down,a,wait,wait,x" \
     > "$out/log" 2>&1 || true
 grep -q "radio: playing Pretend station" "$out/log" || { echo "radio: the pretend station didn't start"; cat "$out/log"; exit 1; }
 [ -s "$out/played.mp3" ] || { echo "radio: nothing reached the player"; exit 1; }

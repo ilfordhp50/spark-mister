@@ -23,7 +23,7 @@ cp "$SCENARIO" "$S/scenario.sh"
 
 # The SD card: fake games, cores the pretend FPGA can "load", Spark installed.
 "$ROOT/tools/make-fake-sd.sh" "$S/sd" >/dev/null
-for f in "$S"/sd/_Console/*.rbf; do echo core > "$f"; done
+for f in "$S"/sd/_Console/*.rbf "$S"/sd/_Computer/*.rbf "$S"/sd/_Other/*.rbf "$S"/sd/_Unstable/*.rbf; do echo core > "$f"; done
 echo menu > "$S/sd/menu.rbf"
 mkdir -p "$S/sd/spark" "$S/sd/Scripts" "$S/sd/linux"
 cp "$SPARK" "$S/sd/spark/spark"

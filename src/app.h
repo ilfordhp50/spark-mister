@@ -55,10 +55,12 @@ enum class Screen {
     Apps,       // Apps: Radio, 1Retro
     HideSystems,  // a checklist of systems to show or hide
     DiscPick,     // "Which disc?" for a game on more than one disc (View::system = the game)
+    Cores,        // Settings > Library > Cores: which core each system uses
+    CoreBrowse,   // Apps > Cores: start a core with nothing loaded
 };
 
 // A row in Settings.
-enum class SetRow { Wallpapers, TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+enum class SetRow { Wallpapers, TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Cores, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
 
@@ -180,6 +182,18 @@ private:
     void draw_apps();
     void handle_apps(Button b);
     void open_hide_systems();
+    void open_cores();
+    void handle_cores(Button b);
+    void draw_cores();
+    void open_core_browse();
+    void handle_core_browse(Button b);
+    void draw_core_browse();
+    void launch_core(const CoreFile& c);
+    void draw_chip_icon(int cx, int cy, int size, Color c);
+    std::vector<CoreFile> core_list_;  // Cores: the right-hand list; CoreBrowse: every core
+    int core_sel_ = 0, core_top_ = 0, core_tab_ = 0;
+    bool core_focus_ = false;          // Cores: the right-hand list has the cursor
+    std::string launching_core_;       // a core started with nothing loaded: its name
     void draw_hide_systems();
     void handle_hide_systems(Button b);
     std::string hidden_note(const std::string& right) const;

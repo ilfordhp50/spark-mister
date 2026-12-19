@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,25 @@ struct Game {
     // disc 1 (box art, favorites and play time go by it). Empty for one disc.
     std::vector<std::string> discs;
 };
+
+// A core file on the SD card.
+struct CoreFile {
+    std::string rel;     // "_Console/SNES_20261108": what an .mgl names (no .rbf)
+    std::string file;    // "SNES_20261108.rbf"
+    std::string folder;  // "_Console"
+    std::string base;    // "SNES"
+    std::string date;    // "2026-11-08", or "" if the name has none
+};
+
+// What Spark knows about a core, for Apps > Cores.
+struct CoreInfo {
+    const char* base;        // file name before the date, any case
+    const char* name;        // "Commodore 64"
+    const char* maker_year;  // "Commodore · 1982"
+    char kind;               // 'c' computer, 'k' console, 'h' handheld, 'o' other
+    const char* system;      // a Spark system id with a console picture, or ""
+};
+const CoreInfo* core_info(const std::string& base);
 
 // "(USA) (Disc 2)" -> 2, and the tags without it ("(USA)"); 0 if no disc number.
 int disc_number(const std::string& tags, std::string* rest = nullptr);
@@ -85,6 +105,20 @@ public:
     std::string prepare_launch(const Game& g, const std::string& temp_dir,
                                std::string& error) const;
 
+    // Cores. cores_for: every core on the card that can run the system, newest
+    // first (from its own folder, _Unstable and _Alternative). all_cores: the
+    // newest of each core in _Computer, _Console, _Other and _Utility.
+    std::vector<CoreFile> cores_for(int system) const;
+    std::vector<CoreFile> all_cores() const;
+    // Settings > Library > Cores: system id -> core rel path. A choice whose
+    // file is gone is ignored, and the newest core is used.
+    void set_core_choices(const std::map<std::string, std::string>& c) { core_choice_ = c; }
+    std::string chosen_core(int system) const;  // "" when automatic or gone
+    std::string core_in_use(int system) const;  // chosen, else newest; "" if none
+    std::string newest_core(int system) const;  // what "automatic" uses; "" if none
+    // An .mgl that starts a core with nothing loaded.
+    std::string prepare_core(const CoreFile& c, const std::string& temp_dir, std::string& error) const;
+
     // Recently played, most recent first. Stored in <spark_dir>/recent.txt.
     void load_recent(const std::string& spark_dir);
     void add_recent(const Game& g, const std::string& spark_dir);
@@ -105,6 +139,7 @@ private:
     std::string games_dir() const { return root_ + "/games"; }
 
     std::string root_;
+    std::map<std::string, std::string> core_choice_;
     std::vector<Game> games_;
     std::vector<bool> hidden_;  // by system index
     std::vector<Game> pending_;          // written by scan(), taken by apply_scan()

@@ -51,7 +51,7 @@ const SetGroup kSetGroups[] = {
     {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},
-    {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::HideSystems, SetRow::Details}},
+    {"Library", "Find new games, and get box art and details for them.", {SetRow::Rescan, SetRow::HideSystems, SetRow::Cores, SetRow::Details}},
     {"Sources", "Choose where box art and game details come from.", {SetRow::SrcArtLibretro, SetRow::SrcArtSS, SetRow::SrcGuess, SetRow::SrcMetaLibretro, SetRow::TheGamesDB, SetRow::Wiki, SetRow::SrcGamelist}},
     {"System", "Updates, leaving Spark, and more about it.", {SetRow::Updates, SetRow::Channel, SetRow::UpdateAll, SetRow::TimeZone, SetRow::DetailedLog, SetRow::About, SetRow::Exit, SetRow::Uninstall}},
 };
@@ -159,6 +159,7 @@ int App::run() {
     apply_time_zone();
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
+    lib_.set_core_choices(settings_.cores);
     theme::load_custom(p_.spark_dir());
     load_wallpapers();
     theme::apply(settings_.theme);
@@ -680,6 +681,15 @@ void App::handle_web_radio() {
 // A core is running a game: Spark's own launch, or one from MiSTer's menu
 // (then only the core is known).
 void App::begin_session() {
+    if (launching_game_ < 0 && !launching_core_.empty()) {
+        std::string id = "Cores";
+        for (const CoreFile& c : core_list_)
+            if (const CoreInfo* ci = core_info(c.base))
+                if (launching_core_ == ci->name && *ci->system) id = ci->system;
+        activity_.begin(id, "", launching_core_);
+        publish_now_playing(-1, id, launching_core_);
+        return;
+    }
     if (launching_game_ >= 0) {
         const Game& g = lib_.games()[launching_game_];
         activity_.begin(Library::systems()[g.system].id, g.path, g.title);
@@ -782,20 +792,24 @@ void App::tick() {
                 if (h == HostState::Game) {
                     game_phase_ = 1;
                     begin_session();
-                } else if (launching_game_ >= 0 && since(state_since_) > kCoreStartTimeout) {
+                } else if ((launching_game_ >= 0 || !launching_core_.empty()) && since(state_since_) > kCoreStartTimeout) {
                     // Main never left the menu: the load failed.
                     std::string err;
                     p_.reclaim_screen(err);
                     pop();
-                    std::string name = launching_game_ < int(lib_.games().size())
+                    std::string name = !launching_core_.empty() ? launching_core_
+                                       : launching_game_ < int(lib_.games().size())
                                            ? Library::systems()[lib_.games()[launching_game_].system].name
                                            : std::string("this system");
-                    show_message("The game didn\xE2\x80\x99t start",
+                    bool core_only = !launching_core_.empty();
+                    launching_core_.clear();
+                    show_message(core_only ? "The core didn\xE2\x80\x99t start" : "The game didn\xE2\x80\x99t start",
                                  "The MiSTer didn\xE2\x80\x99t start " + name + ". Check that its core, and any BIOS file "
-                                 "it needs, are on the SD card. If that all looks right, try the game from MiSTer\xE2\x80\x99s "
+                                 "it needs, are on the SD card. If that all looks right, try it from MiSTer\xE2\x80\x99s "
                                  "own menu (press Home).");
                 }
             } else if (h == HostState::Menu && game_phase_ == 1) {
+                launching_core_.clear();
                 activity_.end();
                 publish_now_playing();
                 std::string err;
@@ -835,6 +849,7 @@ void App::tick() {
                 offscreen_checks_ = 0;
                 p_.hidden();
                 launching_game_ = -1;
+                launching_core_.clear();
                 push(View{Screen::InGame});
                 game_phase_ = 0;  // waiting for a game to start; no time limit
                 state_since_ = Clock::now();
@@ -843,6 +858,7 @@ void App::tick() {
             // A core was started some other way while Spark was up.
             if (p_.host_state() == HostState::Game) {
                 launching_game_ = -1;
+                launching_core_.clear();
                 push(View{Screen::InGame});
                 game_phase_ = 1;
                 state_since_ = Clock::now();
@@ -882,6 +898,12 @@ void App::handle(Button b) {
             break;
         case Screen::HideSystems:
             handle_hide_systems(b);
+            break;
+        case Screen::Cores:
+            handle_cores(b);
+            break;
+        case Screen::CoreBrowse:
+            handle_core_browse(b);
             break;
         case Screen::DiscPick:
             handle_disc_pick(b);
@@ -1380,6 +1402,9 @@ void App::change_setting(SetRow row, Button b) {
             break;
         case SetRow::HideSystems:
             if (b == Button::A) open_hide_systems();
+            return;
+        case SetRow::Cores:
+            if (b == Button::A) open_cores();
             return;
         case SetRow::Rescan:
             if (b != Button::A) return;
@@ -2718,6 +2743,8 @@ void App::draw() {
         case Screen::Radio: draw_radio(); break;
         case Screen::Apps: draw_apps(); break;
         case Screen::HideSystems: draw_hide_systems(); break;
+        case Screen::Cores: draw_cores(); break;
+        case Screen::CoreBrowse: draw_core_browse(); break;
         case Screen::DiscPick: draw_disc_pick(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
@@ -2727,6 +2754,11 @@ void App::draw() {
         case Screen::Message: draw_message(); break;
         case Screen::Launching:
         case Screen::InGame: {
+            if (launching_game_ < 0 && !launching_core_.empty()) {
+                draw_center_status("Core", launching_core_, "Starting\xE2\x80\xA6");
+                g_->spinner(kScreenW / 2, 360, 16, since(state_since_), theme::accent);
+                break;
+            }
             if (launching_game_ < 0) break;
             const Game& gm = lib_.games()[launching_game_];
             draw_center_status(Library::systems()[gm.system].name, gm.title, "Starting\xE2\x80\xA6");
@@ -2885,7 +2917,7 @@ void App::open_radio() {
 }
 
 // Apps: things in Spark that aren't games.
-static constexpr int kAppRadio = 0, kAppRetro = 1, kAppCount = 2;
+static constexpr int kAppCores = 0, kAppRadio = 1, kAppRetro = 2, kAppCount = 3;
 
 void App::handle_apps(Button b) {
     View& v = top();
@@ -2897,6 +2929,7 @@ void App::handle_apps(Button b) {
         case Button::Right: v.sel = (v.sel + 1) % kAppCount; return;
         case Button::A:
             if (v.sel == kAppRadio) open_radio();
+            else if (v.sel == kAppCores) open_core_browse();
             else
                 show_message("1Retro isn't set up yet",
                              "Cloud saves with 1Retro are on the way. Once it's ready, your saves will sync "
@@ -2918,20 +2951,24 @@ void App::draw_apps() {
             if (s.url == radio_->playing_url()) st = s.name;
         rstatus = (rs == Radio::State::Connecting ? "Connecting \xC2\xB7 " : "Playing \xC2\xB7 ") + (st.empty() ? "a station" : st);
     }
+    int ncores = int(lib_.all_cores().size());
     App_ apps[kAppCount] = {
+        {"Cores", "Start a computer or console with nothing loaded, then use its own menu.",
+         ncores ? plural(ncores, "core", "cores") : "None found", true},
         {"Radio", "Internet radio while you browse your games.", rstatus, true},
         {"1Retro", "Your saves, backed up and synced across your devices.", "Coming soon", false},
     };
-    const int x = 24, w = 592, h = 92, gap = 14, top = 78;
+    const int x = 24, w = 592, h = 92, gap = 12, top = 74;
     for (int i = 0; i < kAppCount; ++i) {
         bool sel = i == v.sel;
         int y = top + i * (h + gap);
         g_->round_rect(x, y, w, h, 14, sel ? theme::panel_hi : theme::panel);
         if (sel) g_->round_frame(x, y, w, h, 14, 3, theme::accent);
-        Color tile = i == kAppRadio ? Color::hex(0xFF5CA8) : Color::hex(0x3E8BFF);
+        Color tile = i == kAppRadio ? Color::hex(0xFF5CA8) : i == kAppCores ? Color::hex(0x41C98A) : Color::hex(0x3E8BFF);
         g_->round_rect(x + 16, y + 16, 60, 60, 14, tile);
         Color ic = Color::hex(0x0D0E1A);
         if (i == kAppRadio) draw_radio_icon(x + 46, y + 46, 36, ic);
+        else if (i == kAppCores) draw_chip_icon(x + 46, y + 46, 34, ic);
         else draw_cloud_icon(x + 46, y + 47, 38, ic);
         g_->text(apps[i].name, Font::Heavy, 20, x + 94, y + 16, theme::text);
         g_->text_lines(apps[i].about, Font::Body, 14, x + 94, y + 46, theme::text_dim, w - 120, 2,
@@ -3419,6 +3456,8 @@ static const char* screen_name(Screen s) {
         case Screen::Radio: return "radio";
         case Screen::Apps: return "apps";
         case Screen::HideSystems: return "hide-systems";
+        case Screen::Cores: return "cores";
+        case Screen::CoreBrowse: return "core-browse";
         case Screen::DiscPick: return "disc-pick";
     }
     return "?";
@@ -3490,6 +3529,7 @@ void App::reload_after_restore() {
     apply_time_zone();
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
+    lib_.set_core_choices(settings_.cores);
     theme::load_custom(p_.spark_dir());
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
@@ -4661,6 +4701,7 @@ void App::draw_wallpaper() {
             break;
         case Screen::Settings:
         case Screen::HideSystems:
+        case Screen::Cores:
         case Screen::PadSetup:
         case Screen::Hotkeys: want = {"settings"}; break;
         default: break;
@@ -4870,6 +4911,15 @@ void App::row_text(SetRow row, std::string& label, std::string& value, std::stri
             value = n ? std::to_string(n) + " hidden" : "None hidden";
             about = n ? "Hidden systems stay on the SD card. Press A to change which ones show."
                       : "Press A to choose systems you don't want to see in Spark.";
+            break;
+        }
+        case SetRow::Cores: {
+            label = "Cores";
+            int n = 0;
+            for (int i = 0; i < int(Library::systems().size()); ++i) n += !lib_.chosen_core(i).empty();
+            value = n ? std::to_string(n) + " chosen" : "Newest";
+            about = n ? "Some systems use a core you picked. Press A to change them."
+                      : "Spark uses the newest core for each system. Press A to pick a different one.";
             break;
         }
         case SetRow::Screensaver:
@@ -5407,6 +5457,318 @@ void App::draw_hide_systems() {
         g_->round_rect(x + w + 6, top + pos, 4, bar, 2, theme::line);
     }
     draw_help({{"A", lib_.hidden(v.items[v.sel]) ? "Show" : "Hide"}, {"B", "Back"}});
+}
+
+// ---------------------------------------------------------------------------
+// Cores. Settings > Library > Cores picks the core each system's games use;
+// Apps > Cores starts any core with nothing loaded.
+// ---------------------------------------------------------------------------
+
+namespace {
+std::string core_label(const CoreFile& c) {
+    std::string where = c.folder == "_Unstable" ? "Test build" : c.folder.rfind("_Alternative", 0) == 0 ? "Alternative" : "";
+    std::string d = c.date.empty() ? "" : c.date;
+    if (!where.empty() && !d.empty()) return where + " \xC2\xB7 " + d;
+    return where.empty() ? d : where;
+}
+}  // namespace
+
+void App::open_cores() {
+    View v{Screen::Cores};
+    for (int i = 0; i < int(Library::systems().size()); ++i)
+        if (!Library::systems()[i].arcade && (lib_.count_all(i) > 0 || !lib_.cores_for(i).empty())) v.items.push_back(i);
+    if (v.items.empty()) {
+        show_message("No cores yet", "Spark didn\xE2\x80\x99t find any cores on the SD card. To install them, run update_all "
+                                     "from the Scripts menu in MiSTer\xE2\x80\x99s own menu (press Home).");
+        return;
+    }
+    core_focus_ = false;
+    push(v);
+}
+
+void App::handle_cores(Button b) {
+    View& v = top();
+    const int n = int(v.items.size()), rows = 8;
+    int si = v.items[v.sel];
+    const std::string& id = Library::systems()[si].id;
+    if (core_focus_) {
+        const int m = int(core_list_.size()) + 1, crows = 7;  // row 0: newest (automatic)
+        switch (b) {
+            case Button::B:
+            case Button::Left: core_focus_ = false; return;
+            case Button::Up: core_sel_ = (core_sel_ + m - 1) % m; break;
+            case Button::Down: core_sel_ = (core_sel_ + 1) % m; break;
+            case Button::A:
+                if (core_sel_ == 0) settings_.cores.erase(id);
+                else settings_.cores[id] = core_list_[core_sel_ - 1].rel;
+                settings_.save(p_.spark_dir());
+                lib_.set_core_choices(settings_.cores);
+                std::fprintf(stderr, "spark: cores: %s uses %s\n", id.c_str(),
+                             core_sel_ ? core_list_[core_sel_ - 1].rel.c_str() : "the newest core");
+                core_focus_ = false;
+                return;
+            default: return;
+        }
+        if (core_sel_ < core_top_) core_top_ = core_sel_;
+        if (core_sel_ >= core_top_ + crows) core_top_ = core_sel_ - crows + 1;
+        return;
+    }
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up: v.sel = (v.sel + n - 1) % n; break;
+        case Button::Down: v.sel = (v.sel + 1) % n; break;
+        case Button::X:
+            settings_.cores.erase(id);
+            settings_.save(p_.spark_dir());
+            lib_.set_core_choices(settings_.cores);
+            return;
+        case Button::A:
+        case Button::Right: {
+            core_list_ = lib_.cores_for(si);
+            if (core_list_.empty()) {
+                show_message("No " + Library::systems()[si].name + " core",
+                             "Spark didn\xE2\x80\x99t find a core for this system. To install it, run update_all from the "
+                             "Scripts menu in MiSTer\xE2\x80\x99s own menu (press Home).");
+                return;
+            }
+            std::string cur = lib_.chosen_core(si);
+            core_sel_ = 0;
+            for (int i = 0; i < int(core_list_.size()); ++i)
+                if (core_list_[i].rel == cur) core_sel_ = i + 1;
+            core_top_ = std::max(0, core_sel_ - 6);
+            core_focus_ = true;
+            return;
+        }
+        default: return;
+    }
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + rows) v.top = v.sel - rows + 1;
+}
+
+void App::draw_cores() {
+    View& v = top();
+    const auto& systems = Library::systems();
+    int chosen = 0;
+    for (int i : v.items) chosen += !lib_.chosen_core(i).empty();
+    draw_header("Cores", chosen ? std::to_string(chosen) + " chosen" : "Newest for all");
+    // Left: systems, with the core each one uses.
+    const int rows = 8, h = 40, gap = 4, top = 74, x = 24, w = 262;
+    for (int r = 0; r < rows; ++r) {
+        int k = v.top + r;
+        if (k >= int(v.items.size())) break;
+        int si = v.items[k];
+        bool sel = k == v.sel, mine = !lib_.chosen_core(si).empty();
+        int y = top + r * (h + gap);
+        g_->round_rect(x, y, w, h, 10, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, h, 10, 2, core_focus_ ? theme::line : theme::accent);
+        g_->round_rect(x + 12, y + 8, 8, 8, 4, sys_color(systems[si]));
+        g_->text(g_->ellipsize(systems[si].name, Font::Semi, 15, w - 40), Font::Semi, 15, x + 28, y + 2, theme::text);
+        std::string use = lib_.core_in_use(si);
+        use = use.empty() ? "No core found" : (mine ? "" : "Newest \xC2\xB7 ") + use.substr(use.find('/') + 1);
+        g_->text(g_->ellipsize(use, Font::Body, 12, w - 40), Font::Body, 12, x + 28, y + 21,
+                 mine ? theme::accent : theme::text_dim);
+    }
+    // Right: the cores for the highlighted system.
+    int si = v.items[v.sel];
+    const int rx = 298, rw = 318;
+    g_->round_rect(rx, top, rw, rows * (h + gap) - gap, 12, theme::panel);
+    std::vector<CoreFile> list = core_focus_ ? core_list_ : lib_.cores_for(si);
+    std::string cur = lib_.chosen_core(si);
+    g_->text("Cores for " + systems[si].short_name, Font::Semi, 14, rx + 16, top + 12, theme::text_dim);
+    const int crows = 7, ch = 42, ctop = top + 40;
+    int ctop_i = core_focus_ ? core_top_ : 0;
+    for (int r = 0; r < crows; ++r) {
+        int k = ctop_i + r;  // 0 = newest (automatic)
+        if (k > int(list.size())) break;
+        int y = ctop + r * ch;
+        bool sel = core_focus_ && k == core_sel_;
+        bool on = k == 0 ? cur.empty() : list[k - 1].rel == cur;
+        if (sel) {
+            g_->round_rect(rx + 8, y, rw - 16, ch - 4, 8, theme::panel_hi);
+            g_->round_frame(rx + 8, y, rw - 16, ch - 4, 8, 2, theme::accent);
+        }
+        std::string name = k == 0 ? "Newest (automatic)" : list[k - 1].file;
+        std::string newest = lib_.newest_core(si);
+        std::string sub = k == 0 ? (newest.empty() ? "None in " + systems[si].rbf.substr(0, systems[si].rbf.find('/'))
+                                                   : newest.substr(newest.find('/') + 1) + ".rbf")
+                                 : core_label(list[k - 1]);
+        g_->text(g_->ellipsize(name, Font::Semi, 14, rw - 70), Font::Semi, 14, rx + 20, y + 3, theme::text);
+        if (!sub.empty()) g_->text(g_->ellipsize(sub, Font::Body, 12, rw - 70), Font::Body, 12, rx + 20, y + 21, theme::text_dim);
+        if (on) {  // the one in use: a filled dot in a ring
+            g_->round_frame(rx + rw - 42, y + 8, 22, 22, 11, 2, theme::accent);
+            g_->round_rect(rx + rw - 36, y + 14, 10, 10, 5, theme::accent);
+        }
+    }
+    if (core_focus_) draw_help({{"A", "Use this core"}, {"B", "Back"}});
+    else if (!cur.empty()) draw_help({{"A", "Choose"}, {"X", "Use newest"}, {"B", "Back"}});
+    else draw_help({{"A", "Choose"}, {"B", "Back"}});
+}
+
+// A chip: a square with pins on each side.
+void App::draw_chip_icon(int cx, int cy, int size, Color c) {
+    int body = size * 6 / 10, x = cx - body / 2, y = cy - body / 2;
+    g_->round_frame(x, y, body, body, 4, std::max(2, size / 14), c);
+    g_->round_rect(x + body / 3, y + body / 3, body / 3, body / 3, 2, c);
+    int pin = std::max(2, size / 14), len = (size - body) / 2 - 1;
+    for (int i = 0; i < 3; ++i) {
+        int o = x + body * (i + 1) / 4 - pin / 2, p = y + body * (i + 1) / 4 - pin / 2;
+        g_->round_rect(o, y - len - 1, pin, len, 1, c);
+        g_->round_rect(o, y + body + 1, pin, len, 1, c);
+        g_->round_rect(x - len - 1, p, len, pin, 1, c);
+        g_->round_rect(x + body + 1, p, len, pin, 1, c);
+    }
+}
+
+namespace {
+const char kCoreKinds[] = {'c', 'k', 'h', 'o'};
+const char* const kCoreKindNames[] = {"Computers", "Consoles", "Handhelds", "Other"};
+char core_kind(const CoreFile& c) {
+    if (const CoreInfo* ci = core_info(c.base)) return ci->kind;
+    if (c.folder == "_Computer") return 'c';
+    if (c.folder == "_Console") return 'k';
+    return 'o';
+}
+}  // namespace
+
+void App::open_core_browse() {
+    core_list_ = lib_.all_cores();
+    if (core_list_.empty()) {
+        show_message("No cores yet", "Spark didn\xE2\x80\x99t find any cores on the SD card. To install them, run update_all "
+                                     "from the Scripts menu in MiSTer\xE2\x80\x99s own menu (press Home).");
+        return;
+    }
+    // Names first, so each section reads A to Z.
+    std::stable_sort(core_list_.begin(), core_list_.end(), [](const CoreFile& a, const CoreFile& b) {
+        const CoreInfo* x = core_info(a.base);
+        const CoreInfo* y = core_info(b.base);
+        std::string na = x ? x->name : a.base, nb = y ? y->name : b.base;
+        for (char& ch : na) ch = char(std::tolower((unsigned char)ch));
+        for (char& ch : nb) ch = char(std::tolower((unsigned char)ch));
+        return na < nb;
+    });
+    core_tab_ = 0;
+    while (core_tab_ < 3 && std::none_of(core_list_.begin(), core_list_.end(),
+                                         [&](const CoreFile& c) { return core_kind(c) == kCoreKinds[core_tab_]; }))
+        ++core_tab_;
+    core_sel_ = core_top_ = 0;
+    push(View{Screen::CoreBrowse});
+}
+
+void App::handle_core_browse(Button b) {
+    std::vector<int> shown;
+    for (int i = 0; i < int(core_list_.size()); ++i)
+        if (core_kind(core_list_[i]) == kCoreKinds[core_tab_]) shown.push_back(i);
+    const int n = int(shown.size()), cols = 4, rows = 3;
+    auto tab = [&](int d) {
+        for (int k = 1; k <= 4; ++k) {
+            int t = (core_tab_ + d * k + 8) % 4;
+            if (std::any_of(core_list_.begin(), core_list_.end(), [&](const CoreFile& c) { return core_kind(c) == kCoreKinds[t]; })) {
+                core_tab_ = t;
+                core_sel_ = core_top_ = 0;
+                return;
+            }
+        }
+    };
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::L: tab(-1); return;
+        case Button::R: tab(1); return;
+        case Button::Left: if (n) core_sel_ = (core_sel_ + n - 1) % n; break;
+        case Button::Right: if (n) core_sel_ = (core_sel_ + 1) % n; break;
+        case Button::Up: if (core_sel_ >= cols) core_sel_ -= cols; break;
+        case Button::Down: if (core_sel_ + cols < n) core_sel_ += cols; else if (core_sel_ / cols < (n - 1) / cols) core_sel_ = n - 1; break;
+        case Button::A:
+            if (n) launch_core(core_list_[shown[core_sel_]]);
+            return;
+        default: return;
+    }
+    int row = core_sel_ / cols;
+    if (row < core_top_) core_top_ = row;
+    if (row >= core_top_ + rows) core_top_ = row - rows + 1;
+}
+
+void App::draw_core_browse() {
+    std::vector<int> shown;
+    for (int i = 0; i < int(core_list_.size()); ++i)
+        if (core_kind(core_list_[i]) == kCoreKinds[core_tab_]) shown.push_back(i);
+    draw_header("Cores you have", plural(int(core_list_.size()), "core", "cores"));
+    // Section tabs.
+    int tx = 24;
+    for (int t = 0; t < 4; ++t) {
+        int cnt = int(std::count_if(core_list_.begin(), core_list_.end(), [&](const CoreFile& c) { return core_kind(c) == kCoreKinds[t]; }));
+        if (!cnt) continue;
+        std::string label = std::string(kCoreKindNames[t]) + "  " + std::to_string(cnt);
+        int w = g_->text_width(label, Font::Semi, 13) + 24;
+        bool on = t == core_tab_;
+        g_->round_rect(tx, 66, w, 26, 13, on ? theme::accent : theme::panel);
+        g_->text(label, Font::Semi, 13, tx + w / 2, 70, on ? theme::on_accent : theme::text_dim, Align::Center);
+        tx += w + 8;
+    }
+    const int cols = 4, rows = 3, cw = 140, chh = 92, gx = 11, gy = 8, top = 102, left = 24;
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) {
+            int k = (core_top_ + r) * cols + c;
+            if (k >= int(shown.size())) break;
+            const CoreFile& cf = core_list_[shown[k]];
+            const CoreInfo* ci = core_info(cf.base);
+            int x = left + c * (cw + gx), y = top + r * (chh + gy);
+            bool sel = k == core_sel_;
+            g_->round_rect(x, y, cw, chh, 12, sel ? theme::panel_hi : theme::panel);
+            g_->round_frame(x, y, cw, chh, 12, sel ? 3 : 1, sel ? theme::accent : theme::line);
+            int pw = 0, ph = 0;
+            SDL_Texture* t = ci && *ci->system ? consoles_.get(p_.renderer(), ci->system, &pw, &ph) : nullptr;
+            if (t) {
+                double kk = std::min(double(cw - 24) / pw, 40.0 / ph);
+                SDL_Rect dst{0, 0, int(pw * kk), int(ph * kk)};
+                dst.x = x + (cw - dst.w) / 2;
+                dst.y = y + 8 + (40 - dst.h) / 2;
+                SDL_RenderCopy(p_.renderer(), t, nullptr, &dst);
+            } else {
+                draw_chip_icon(x + cw / 2, y + 28, 34, sel ? theme::accent : theme::text_dim);
+            }
+            std::string name = ci ? ci->name : cf.base;
+            g_->text(g_->ellipsize(name, Font::Semi, 14, cw - 16), Font::Semi, 14, x + cw / 2, y + 52, theme::text, Align::Center);
+            std::string sub = ci && *ci->maker_year ? ci->maker_year : cf.folder.substr(1);
+            g_->text(g_->ellipsize(sub, Font::Body, 11, cw - 16), Font::Body, 11, x + cw / 2, y + 71, theme::text_dim, Align::Center);
+        }
+    // What A does.
+    if (!shown.empty()) {
+        const CoreFile& cf = core_list_[shown[std::min(core_sel_, int(shown.size()) - 1)]];
+        g_->round_rect(24, 400, 592, 34, 10, theme::panel);
+        g_->text(g_->ellipsize(cf.folder + "/" + cf.file, Font::Semi, 12, 220), Font::Semi, 12, 38, 410, theme::text);
+        g_->text("Starts with nothing loaded. Press Home for its menu.", Font::Body, 12, 602, 410, theme::text_dim, Align::Right);
+    }
+    draw_help({{"L1/R1", "Section"}, {"A", "Start"}, {"B", "Back"}});
+}
+
+void App::launch_core(const CoreFile& c) {
+    std::string err;
+    std::string path = lib_.prepare_core(c, p_.temp_dir(), err);
+    if (path.empty()) {
+        show_message("Can\xE2\x80\x99t start this core", err);
+        return;
+    }
+    const CoreInfo* ci = core_info(c.base);
+    sync_hotkeys();
+    launching_game_ = -1;
+    launching_core_ = ci ? ci->name : c.base;
+    std::fprintf(stderr, "spark: starting the %s core with nothing loaded (%s)\n", launching_core_.c_str(), c.rel.c_str());
+    push(View{Screen::Launching});
+    state_since_ = Clock::now();
+    for (int i = 0; i < 20; ++i) {
+        draw();
+        p_.present();
+        SDL_Delay(16);
+    }
+    if (!p_.launch(path, err)) {
+        pop();
+        launching_core_.clear();
+        show_message("Can\xE2\x80\x99t start this core", err);
+        return;
+    }
+    top().screen = Screen::InGame;
+    game_phase_ = 0;
+    state_since_ = next_host_check_ = Clock::now();
 }
 
 // Which disc was played last, per game (spark/discs.txt: disc 1's path, tab,
