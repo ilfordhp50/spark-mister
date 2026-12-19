@@ -277,6 +277,9 @@ private:
     int marquee_key_ = -1;
     Clock::time_point marquee_since_{};
     bool marquee_ = false;
+    std::string status_scroll_name_;  // the bottom bar's scrolling name
+    Clock::time_point status_scroll_since_{};
+    bool status_scrolling_ = false;
     char letter_flash_ = 0;                // L2/R2 jumped to this letter...
     Clock::time_point letter_flash_until_{};  // ...shown big until then
     Clock::time_point next_marquee_frame_{};
