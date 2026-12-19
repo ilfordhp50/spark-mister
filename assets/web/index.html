@@ -618,7 +618,7 @@
           <div>
             <label for="wp-where">Where</label>
             <select id="wp-where"></select>
-            <div class="zips"><button class="ghost" id="wp-pick">Choose a picture…</button></div>
+            <div class="zips"><button class="ghost" id="wp-pick">Choose a picture…</button><button class="ghost" id="wp-ready">Use the Christmas tree</button></div>
             <input id="wp-file" type="file" accept="image/*" class="hidden">
             <label for="wp-fit">Fit</label>
             <select id="wp-fit">
@@ -904,6 +904,12 @@ $("wp-where").onchange = wpLoadCurrent;
 for (const id of ["wp-fit", "wp-zoom", "wp-show"]) $(id).addEventListener("input", wpDraw);
 $("wp-fit").addEventListener("change", () => { wpX = 0; wpY = 0; wpDraw(); });
 $("wp-pick").onclick = () => $("wp-file").click();
+$("wp-ready").onclick = () => {  // a picture built into Spark, already 640x480
+  const im = new Image();
+  im.onload = () => { wpImg = im; wpNew = true; wpX = 0; wpY = 0; $("wp-fit").value = "fill"; $("wp-zoom").value = 100; $("wp-msg").textContent = ""; wpDraw(); };
+  im.onerror = () => { $("wp-msg").textContent = "Spark couldn't send that picture. Try again."; };
+  im.src = "/api/picture?pin=" + encodeURIComponent(pin) + "&name=christmas-tree";
+};
 $("wp-file").onchange = () => {
   const f = $("wp-file").files[0];
   $("wp-file").value = "";

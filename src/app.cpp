@@ -1,6 +1,7 @@
 // Spark - a games-first front end for MiSTer FPGA
 // Copyright (C) 2026 Casey (ilfordhp50)
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "pictures.h"
 #include "app_common.h"
 
 namespace spark {
@@ -949,7 +950,7 @@ void App::load_wallpapers() {
 }
 
 void App::draw_wallpaper() {
-    if (!settings_.wallpapers || wall_vis_.empty()) return;
+    if (!settings_.wallpapers) return;
     const View& v = top();
     std::vector<std::string> want;
     switch (v.screen) {
@@ -1000,6 +1001,34 @@ void App::draw_wallpaper() {
         SDL_RenderCopy(p_.renderer(), w.tex, nullptr, nullptr);
         return;
     }
+    // No picture of the player's own here: a theme can bring one (Christmas).
+    std::string name = theme_picture(settings_.theme);
+    if (name != theme_wall_name_) {
+        if (theme_wall_.tex) SDL_DestroyTexture(theme_wall_.tex);
+        theme_wall_ = Wallpaper{};
+        theme_wall_name_ = name;
+    }
+    if (name.empty()) return;
+    if (!theme_wall_.tex && !theme_wall_.tried) {
+        theme_wall_.tried = true;
+        const uint8_t* data = nullptr;
+        size_t size = 0;
+        int iw = 0, ih = 0, n = 0;
+        if (picture(name, &data, &size))
+            if (unsigned char* px = stbi_load_from_memory(data, int(size), &iw, &ih, &n, 4)) {
+                if (iw == kScreenW && ih == kScreenH) {
+                    theme_wall_.tex = SDL_CreateTexture(p_.renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, iw, ih);
+                    if (theme_wall_.tex) {
+                        SDL_UpdateTexture(theme_wall_.tex, nullptr, px, iw * 4);
+                        SDL_SetTextureBlendMode(theme_wall_.tex, SDL_BLENDMODE_BLEND);
+                    }
+                }
+                stbi_image_free(px);
+            }
+    }
+    if (!theme_wall_.tex) return;
+    SDL_SetTextureAlphaMod(theme_wall_.tex, Uint8(45 * 255 / 100));
+    SDL_RenderCopy(p_.renderer(), theme_wall_.tex, nullptr, nullptr);
 }
 
 void App::draw_message() {
