@@ -315,7 +315,7 @@ int App::run() {
             dirty_ = true;
         }
         if (art_status_shown() && Clock::now() >= next_status_frame_) {
-            next_status_frame_ = Clock::now() + std::chrono::milliseconds(120);
+            next_status_frame_ = Clock::now() + std::chrono::milliseconds(status_scrolling_ ? 33 : 120);
             dirty_ = true;
         }
         bool animating = s == Screen::Splash || s == Screen::Launching || s == Screen::Returning ||
@@ -2866,10 +2866,10 @@ std::string App::status_label(std::string* name) {
         if (!name->empty()) {
             int done = 0, total = 0, left = -1;
             art_->progress(&done, &total, &left);
-            if (total > 0) *name = std::to_string(100 * done / total) + "% \xC2\xB7 " + *name;
+            std::string pct = total > 0 ? " \xC2\xB7 " + std::to_string(100 * done / total) + "%" : "";
             std::string ph = art_->phase();
-            if (ph == "cartridges") return "Cartridges \xC2\xB7 ScreenScraper";
-            return "Box art \xC2\xB7 " + ph;
+            if (ph == "cartridges") return "Cartridges \xC2\xB7 ScreenScraper" + pct;
+            return "Box art \xC2\xB7 " + ph + pct;
         }
     }
     std::string id = meta_->downloading();
@@ -2901,6 +2901,7 @@ bool App::art_status_shown() {
 }
 
 void App::draw_art_status() {
+    status_scrolling_ = false;
     if (!art_status_shown()) return;
     std::string name;
     const std::string label = status_label(&name);
@@ -2911,7 +2912,8 @@ void App::draw_art_status() {
     if (avail < 22 + lw) return;
     int sep = g_->text_width(" \xC2\xB7 ", Font::Body, 15);
     int name_max = avail - 22 - lw - sep;
-    int nw = name_max >= 40 ? std::min(g_->text_width(name, Font::Body, 15), name_max) : 0;
+    int full = g_->text_width(name, Font::Body, 15);
+    int nw = name_max >= 40 ? std::min(full, name_max) : 0;
     int x = right - (22 + lw + (nw ? sep + nw : 0));
     if (radio_status_) draw_eq(x + 1, kHelpY + 13, 14, 4, 3, 2, theme::accent, radio_->state() != Radio::State::Playing);
     else g_->spinner(x + 7, kHelpY + 20, 6, since(started_), theme::accent);
@@ -2920,7 +2922,22 @@ void App::draw_art_status() {
     x += lw;
     if (nw) {
         g_->text(" \xC2\xB7 ", Font::Body, 15, x, y, theme::text_faint);
-        g_->text(name, Font::Body, 15, x + sep, y, theme::text_faint, Align::Left, name_max);
+        if (full > nw) {
+            // Too long: wait, scroll to the end, wait, start over (from the start for each new name).
+            if (name != status_scroll_name_) status_scroll_name_ = name, status_scroll_since_ = Clock::now();
+            status_scrolling_ = true;
+            double t = std::chrono::duration<double>(Clock::now() - status_scroll_since_).count();
+            const double wait = 1.2, speed = 40;
+            double run = (full - nw) / speed, cycle = wait + run + wait;
+            double p = std::fmod(t, cycle);
+            int off = p < wait ? 0 : p < wait + run ? int((p - wait) * speed) : full - nw;
+            SDL_Rect clip{x + sep, kHelpY + 2, nw, kScreenH - kHelpY - 4};
+            SDL_RenderSetClipRect(p_.renderer(), &clip);
+            g_->text(name, Font::Body, 15, x + sep - off, y, theme::text_faint);
+            SDL_RenderSetClipRect(p_.renderer(), nullptr);
+        } else {
+            g_->text(name, Font::Body, 15, x + sep, y, theme::text_faint, Align::Left, name_max);
+        }
     }
 }
 
