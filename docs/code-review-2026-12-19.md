@@ -1,6 +1,6 @@
 # Spark code review, 19 Dec 2026
 
-Read-only: nothing was changed. About 18,800 lines of C++ plus the upload page.
+Read-only when written. Findings 1–4 were fixed the same day (see each heading). About 18,800 lines of C++ plus the upload page.
 I read the parts most likely to cause real trouble most closely: the upload page's
 server, updates, anything that reads data from the internet, threads, and how the
 game list is refreshed.
@@ -14,7 +14,7 @@ lot. There is one finding I'd fix before v0.3.0, and a handful of smaller ones.
 
 ## Fix before v0.3.0
 
-### 1. Updates can be installed without checking GitHub's certificate
+### 1. Updates can be installed without checking GitHub's certificate (fixed)
 
 `src/updates.cpp`, `fetch()`.
 
@@ -37,7 +37,7 @@ like.
 
 ## Worth fixing soon
 
-### 2. A game list can point at the wrong games after a rescan
+### 2. A game list can point at the wrong games after a rescan (fixed)
 
 `src/app.cpp`, `tick()`, around line 750.
 
@@ -51,7 +51,7 @@ games were removed.
 **Fix:** only apply the new list when no game list, search or game details screen is
 anywhere in the stack, not just on top. Small change.
 
-### 3. A huge picture could use up the MiSTer's memory
+### 3. A huge picture could use up the MiSTer's memory (fixed)
 
 `src/boxart.cpp`, around line 719.
 
@@ -63,7 +63,7 @@ memory, which the MiSTer doesn't have. Uploaded pictures are already checked
 **Fix:** one line, `#define STBI_MAX_DIMENSIONS 4096` next to the other `STBI_`
 settings.
 
-### 4. The upload page PIN is short
+### 4. The upload page PIN is short (fixed)
 
 `src/web.cpp`, `load_pin()` and `serve()`.
 

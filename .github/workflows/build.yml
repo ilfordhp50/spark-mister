@@ -59,7 +59,9 @@ jobs:
           test -s "$RUNNER_TEMP/sd/spark/recent.txt"
 
       - name: Package
-        run: tools/package.sh build/mister dist-out
+        run: |
+          python3 -m pip install --user --break-system-packages --quiet certifi
+          tools/package.sh build/mister dist-out
 
       - uses: actions/upload-artifact@v4
         with:
@@ -151,6 +153,10 @@ jobs:
         run: tools/test-discs.sh build/desktop/spark
       - name: Cores
         run: tools/test-cores.sh build/desktop/spark
+      - name: Certificates
+        run: tools/test-certs.sh build/desktop/spark
+      - name: Upload page PIN
+        run: tools/test-pin.sh build/desktop/spark
       - name: Neo Geo romsets
         run: tools/test-neogeo.sh build/desktop/spark
       - name: Screenshots

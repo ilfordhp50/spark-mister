@@ -442,9 +442,19 @@ void WebServer::load_pin() {
     while (std::getline(f, line))
         if (line.rfind("pin=", 0) == 0) pin_ = line.substr(4);
     while (!pin_.empty() && std::isspace(static_cast<unsigned char>(pin_.back()))) pin_.pop_back();
-    if (pin_.size() >= 4) return;
+    // A 4-digit PIN Spark made itself (older versions did) becomes 6 digits;
+    // one the user typed into web.ini stays as it is.
+    bool old_auto = false;
+    {
+        std::ifstream g(path);
+        std::string first;
+        std::getline(g, first);
+        old_auto = pin_.size() == 4 && first.rfind("# PIN for Spark's upload page.", 0) == 0;
+    }
+    if (pin_.size() >= 4 && !old_auto) return;
     std::random_device rd;
-    pin_ = std::to_string(1000 + rd() % 9000);
+    pin_ = std::to_string(100000 + rd() % 900000);
+    if (old_auto) std::fprintf(stderr, "spark: upload page: new 6-digit PIN (it was 4 digits)\n");
     std::ofstream(path) << "# PIN for Spark's upload page. Delete this file for a new one.\npin=" << pin_ << "\n";
 }
 
@@ -506,7 +516,10 @@ void WebServer::accept_loop() {
         sample_net();
         pollfd p{listen_fd_, POLLIN, 0};
         if (poll(&p, 1, 300) <= 0) continue;
-        int fd = accept(listen_fd_, nullptr, nullptr);
+        sockaddr_in from{};
+        socklen_t from_len = sizeof from;
+        int fd = accept(listen_fd_, reinterpret_cast<sockaddr*>(&from), &from_len);
+        uint32_t peer = ntohl(from.sin_addr.s_addr);
         if (fd < 0) continue;
         fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (connections_ >= 8) {
@@ -514,8 +527,8 @@ void WebServer::accept_loop() {
             continue;
         }
         ++connections_;
-        std::thread([this, fd] {
-            serve(fd);
+        std::thread([this, fd, peer] {
+            serve(fd, peer);
             close(fd);
             std::lock_guard<std::mutex> l(mu_);
             --connections_;
@@ -653,7 +666,7 @@ bool WebServer::read_request(int fd, Request& r, std::string& rest) {
     return !r.method.empty();
 }
 
-void WebServer::serve(int fd) {
+void WebServer::serve(int fd, uint32_t peer) {
     timeval tv{30, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
@@ -691,19 +704,29 @@ void WebServer::serve(int fd) {
     else pin = query_param(r.query, "pin");
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (now_ms() < locked_until_) {
-            reply_error(fd, 429, "Too many wrong PINs. Wait a minute and try again.");
+        PinTries& t = pin_tries_[peer];
+        if (now_ms() < t.locked_until) {
+            long long mins = (t.locked_until - now_ms() + 59999) / 60000;
+            reply_error(fd, 429, "Too many wrong PINs from this device. Try again in " + std::to_string(mins) +
+                                     (mins == 1 ? " minute." : " minutes."));
             return;
         }
         if (pin != pin_) {
-            if (++bad_pins_ >= 10) {
-                bad_pins_ = 0;
-                locked_until_ = now_ms() + 60000;
+            if (++t.bad >= 10) {
+                t.bad = 0;
+                long long mins = 1LL << std::min(t.rounds, 6);  // 1, 2, 4 ... 64, then an hour
+                t.locked_until = now_ms() + std::min(mins, 60LL) * 60000;
+                ++t.rounds;
+                std::fprintf(stderr, "spark: upload page: too many wrong PINs from %u.%u.%u.%u; locked for %lld min\n",
+                             peer >> 24, (peer >> 16) & 255, (peer >> 8) & 255, peer & 255, std::min(mins, 60LL));
             }
-            reply_error(fd, 401, "Wrong PIN. Spark shows it in Settings > Upload page.");
+            reply_error(fd, 401, "Wrong PIN. Spark shows it in Settings > Network > Upload page.");
             return;
         }
-        bad_pins_ = 0;
+        t.bad = 0;
+        t.rounds = 0;
+        for (auto it = pin_tries_.begin(); pin_tries_.size() > 64 && it != pin_tries_.end();)  // forget old, unlocked ones
+            it = it->second.locked_until < now_ms() && it->second.rounds == 0 ? pin_tries_.erase(it) : std::next(it);
     }
 
     if (r.method == "GET" && r.path == "/api/live") {

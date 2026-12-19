@@ -151,7 +151,7 @@ private:
         long long length = 0;
     };
     void accept_loop();
-    void serve(int fd);
+    void serve(int fd, uint32_t peer);
     bool read_request(int fd, Request& r, std::string& body_start);
     void handle_upload(int fd, const Request& r, std::string& body_start);
     void handle_place(int fd, const std::string& body);
@@ -223,8 +223,14 @@ private:
     struct Transfer { std::string name; long long done = 0, total = 0, start_ms = 0; };
     std::map<int, Transfer> transfers_;  // uploads in progress
     int next_transfer_ = 1;
-    int bad_pins_ = 0;
-    long long locked_until_ = 0;
+    // Wrong PINs, per device: 10 wrong in a row locks that device out for a
+    // minute, then 2, 4... up to an hour. Other devices aren't affected.
+    struct PinTries {
+        int bad = 0;
+        int rounds = 0;
+        long long locked_until = 0;
+    };
+    std::map<uint32_t, PinTries> pin_tries_;
 };
 
 // The MiSTer's IPv4 address on the local network, or "" if none.
