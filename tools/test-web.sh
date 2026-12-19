@@ -188,4 +188,17 @@ for _ in $(seq 20); do grep -q "settings restored from a backup" "$T/spark.log" 
 for _ in $(seq 20); do api "$U/api/prefs" | grep -q '"id":"NES","name":"[^"]*","games":[0-9]*,"hidden":true' && break; sleep 0.3; done
 api "$U/api/prefs" | grep -q '"id":"NES","name":"[^"]*","games":[0-9]*,"hidden":true' || fail "Spark didn't reload after the restore"
 
+# Theme maker.
+api "$U/api/theme" | grep -q '"bases":\[{"id":"midnight"' || fail "theme bases: $(api "$U/api/theme")"
+api --data '{"name":"Mine","bg":"#12zz34","panel":"#222233","accent":"#33AA77","text":"#EEEEEE"}' "$U/api/theme" | grep -q '"ok":false' || fail "bad color accepted"
+api --data '{"name":"Mine","bg":"#101820","panel":"#1C2A36","accent":"#33AA77","text":"#EEEEEE","use":true}' "$U/api/theme" | grep -q '"ok":true' || fail "theme save"
+grep -q "^accent=#33AA77" "$T/sd/spark/theme.ini" || fail "theme.ini not written"
+for _ in $(seq 20); do grep -q "^theme=custom" "$T/sd/spark/settings.ini" && break; sleep 0.3; done
+grep -q "^theme=custom" "$T/sd/spark/settings.ini" || fail "custom theme not in use"
+api "$U/api/theme" | grep -q '"custom":{"name":"Mine"' || fail "custom theme not listed"
+api --data '{"remove":true}' "$U/api/theme" | grep -q '"ok":true' || fail "theme remove"
+[ -e "$T/sd/spark/theme.ini" ] && fail "theme.ini still there"
+for _ in $(seq 20); do grep -q "^theme=midnight" "$T/sd/spark/settings.ini" && break; sleep 0.3; done
+grep -q "^theme=midnight" "$T/sd/spark/settings.ini" || fail "theme didn't go back to midnight"
+
 echo "web: passed ($before -> $after games)"

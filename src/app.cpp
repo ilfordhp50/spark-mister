@@ -156,6 +156,7 @@ int App::run() {
     apply_time_zone();
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
+    theme::load_custom(p_.spark_dir());
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
@@ -608,7 +609,7 @@ void App::publish_prefs() {
                ",\"can\":" + (can ? "true" : "false") + "}";
         first = false;
     }
-    out += "],\"systems\":[";
+    out += "],\"theme\":" + json_str(settings_.theme) + ",\"systems\":[";
     first = true;
     const auto& systems = Library::systems();
     for (int i = 0; i < int(systems.size()); ++i) {
@@ -1586,6 +1587,16 @@ void App::update_web() {
         dirty_ = true;
     }
     if (web_->take_restored()) reload_after_restore();
+    if (int tc = web_->take_theme_cmd()) {
+        bool have = theme::load_custom(p_.spark_dir());
+        if (tc == 2 && have) settings_.theme = "custom";
+        if (settings_.theme == "custom" && !have) settings_.theme = "midnight";
+        settings_.save(p_.spark_dir());
+        theme::apply(settings_.theme);
+        std::fprintf(stderr, "spark: theme maker: %s\n", tc == 3 ? "removed your theme" : tc == 2 ? "using your theme" : "saved your theme");
+        dirty_ = true;
+        publish_prefs();
+    }
     if (web_->take_radio_changed()) {
         radio_->reload();
         dirty_ = true;
@@ -3465,6 +3476,7 @@ void App::reload_after_restore() {
     apply_time_zone();
     g_->set_large_text(settings_.large_text);
     lib_.set_hidden(settings_.hidden_systems);
+    theme::load_custom(p_.spark_dir());
     theme::apply(settings_.theme);
     pad_maps_ = load_pad_maps(p_.spark_dir());
     p_.set_pad_maps(pad_maps_);

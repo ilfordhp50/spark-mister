@@ -130,6 +130,9 @@ public:
         out.swap(pref_cmds_);
         return out;
     }
+    // The theme maker saved (1), saved and asked to use it (2), or removed (3)
+    // spark/theme.ini; 0 = nothing new.
+    int take_theme_cmd() { return theme_cmd_.exchange(0); }
     // A settings backup was put back: Spark reads its files again.
     bool take_restored() { return restored_.exchange(false); }
     // The files in a settings backup (in the spark folder). Accounts and keys
@@ -155,6 +158,7 @@ private:
     void handle_tgdb_key(int fd, const std::string& body);
     void handle_radio(int fd, const std::string& body);
     void handle_prefs(int fd, const std::string& body);
+    void handle_theme(int fd, const std::string& body);
     void handle_restore(int fd, const Request& r, const std::string& rest);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
@@ -186,6 +190,7 @@ private:
     std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false}, tgdb_changed_{false},
         details_changed_{false}, radio_changed_{false}, restored_{false};
     std::atomic<int> added_{0};
+    std::atomic<int> theme_cmd_{0};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below
     std::map<std::string, std::pair<int, int>> details_counts_;
