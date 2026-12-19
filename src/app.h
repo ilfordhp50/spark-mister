@@ -4,6 +4,7 @@
 #pragma once
 
 #include <deque>
+#include <map>
 
 #include "activity.h"
 #include "hotkeys.h"
@@ -53,12 +54,19 @@ enum class Screen {
     Radio,      // internet radio: stations, and what's playing
     Apps,       // Apps: Radio, 1Retro
     HideSystems,  // a checklist of systems to show or hide
+    DiscPick,     // "Which disc?" for a game on more than one disc (View::system = the game)
 };
 
 // A row in Settings.
-enum class SetRow { TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+enum class SetRow { Wallpapers, TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
+
+struct Wallpaper {
+    int vis = 40;                  // how much of the picture shows, 5-100 %
+    SDL_Texture* tex = nullptr;    // loaded when first drawn
+    bool tried = false;
+};
 
 struct View {
     View() = default;
@@ -119,7 +127,14 @@ private:
     void toggle_favorite();
     void open_systems();
     void show_message(const std::string& title, const std::string& body);
-    void launch(int game);
+    void launch(int game, int disc = -1);  // disc -1: ask, if the game has more than one
+    void handle_disc_pick(Button b);
+    void load_wallpapers();
+    void draw_wallpaper();
+    std::map<std::string, Wallpaper> wall_vis_;  // "all", "home", "games", "settings" or a system id
+    void draw_disc_pick();
+    int last_disc(const Game& g);
+    void set_last_disc(const Game& g, int disc);
     void leave_to_mister();
 
     void draw_splash();

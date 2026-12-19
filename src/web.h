@@ -69,6 +69,12 @@ public:
 
     // The library, for the page's "Your games" list: a JSON array, and for
     // each game (path relative to the root) its box art file, also relative.
+    // The other discs of games on more than one disc (by disc 1's path), so
+    // removing a game removes all of it.
+    void set_discs(std::map<std::string, std::vector<std::string>> discs) {
+        std::lock_guard<std::mutex> l(mu_);
+        discs_ = std::move(discs);
+    }
     void set_games(std::string json, std::map<std::string, std::string> art_by_path,
                    std::map<std::string, std::string> system_by_path = {});
     // The box art finder's lookups and downloads (Spark's own BoxArt).
@@ -124,6 +130,10 @@ public:
         out.swap(pref_cmds_);
         return out;
     }
+    // The theme maker saved (1), saved and asked to use it (2), or removed (3)
+    // spark/theme.ini; 0 = nothing new.
+    int take_theme_cmd() { return theme_cmd_.exchange(0); }
+    bool take_wallpapers_changed() { return wall_changed_.exchange(false); }
     // A settings backup was put back: Spark reads its files again.
     bool take_restored() { return restored_.exchange(false); }
     // The files in a settings backup (in the spark folder). Accounts and keys
@@ -149,6 +159,11 @@ private:
     void handle_tgdb_key(int fd, const std::string& body);
     void handle_radio(int fd, const std::string& body);
     void handle_prefs(int fd, const std::string& body);
+    void handle_theme(int fd, const std::string& body);
+    void handle_wallpaper(int fd, const std::string& body);
+    void handle_wallpaper_image(int fd, const Request& r, const std::string& rest);
+    std::map<std::string, int> read_wallpapers() const;
+    bool write_wallpapers(const std::map<std::string, int>& w) const;
     void handle_restore(int fd, const Request& r, const std::string& rest);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
@@ -180,6 +195,8 @@ private:
     std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false}, tgdb_changed_{false},
         details_changed_{false}, radio_changed_{false}, restored_{false};
     std::atomic<int> added_{0};
+    std::atomic<int> theme_cmd_{0};
+    std::atomic<bool> wall_changed_{false};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below
     std::map<std::string, std::pair<int, int>> details_counts_;
@@ -190,6 +207,7 @@ private:
     std::string live_ = "{}";
     std::vector<RadioCmd> radio_cmds_;
     std::string prefs_ = "{}";
+    std::map<std::string, std::vector<std::string>> discs_;
     std::vector<PrefCmd> pref_cmds_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)

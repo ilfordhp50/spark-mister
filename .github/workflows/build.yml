@@ -147,6 +147,8 @@ jobs:
         run: tools/test-artfinder.sh build/desktop/spark
       - name: Updates (pretend release)
         run: tools/test-updates.sh build/desktop/spark
+      - name: Multi-disc games
+        run: tools/test-discs.sh build/desktop/spark
       - name: Screenshots
         run: |
           tools/make-fake-sd.sh "$RUNNER_TEMP/sd"
