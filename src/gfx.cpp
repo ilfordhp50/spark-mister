@@ -325,6 +325,30 @@ int Gfx::text(const std::string& str, Font f, int size, int x, int y, Color c, A
     return ct.w;
 }
 
+int Gfx::text_lines(const std::string& str, Font f, int size, int x, int y, Color c, int max_w, int max_lines,
+                    int line_h) {
+    if (str.empty()) return 0;
+    if (line_h <= 0) line_h = line_height(f, size);
+    std::string rest = str;
+    int n = 0;
+    while (!rest.empty() && n < max_lines) {
+        std::string line = rest;
+        if (n < max_lines - 1 && text_width(rest, f, size) > max_w) {
+            // The longest start of `rest` that ends at a space and fits.
+            size_t cut = std::string::npos;
+            for (size_t sp = rest.find(' '); sp != std::string::npos; sp = rest.find(' ', sp + 1)) {
+                if (text_width(rest.substr(0, sp), f, size) > max_w) break;
+                cut = sp;
+            }
+            if (cut != std::string::npos) line = rest.substr(0, cut);
+        }
+        text(line, f, size, x, y + n * line_h, c, Align::Left, max_w);
+        rest = line.size() < rest.size() ? rest.substr(line.size() + 1) : "";
+        ++n;
+    }
+    return n;
+}
+
 void Gfx::trim_cache() {
     while (text_cache_.size() > kTextCacheMax) {
         auto it = text_cache_.find(lru_.back());
