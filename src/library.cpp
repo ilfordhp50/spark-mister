@@ -64,6 +64,51 @@ std::vector<Entry> list_dir(const std::string& path) {
     return out;
 }
 
+// Neo Geo romsets.xml: set name -> the game's full name, e.g. mslug -> "Metal Slug".
+std::unordered_map<std::string, std::string> neogeo_names(const std::string& dir) {
+    std::unordered_map<std::string, std::string> out;
+    std::ifstream f(dir + "/romsets.xml");
+    std::string line;
+    auto attr = [](const std::string& tag, const char* key) {
+        std::string k = std::string(key) + "=\"";
+        size_t a = tag.find(k);
+        if (a == std::string::npos) return std::string();
+        a += k.size();
+        size_t b = tag.find('"', a);
+        return b == std::string::npos ? std::string() : tag.substr(a, b - a);
+    };
+    auto unescape = [](std::string s) {
+        const std::pair<const char*, const char*> ents[] = {{"&amp;", "&"}, {"&apos;", "'"}, {"&quot;", "\""},
+                                                            {"&lt;", "<"}, {"&gt;", ">"}};
+        for (const auto& e : ents)
+            for (size_t p; (p = s.find(e.first)) != std::string::npos;) s.replace(p, std::strlen(e.first), e.second);
+        return s;
+    };
+    while (std::getline(f, line)) {
+        size_t r = line.find("<romset");
+        if (r == std::string::npos) continue;
+        std::string tag = line.substr(r);
+        std::string name = attr(tag, "name"), alt = attr(tag, "altname");
+        if (!name.empty() && !alt.empty()) out[lower(name)] = unescape(alt);
+    }
+    return out;
+}
+
+// A folder holding one Neo Geo romset: files only (no .neo games or zips in it),
+// or MiSTer's own markers for a set.
+bool neogeo_set_folder(const std::string& dir) {
+    bool any = false;
+    for (const auto& f : list_dir(dir)) {
+        std::string n = lower(f.name);
+        if (n == "romset.xml" || n == "crom0" || n == "prom") return true;
+        if (f.dir) return false;
+        std::string e = ext_of(n);
+        if (e == ".neo" || e == ".zip") return false;
+        any = true;
+    }
+    return any;
+}
+
 const LoadRule* rule_for(const System& s, const std::string& ext) {
     for (const auto& r : s.rules)
         for (const auto& e : r.extensions)
@@ -238,21 +283,43 @@ void Library::scan() {
                 if (std::find(done.begin(), done.end(), lower(e.name)) != done.end()) continue;
                 done.push_back(lower(e.name));
 
+                // Neo Geo games can also be romsets: a folder or a zip of
+                // MAME-style files, named by romsets.xml.
+                const bool neo = s.id == "NeoGeo";
+                std::unordered_map<std::string, std::string> neo_names;
+                if (neo) neo_names = neogeo_names(games_dir() + "/" + e.name);
+                auto add_set = [&](const std::string& p, const std::string& set, const std::string& ext) {
+                    std::string low = lower(set);
+                    if (low == "neogeo" || low == "bios") return;  // the BIOS, not a game
+                    auto n = neo_names.find(low);
+                    add(si, p, ext);
+                    Game& g = found.back();
+                    split_title(n != neo_names.end() ? n->second : set, g.title, g.tags);
+                };
                 std::function<void(const std::string&, int)> walk = [&](const std::string& dir, int depth) {
                     for (const auto& f : list_dir(dir)) {
                         std::string p = dir + "/" + f.name;
                         if (f.dir) {
-                            if (depth < 4) walk(p, depth + 1);
+                            if (neo && neogeo_set_folder(p)) add_set(p, f.name, "/");
+                            else if (depth < 4) walk(p, depth + 1);
                             continue;
                         }
                         std::string ext = ext_of(f.name);
                         if (ext == ".zip") {
                             std::vector<std::string> inner;
-                            if (zip_list(p, inner))
+                            if (zip_list(p, inner)) {
+                                bool listed = false;
                                 for (const auto& n : inner) {
                                     std::string ie = ext_of(n);
-                                    if (rule_for(s, ie)) add(si, p + "/" + n, ie);
+                                    if (rule_for(s, ie)) {
+                                        add(si, p + "/" + n, ie);
+                                        listed = true;
+                                    }
                                 }
+                                if (neo && !listed && !inner.empty()) add_set(p, base_no_ext(f.name), ".zip");
+                            }
+                        } else if (neo && ext == ".neo") {
+                            add_set(p, base_no_ext(f.name), ext);  // named by romsets.xml too
                         } else if (rule_for(s, ext)) {
                             add(si, p, ext);
                         }
@@ -623,7 +690,8 @@ std::string Library::prepare_launch(const Game& g, const std::string& temp_dir, 
                 "Scripts menu in MiSTer\xE2\x80\x99s own menu (press Home).";
         return "";
     }
-    const LoadRule* r = rule_for(s, g.ext);
+    // A Neo Geo romset (a folder or a zip) loads through the same slot as .neo.
+    const LoadRule* r = rule_for(s, (g.ext == "/" || g.ext == ".zip") && s.id == "NeoGeo" ? ".neo" : g.ext);
     if (!r) {
         error = "Spark can\xE2\x80\x99t start " + g.ext + " files yet. You can still start this game from MiSTer\xE2\x80\x99s own "
                 "menu (press Home).";
