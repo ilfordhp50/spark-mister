@@ -127,6 +127,8 @@ jobs:
           cmake --build build/desktop -j"$(nproc)"
       - name: ScreenScraper (pretend server)
         run: tools/test-screenscraper.sh build/desktop/spark
+      - name: Box art rounds finish (busy ScreenScraper, Find missing box art)
+        run: tools/test-artrounds.sh build/desktop/spark
       - name: Upload page
         run: tools/test-web.sh build/desktop/spark
       - name: Play history

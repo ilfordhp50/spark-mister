@@ -367,8 +367,8 @@ void App::change_setting(SetRow row, Button b) {
             std::fprintf(stderr, "spark: looking again for box art (%d games without)\n", without);
             show_message("Looking for missing box art",
                          without ? "Looking again for " + plural(without, "game", "games") +
-                                       " without box art, including ones not found before.\nWatch the bottom of the "
-                                       "screen to see it working."
+                                       " without box art, including ones not found before. Games already checked "
+                                       "aren\xE2\x80\x99t asked about again.\nWatch the bottom of the screen to see it working."
                                  : std::string("Every game already has box art."));
             break;
         }
@@ -435,6 +435,9 @@ std::string App::art_progress_text() {
     if (total <= 0) return "getting started";
     std::string t = group_digits(done) + " of " + group_digits(total) + " (" + std::to_string(100 * done / total) + "%)";
     if (art_->paused()) return t + ", paused while a game runs";
+    if (int w = art_->waiting_secs())
+        return t + ", ScreenScraper is busy so Spark is waiting " +
+               (w < 90 ? std::string("a minute") : std::to_string((w + 30) / 60) + " min") + " before asking again";
     if (left < 0) return t;
     if (left < 90) return t + ", about a minute left";
     if (left < 3600) return t + ", about " + std::to_string((left + 30) / 60) + " min left";
@@ -851,8 +854,23 @@ void App::row_text(SetRow row, std::string& label, std::string& value, std::stri
                 about = "Working: " + art_progress_text() + ".";
             } else {
                 art_sources_text();  // counts what has box art
+                long when = 0;
+                std::string stopped;
+                art_->last_round(&when, &stopped);
+                std::string last;
+                if (when > 0) {
+                    time_t t = time_t(when);
+                    struct tm tmv;
+                    localtime_r(&t, &tmv);
+                    char buf[40];
+                    std::strftime(buf, sizeof buf, "%e %b, %H:%M", &tmv);
+                    std::string at = buf[0] == ' ' ? buf + 1 : buf;
+                    last = stopped.empty() ? " Every game was checked (" + at + ")."
+                                           : " The last check stopped early (" + at + "): " + stopped + ".";
+                }
                 about = art_total_ ? group_digits(art_have_) + " of " + group_digits(art_total_) + " games have box art (" +
-                                         std::to_string(100 * art_have_ / art_total_) + "%). Press A to look for the rest."
+                                         std::to_string(100 * art_have_ / art_total_) + "%)." + last +
+                                         " Press A to look for the rest."
                                    : "Press A to look again for every game that has no box art.";
             }
             break;

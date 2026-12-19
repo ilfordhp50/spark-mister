@@ -13,6 +13,7 @@
 #include "library.h"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <initializer_list>
 #include <mutex>
@@ -63,6 +64,12 @@ public:
                 Media* out);
 
     bool usable() const { return state_ == State::SignedIn; }
+    // After a Stop: true if it's worth waiting and asking again (the
+    // network or ScreenScraper was busy, or too many requests at once),
+    // false if it won't work today (bad login, today's limit reached).
+    bool worth_waiting() const;
+    // Sign in again on the next check_login (after waiting).
+    void retry() { set_state(State::Checking, ""); }
     State state() const { return state_; }
     std::string user() const;
     std::string detail() const;  // e.g. "1,204 of 20,000 lookups left today"
@@ -88,6 +95,11 @@ private:
     std::string user_, password_, devid_, devpassword_;
     std::atomic<State> state_{State::NotSetUp};
     std::atomic<int> found_{0};
+    std::atomic<int> last_http_{0};     // the HTTP status of the last failure (0: no answer at all)
+    std::atomic<bool> day_limit_{false};  // today's lookups are used up
+    std::atomic<int> per_min_{0};       // the account's lookups a minute (0: not known)
+    std::chrono::steady_clock::time_point last_req_{};  // (mu_)
+    void pace();
     mutable std::mutex mu_;
     std::string shown_user_, detail_;
 };

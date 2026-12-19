@@ -115,6 +115,11 @@ public:
     // enough to go on: a minute of work and a few games).
     void progress(int* done, int* total, int* secs_left) const;
     bool paused() const { return paused_; }
+    // Seconds until Spark asks ScreenScraper again after it was busy (0: not waiting).
+    int waiting_secs() const;
+    // How the last full round ended: *when (unix time, 0 if never) and why
+    // it stopped early ("" = it went through every game).
+    void last_round(long* when, std::string* stopped) const;
 
     // The names the collection has for a system (fetched once, kept on the
     // card for 30 days). Blocks; safe from any thread. Empty + *error if not.
@@ -206,6 +211,15 @@ private:
     void save_carts(const ScreenScraper::Media& m, const std::string& key, const ScreenScraper::Fetch& get,
                     const std::string& tmp);
     void run_carts(int* net_failures);
+    // Makes sure ScreenScraper can be asked: if it was busy or the network
+    // dropped, waits (30 s, then longer, about an hour in all) and signs in
+    // again. False if it can't be used this round.
+    bool ensure_ss(int* waits);
+    std::atomic<long> wait_end_{0};  // steady-clock seconds when the wait ends (0: none)
+    std::string stop_reason_;        // why this round stopped early (dl_mu_)
+    long last_when_ = 0;             // the last round: when it ended (dl_mu_)
+    std::string last_stopped_;       // ...and why, "" if it finished (dl_mu_)
+    void note_stop(const std::string& why);
     std::vector<std::pair<std::string, Game>> cart_games_;  // key, game: may get a real cart (dl_mu_)
     std::set<std::string> cart_tried_;                     // keys ScreenScraper was asked about (dl_mu_)
     std::atomic<int> carts_{0};

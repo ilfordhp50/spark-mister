@@ -5,6 +5,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <thread>
 
 #ifndef SPARK_SS_DEVID
 #define SPARK_SS_DEVID ""
@@ -299,6 +301,30 @@ std::string ScreenScraper::query(const std::string& page) const {
            "&sspassword=" + url_encode(password_);
 }
 
+bool ScreenScraper::worth_waiting() const {
+    State s = state_;
+    if (s == State::NetError || s == State::Closed) return true;
+    // 429: too many at once. 430: today's lookups are used up. 431: too
+    // many games it didn't know today.
+    return s == State::Quota && !day_limit_ && last_http_ == 429;
+}
+
+// Keeps to the account's lookups a minute, so ScreenScraper doesn't turn
+// Spark away for asking too fast.
+void ScreenScraper::pace() {
+    int pm = per_min_;
+    if (pm <= 0) return;
+    auto gap = std::chrono::milliseconds(std::min(5000, 60000 / pm + 50));
+    std::chrono::steady_clock::time_point wait_until;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        wait_until = last_req_ + gap;
+        auto now = std::chrono::steady_clock::now();
+        last_req_ = std::max(now, wait_until);
+    }
+    std::this_thread::sleep_until(wait_until);
+}
+
 void ScreenScraper::set_state(State s, const std::string& detail) {
     std::lock_guard<std::mutex> l(mu_);
     detail_ = detail;
@@ -351,6 +377,7 @@ void ScreenScraper::check_login(const Fetch& fetch, const std::string& tmp) {
     std::remove(tmp.c_str());
     if (rc != 0) {
         std::fprintf(stderr, "spark: screenscraper: can't reach it (curl %d)\n", rc);
+        last_http_ = 0;
         set_state(State::NetError, "curl " + std::to_string(rc));
         return;
     }
@@ -358,6 +385,7 @@ void ScreenScraper::check_login(const Fetch& fetch, const std::string& tmp) {
     if (http != 200 || !Json::parse(body, j)) {
         State s = http == 200 ? State::NetError : state_for(http, body);
         std::fprintf(stderr, "spark: screenscraper: login answer %d: %.120s\n", http, body.c_str());
+        last_http_ = http;
         set_state(s, "HTTP " + std::to_string(http));
         return;
     }
@@ -373,6 +401,8 @@ void ScreenScraper::check_login(const Fetch& fetch, const std::string& tmp) {
                             : "";
     std::fprintf(stderr, "spark: screenscraper: signed in as %s (%ld of %ld lookups used today)\n", user().c_str(),
                  today, max);
+    per_min_ = std::atoi(u["maxrequestspermin"].text().c_str());
+    day_limit_ = max > 0 && today >= max;
     if (max > 0 && today >= max) set_state(State::Quota, d);
     else set_state(State::SignedIn, d);
 }
@@ -452,12 +482,14 @@ ScreenScraper::Find ScreenScraper::lookup(const Fetch& fetch, const std::string&
                       url_encode(rom_name(g));
     struct stat st{};
     if (stat(g.path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) url += "&romtaille=" + std::to_string(st.st_size);
+    pace();
     int http = 0;
     int rc = fetch(url, tmp, &http);
     std::string body = read_file(tmp);
     std::remove(tmp.c_str());
     if (rc != 0) {
         std::fprintf(stderr, "spark: screenscraper: can't reach it (curl %d)\n", rc);
+        last_http_ = 0;
         set_state(State::NetError, "curl " + std::to_string(rc));
         return Find::Stop;
     }
@@ -468,6 +500,8 @@ ScreenScraper::Find ScreenScraper::lookup(const Fetch& fetch, const std::string&
         std::fprintf(stderr, "spark: screenscraper: answer %d for %s: %.120s\n", http, rom_name(g).c_str(),
                      body.c_str());
         if (s == State::NetError && http == 200) return Find::NotFound;  // odd answer for this one game
+        last_http_ = http;
+        if (http == 430) day_limit_ = true;
         set_state(s, "HTTP " + std::to_string(http));
         return Find::Stop;
     }
@@ -478,6 +512,7 @@ ScreenScraper::Find ScreenScraper::lookup(const Fetch& fetch, const std::string&
         std::lock_guard<std::mutex> l(mu_);
         detail_ = with_commas(std::max(0L, max - today)) + " of " + with_commas(max) + " lookups left today";
     }
+    if (int pm = std::atoi(u["maxrequestspermin"].text().c_str()); pm > 0) per_min_ = pm;
     auto sized = [](const std::string& u) {
         return u.empty() ? u : u + (u.find('?') == std::string::npos ? "?" : "&") + "maxwidth=400&maxheight=400";
     };

@@ -27,6 +27,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <fstream>
 
@@ -235,6 +236,11 @@ void BoxArt::load_missing() {
     std::ifstream f5(art_dir_ + "/cart-tried.txt");
     while (std::getline(f5, line))
         if (!line.empty()) cart_tried_.insert(line);
+    std::ifstream f6(art_dir_ + "/last-round.txt");
+    if (std::getline(f6, line)) {
+        last_when_ = std::atol(line.c_str());
+        if (!std::getline(f6, last_stopped_)) last_stopped_.clear();
+    }
     // Where each picture came from: older records first, sources.txt last.
     for (const char* name : {"/guessed.txt", "/picked.txt", "/sources.txt"}) {
         std::ifstream fs(art_dir_ + name);
@@ -376,16 +382,81 @@ void BoxArt::start_downloads(const std::vector<const Game*>& games) {
 }
 
 void BoxArt::forget_missing() {
+    // Only games still without box art are asked about again. Games that
+    // have it keep what's known about them (including which ones were
+    // already asked for a cartridge picture), so pressing it again doesn't
+    // start every game over.
     stop_downloads();
     std::lock_guard<std::mutex> l(dl_mu_);
-    missing_set_.clear();
-    ss_missing_set_.clear();
-    guess_tried_.clear();
-    cart_tried_.clear();
-    for (const char* f : {"/not-found.txt", "/screenscraper-not-found.txt", "/guess-tried.txt", "/cart-tried.txt"})
-        std::remove((art_dir_ + f).c_str());
+    auto keep_with_art = [&](std::set<std::string>& keys, const char* file) {
+        for (auto it = keys.begin(); it != keys.end();)
+            it = is_file(art_dir_ + "/" + *it + ".png") ? std::next(it) : keys.erase(it);
+        std::string path = art_dir_ + file, tmp = path + ".new";
+        {
+            std::ofstream out(tmp, std::ios::trunc);
+            for (const std::string& k : keys) out << k << "\n";
+        }
+        std::rename(tmp.c_str(), path.c_str());
+    };
+    keep_with_art(missing_set_, "/not-found.txt");
+    keep_with_art(ss_missing_set_, "/screenscraper-not-found.txt");
+    keep_with_art(guess_tried_, "/guess-tried.txt");
     missing_ = 0;
     offline_ = false;
+}
+
+int BoxArt::waiting_secs() const {
+    long end = wait_end_;
+    if (!end) return 0;
+    long now = long(std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+    return int(std::max(1L, end - now));
+}
+
+void BoxArt::last_round(long* when, std::string* stopped) const {
+    std::lock_guard<std::mutex> l(dl_mu_);
+    *when = last_when_;
+    *stopped = last_stopped_;
+}
+
+void BoxArt::note_stop(const std::string& why) {
+    std::lock_guard<std::mutex> l(dl_mu_);
+    if (stop_reason_.empty()) stop_reason_ = why;
+}
+
+bool BoxArt::ensure_ss(int* waits) {
+    static const int kDelays[] = {30, 60, 120, 300, 600, 900, 900, 900};  // about an hour in all
+    constexpr int kTries = int(sizeof(kDelays) / sizeof(kDelays[0]));
+    auto get = [&](const std::string& url, const std::string& to, int* http) { return fetch(url, to, false, http); };
+    while (!dl_stop_) {
+        if (ss_->state() == ScreenScraper::State::Checking) ss_->check_login(get, art_dir_ + "/login.part");
+        if (ss_->usable()) return true;
+        if (!ss_->worth_waiting()) {
+            if (ss_->state() == ScreenScraper::State::Quota) note_stop("ScreenScraper's lookups for today are used up");
+            return false;
+        }
+        if (*waits >= kTries) {
+            note_stop("ScreenScraper stopped answering");
+            return false;
+        }
+        int secs = kDelays[(*waits)++];
+        if (const char* t = std::getenv("SPARK_SS_WAIT")) secs = std::max(1, std::atoi(t));  // tests
+        std::fprintf(stderr, "spark: screenscraper: busy or out of reach (%s); trying again in %d s\n",
+                     ss_->detail().c_str(), secs);
+        long now = long(std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
+        wait_end_ = now + secs;
+        changed_ = true;
+        {
+            std::unique_lock<std::mutex> l(dl_mu_);
+            dl_cv_.wait_for(l, std::chrono::seconds(secs), [&] { return dl_stop_.load(); });
+        }
+        wait_end_ = 0;
+        changed_ = true;
+        if (dl_stop_) return false;
+        ss_->retry();
+    }
+    return false;
 }
 
 void BoxArt::stop_downloads() {
@@ -477,7 +548,11 @@ bool BoxArt::try_screenscraper(const Job& job, const std::string& tmp, const std
 }
 
 void BoxArt::download_loop() {
-    int net_failures = 0;
+    int net_failures = 0, ss_waits = 0;
+    {
+        std::lock_guard<std::mutex> l(dl_mu_);
+        stop_reason_.clear();
+    }
     if (ss_->state() == ScreenScraper::State::Checking) {
         // ScreenScraper requests carry the account and developer passwords,
         // so they never go without the certificate check.
@@ -564,9 +639,27 @@ void BoxArt::download_loop() {
             break;
         }
         bool libretro_missing = !got && not_found && !job.skip_libretro;
-        if (!got && not_found && !dl_stop_ && use_ss_ && ss_->usable()) {
+        if (!got && not_found && !dl_stop_ && use_ss_ && ss_->state() != ScreenScraper::State::NotSetUp &&
+            ss_->state() != ScreenScraper::State::NoDevKey) {
             phase_ = 1;
-            got = try_screenscraper(job, tmp, dest);
+            if (ensure_ss(&ss_waits)) {
+                got = try_screenscraper(job, tmp, dest);
+                if (!got && !ss_->usable() && !dl_stop_ && ss_->worth_waiting()) {
+                    // It stopped answering in the middle of this game: ask
+                    // again after waiting (not libretro: it doesn't have it).
+                    if (libretro_missing) {
+                        std::string key = job.system_id + "/" + job.stem;
+                        std::ofstream(art_dir_ + "/not-found.txt", std::ios::app) << key << "\n";
+                        std::lock_guard<std::mutex> l(dl_mu_);
+                        missing_set_.insert(key);
+                    }
+                    job.skip_libretro = true;
+                    std::lock_guard<std::mutex> l(dl_mu_);
+                    jobs_.push_front(std::move(job));
+                    continue;
+                }
+                if (ss_->usable()) ss_waits = 0;
+            }
         }
         if (got) {
             net_failures = 0;
@@ -585,6 +678,7 @@ void BoxArt::download_loop() {
         note_done();
         if (net_failures >= 3) {
             std::fprintf(stderr, "spark: box art: no network, stopping downloads until Spark restarts or Find missing box art is used\n");
+            note_stop("the internet couldn\xE2\x80\x99t be reached");
             offline_ = true;
             changed_ = true;
             break;
@@ -597,6 +691,14 @@ void BoxArt::download_loop() {
     {
         std::lock_guard<std::mutex> l(dl_mu_);
         current_.clear();
+        if (!dl_stop_) {
+            // Remember how this round ended, for Settings (and the next start).
+            last_when_ = long(std::time(nullptr));
+            last_stopped_ = stop_reason_;
+            std::ofstream(art_dir_ + "/last-round.txt", std::ios::trunc) << last_when_ << "\n" << last_stopped_ << "\n";
+            if (stop_reason_.empty()) std::fprintf(stderr, "spark: box art: finished; every game has been checked\n");
+            else std::fprintf(stderr, "spark: box art: stopped early: %s\n", stop_reason_.c_str());
+        }
     }
     downloading_ = false;
     changed_ = true;
@@ -649,14 +751,21 @@ void BoxArt::run_carts(int* net_failures) {
         std::lock_guard<std::mutex> l(dl_mu_);
         games.swap(cart_games_);
     }
-    if (games.empty() || !ss_->usable()) return;
+    if (games.empty()) return;
+    int waits = 0;
+    if (!ensure_ss(&waits)) {
+        std::fprintf(stderr, "spark: cartridge pictures: ScreenScraper can't be used now; they wait for next time\n");
+        return;
+    }
     // ScreenScraper requests carry the account and developer passwords,
     // so they never go without the certificate check.
     auto get = [&](const std::string& url, const std::string& to, int* http) {
         return fetch(url, to, false, http);
     };
     int asked = 0;
-    for (auto& [key, g] : games) {
+    for (size_t i = 0; i < games.size(); ++i) {
+        const std::string& key = games[i].first;
+        const Game& g = games[i].second;
         if (dl_stop_) break;
         while (paused_ && !dl_stop_) {
             std::unique_lock<std::mutex> l(dl_mu_);
@@ -685,9 +794,14 @@ void BoxArt::run_carts(int* net_failures) {
         const std::string& sid = Library::systems()[g.system].id;
         ScreenScraper::Find f = ss_->lookup(get, tmp, sid, g, &m);
         if (f == ScreenScraper::Find::Stop) {
+            if (ensure_ss(&waits)) {
+                --i;  // the same game again
+                continue;
+            }
             std::fprintf(stderr, "spark: cartridge pictures: ScreenScraper stopped answering; the rest wait for next time\n");
             break;
         }
+        waits = 0;
         ++asked;
         note_done();
         if (f == ScreenScraper::Find::Found) save_carts(m, key, get, tmp);

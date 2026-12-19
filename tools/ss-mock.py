@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # Pretend ScreenScraper API for tests (stdlib only).
-#   tools/ss-mock.py PORT
+#   tools/ss-mock.py PORT [BUSY_FILE]
+# While BUSY_FILE exists, the next game lookup gets 429 ("too many at once")
+# and the file is removed, so the one after works again.
 # Account player / secret, developer key dev / devsecret. Knows a few games;
 # everything else is 404. /libretro/... is always 404, so with
 # SPARK_ART_BASE=http://127.0.0.1:PORT/libretro every game falls through
 # to ScreenScraper.
 import json
+import os
 import struct
 import sys
 import zlib
@@ -53,6 +56,11 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api2/ssuserInfos.php":
             return self.send(200, json.dumps({"header": {}, "response": {"ssuser": user}}))
         if u.path == "/api2/jeuInfos.php":
+            busy = sys.argv[2] if len(sys.argv) > 2 else ""
+            if busy and os.path.exists(busy):
+                os.remove(busy)
+                sys.stderr.write("mock: busy\n")
+                return self.send(429, "Le nombre maximal de threads est atteint", "text/plain")
             name = q.get("romnom", "")
             if name not in KNOWN:
                 return self.send(404, "Erreur : Rom/Iso/Dossier non trouvée !", "text/plain")

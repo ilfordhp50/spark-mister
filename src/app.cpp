@@ -758,6 +758,10 @@ std::string App::status_label(std::string* name) {
             int done = 0, total = 0, left = -1;
             art_->progress(&done, &total, &left);
             std::string pct = total > 0 ? " \xC2\xB7 " + std::to_string(100 * done / total) + "%" : "";
+            if (int w = art_->waiting_secs()) {
+                *name = w < 90 ? "trying again in a minute" : "trying again in " + std::to_string((w + 30) / 60) + " min";
+                return "ScreenScraper is busy" + pct;
+            }
             std::string ph = art_->phase();
             if (ph == "cartridges") return "Cartridges \xC2\xB7 ScreenScraper" + pct;
             return "Box art \xC2\xB7 " + ph + pct;
