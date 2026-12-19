@@ -235,6 +235,17 @@
   .cover .artbtn:hover, .cover.noart .artbtn { background: var(--accent); color: #1a1205; }
   .filters { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
   .filters .selall { padding-top: 12px; }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 12px; font-size: 15px; }
+  .crumbs a { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .crumbs span { color: var(--faint); }
+  ul.fm li { display: flex; gap: 10px; align-items: center; padding: 9px 4px; border-top: 1px solid var(--line); }
+  ul.fm li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.fm li .n a { color: var(--text); cursor: pointer; text-decoration: none; }
+  ul.fm li.dir .n a { font-weight: 700; }
+  ul.fm li .ic { width: 20px; text-align: center; color: var(--dim); }
+  ul.fm li .sz { color: var(--faint); font-size: 13px; white-space: nowrap; }
+  ul.fm li button { padding: 5px 10px; font-size: 13px; }
+  ul.fm li .bar { flex-basis: 100%; }
   .modal { position: fixed; inset: 0; background: rgba(5,6,12,.72); z-index: 20; display: flex; align-items: flex-start;
            justify-content: center; padding: 24px 12px; overflow-y: auto; }
   .modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; width: 100%;
@@ -672,6 +683,21 @@
       <h2>BIOS files</h2>
       <p class="sub">Some systems need a BIOS file you supply. Drop it in the Add games box.</p>
       <table id="bios"></table>
+    </section>
+
+    <div data-tab="files"><h2 class="page">Files</h2>
+      <p class="sub">The MiSTer's games, saves and save states folders, as they are on the SD card. Download any file,
+        upload into the folder you're in, rename, or delete. Handy for files like romsets.xml.</p></div>
+    <section data-tab="files">
+      <div class="crumbs" id="fm-crumbs"></div>
+      <div class="zips">
+        <button id="fm-up">Upload here…</button>
+        <button class="ghost" id="fm-mkdir">New folder</button>
+        <button class="ghost" id="fm-refresh">Refresh</button>
+        <input id="fm-file" type="file" multiple class="hidden">
+      </div>
+      <div class="msg" id="fm-msg"></div>
+      <ul id="fm-list" class="fm"></ul>
     </section>
 
     <section data-tab="accounts">
@@ -1623,7 +1649,7 @@ $("r-vol").onchange = () => radioCmd("volume", {value: Number($("r-vol").value)}
 
 // ---- sections ----
 const TABS = [["home", "⌂", "Home"], ["games", "▦", "Games"], ["art", "▣", "Box art & details"], ["saves", "⬒", "Saves"], ["theme", "◐", "Theme maker"],
-              ["radio", "♪", "Radio"], ["activity", "◷", "Activity"], ["-"], ["network", "⇅", "Network"],
+              ["radio", "♪", "Radio"], ["activity", "◷", "Activity"], ["-"], ["files", "▤", "Files"], ["network", "⇅", "Network"],
               ["accounts", "⚿", "Accounts"]];
 let tab = "home";
 // Spark's log, on the Network tab.
@@ -1658,6 +1684,7 @@ function go(t) {
   if (t === "art" || t === "home") loadNoArt().then(showArtCount);
   if (t === "art") loadPrefs();
   if (t === "theme") { loadTheme().then(loadWalls); }
+  if (t === "files") fmLoad(fmPath);
   if (t === "network") loadLog();
   if (t === "saves") $("bk-dl").href = "/api/backup?pin=" + encodeURIComponent(pin);
   window.scrollTo(0, 0);
@@ -1712,6 +1739,102 @@ $("r-add").onclick = () => {
       loadRadio();
     })
     .catch((e) => { msg.textContent = e.message; msg.className = "msg missing"; });
+};
+
+// ---- files ----
+let fmPath = "";
+function fmMsg(t, bad) { const m = $("fm-msg"); m.textContent = t || ""; m.className = "msg" + (bad ? " missing" : " have"); }
+function fmJoin(a, b) { return a ? a + "/" + b : b; }
+async function fmLoad(p) {
+  let j;
+  try { j = await api("/api/fm/list?path=" + encodeURIComponent(p)); }
+  catch (e) { if (e.message !== "pin") fmMsg(e.message, true); return; }
+  fmPath = j.path;
+  const parts = fmPath ? fmPath.split("/") : [];
+  let c = '<a data-p="">SD card</a>';
+  parts.forEach((x, i) => { c += '<span>›</span><a data-p="' + esc(parts.slice(0, i + 1).join("/")) + '">' + esc(x) + "</a>"; });
+  $("fm-crumbs").innerHTML = c;
+  for (const a of $("fm-crumbs").querySelectorAll("a")) a.onclick = () => { fmMsg(""); fmLoad(a.dataset.p); };
+  $("fm-up").disabled = $("fm-mkdir").disabled = !fmPath;
+  const list = $("fm-list");
+  list.innerHTML = "";
+  if (!j.entries.length) list.innerHTML = '<li><span class="n note">This folder is empty.</span></li>';
+  for (const e of j.entries) {
+    const p = fmJoin(fmPath, e.name);
+    const li = document.createElement("li");
+    li.className = e.dir ? "dir" : "";
+    const when = new Date(e.mtime * 1000).toLocaleDateString();
+    li.innerHTML = '<span class="ic">' + (e.dir ? "▸" : "·") + '</span><span class="n"><a>' + esc(e.name) + "</a></span>" +
+      '<span class="sz">' + (e.dir ? "" : size(e.size) + " · ") + when + "</span>" +
+      (fmPath ? '<button class="ghost" data-a="ren">Rename</button><button class="ghost danger-text" data-a="del">Delete</button>' : "");
+    const open = li.querySelector(".n a");
+    if (e.dir) open.onclick = () => { fmMsg(""); fmLoad(p); };
+    else { open.href = "/api/fm/download?path=" + encodeURIComponent(p) + "&pin=" + encodeURIComponent(pin); open.title = "Download"; }
+    const ren = li.querySelector('[data-a="ren"]'), del = li.querySelector('[data-a="del"]');
+    if (ren) ren.onclick = async () => {
+      const name = prompt("New name for " + e.name, e.name);
+      if (!name || name === e.name) return;
+      try { await api("/api/fm/rename", {method: "POST", body: JSON.stringify({path: p, name})}); fmMsg("Renamed to " + name + "."); fmLoad(fmPath); }
+      catch (x) { if (x.message !== "pin") fmMsg(x.message, true); }
+    };
+    if (del) del.onclick = async () => {
+      if (!confirm(e.dir ? "Delete the folder " + e.name + " and everything in it?" : "Delete " + e.name + "?")) return;
+      try { await api("/api/fm/delete", {method: "POST", body: JSON.stringify({path: p})}); fmMsg(e.name + " was deleted."); fmLoad(fmPath); }
+      catch (x) { if (x.message !== "pin") fmMsg(x.message, true); }
+    };
+    list.appendChild(li);
+  }
+}
+function fmSend(file, replace) {
+  return new Promise((done) => {
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="ic">↑</span><span class="n">' + esc(file.name) + '</span><span class="sz">0%</span><div class="bar"><div></div></div>';
+    $("fm-list").prepend(li);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/fm/upload");
+    xhr.setRequestHeader("X-Spark-Pin", pin);
+    xhr.setRequestHeader("X-Spark-Path", encodeURIComponent(fmPath));
+    xhr.setRequestHeader("X-Spark-Name", encodeURIComponent(file.name));
+    if (replace) xhr.setRequestHeader("X-Spark-Replace", "1");
+    const started = performance.now();
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      li.querySelector(".bar div").style.width = (100 * e.loaded / e.total) + "%";
+      const secs = (performance.now() - started) / 1000, bps = secs > 0.5 ? e.loaded / secs : 0;
+      li.querySelector(".sz").textContent = Math.floor(100 * e.loaded / e.total) + "%" + (bps ? " · " + rate(bps) : "");
+    };
+    xhr.onload = () => {
+      let j = {};
+      try { j = JSON.parse(xhr.responseText); } catch (e) {}
+      li.remove();
+      done({status: xhr.status, j});
+    };
+    xhr.onerror = () => { li.remove(); done({status: 0, j: {error: "The connection dropped."}}); };
+    xhr.send(file);
+  });
+}
+async function fmUpload(files) {
+  let n = 0;
+  for (const f of files) {
+    let r = await fmSend(f, false);
+    if (r.status === 409 && r.j.exists) {
+      if (!confirm(f.name + " is already here. Replace it?")) continue;
+      r = await fmSend(f, true);
+    }
+    if (r.status === 200) n++;
+    else { fmMsg(f.name + ": " + (r.j.error || "Error " + r.status), true); }
+  }
+  if (n) fmMsg(n === 1 ? "Uploaded 1 file." : "Uploaded " + n + " files.");
+  fmLoad(fmPath);
+}
+$("fm-up").onclick = () => $("fm-file").click();
+$("fm-file").onchange = () => { const f = [...$("fm-file").files]; $("fm-file").value = ""; if (f.length) fmUpload(f); };
+$("fm-refresh").onclick = () => fmLoad(fmPath);
+$("fm-mkdir").onclick = async () => {
+  const name = prompt("Name of the new folder");
+  if (!name) return;
+  try { await api("/api/fm/mkdir", {method: "POST", body: JSON.stringify({path: fmPath, name})}); fmLoad(fmJoin(fmPath, name)); }
+  catch (x) { if (x.message !== "pin") fmMsg(x.message, true); }
 };
 
 // ---- network ----

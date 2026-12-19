@@ -168,6 +168,13 @@ private:
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
+    // File manager: games/, saves/ and savestates/ only.
+    std::string fm_resolve(const std::string& rel, std::string& error) const;
+    void handle_fm_list(int fd, const std::string& rel);
+    void handle_fm_download(int fd, const std::string& rel);
+    void handle_fm_upload(int fd, const Request& r, std::string& rest);
+    void handle_fm_change(int fd, const std::string& what, const std::string& body);
+    void send_file(int fd, const std::string& path, long long size);
     void handle_art(int fd, const std::string& game);
     void handle_console(int fd, const std::string& id);
     void handle_art_suggest(int fd, const std::string& game, const std::string& query);
