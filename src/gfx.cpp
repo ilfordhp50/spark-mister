@@ -129,6 +129,100 @@ void Gfx::round_rect(int x, int y, int w, int h, int radius, Color c) {
     rect(x, y + rad, rad, h - 2 * rad, c);
     rect(x + w - rad, y + rad, rad, h - 2 * rad, c);
     draw_corners(r_, corner(rad), x, y, w, h, rad, c);
+    if (theme::decor && !in_decor_ && w >= 60 && h >= 26) {
+        bool panel = (c.r == theme::panel.r && c.g == theme::panel.g && c.b == theme::panel.b) ||
+                     (c.r == theme::panel_hi.r && c.g == theme::panel_hi.g && c.b == theme::panel_hi.b);
+        if (panel && c.a == 255) {
+            if (theme::decor & theme::kDecorSnow) snow_cap(x, y, w, h);
+            if ((theme::decor & theme::kDecorLights) && h >= 120) icicles(x + 10, y + h, w - 20, 14);
+        }
+    }
+}
+
+namespace {
+// A small fixed random sequence, seeded by the box, so decorations keep
+// their shape from frame to frame.
+struct Rnd {
+    uint32_t s;
+    double next(double lo, double hi) {
+        s = s * 1664525u + 1013904223u;
+        return lo + (hi - lo) * ((s >> 8) & 0xFFFF) / 65535.0;
+    }
+};
+const Color kSnow = Color::hex(0xF6FAFF);
+const Color kSnowShade = Color::hex(0xC4D6E4);
+const Color kIce = Color::hex(0xDCEEFA);
+}  // namespace
+
+void Gfx::snow_cap(int x, int y, int w, int h) {
+    in_decor_ = true;
+    bool tall = h >= 50;
+    double rmin = tall ? 5 : 2.5, rmax = tall ? 9 : 4.5;
+    int band = tall ? 8 : 5;
+    for (int pass = 0; pass < 2; ++pass) {
+        Color c = pass == 0 ? kSnowShade : kSnow;
+        int dy = pass == 0 ? 2 : 0;
+        Rnd r{uint32_t(x * 131 + w * 17 + h * 7)};
+        round_rect(x, y - band / 2 + dy - (tall ? 0 : 1), w, band, band / 2, c);
+        for (double xi = x + 7; xi < x + w - 7; xi += r.next(9, 15)) {
+            double rr = r.next(rmin, rmax);
+            int lw = int(rr * 2.6), lh = int(rr * 1.55);
+            int lx = std::max(x, std::min(x + w - lw, int(xi - lw / 2)));
+            round_rect(lx, int(y - rr) + dy, lw, lh, lh / 2, c);
+        }
+    }
+    if (tall) {
+        Rnd r{uint32_t(x * 7 + w * 131 + 1)};
+        int n = std::max(2, w / 45);
+        for (int i = 0; i < n; ++i) {
+            int dx = int(r.next(x + 14, x + w - 14)), ln = int(r.next(5, 12)), ww = int(r.next(4, 6.5));
+            round_rect(dx - ww / 2, y, ww, 3 + ln, ww / 2, kSnow);
+        }
+    }
+    in_decor_ = false;
+}
+
+void Gfx::icicles(int x, int y, int w, int max_len) {
+    in_decor_ = true;
+    Rnd r{uint32_t(x * 31 + y * 7 + w)};
+    static const int kLen[] = {5, 7, 9, 12, 16};
+    for (double xi = x; xi < x + w - 3; xi += r.next(5, 11)) {
+        int ln = std::min(max_len, kLen[int(r.next(0, 4.99))]);
+        int ww = int(r.next(3, 5.5));
+        int a = (ln + 1) / 2, b = (ln - a + 1) / 2, c = ln - a - b;
+        rect(int(xi), y, ww, a, kIce);
+        rect(int(xi) + ww / 4, y + a, std::max(1, ww - ww / 2), b, kIce);
+        if (c > 0) rect(int(xi) + ww / 2, y + a + b, 1, c, kIce);
+        rect(int(xi) + 1, y, 1, a, kSnow);
+    }
+    in_decor_ = false;
+}
+
+void Gfx::lights(int w) {
+    in_decor_ = true;
+    static const unsigned kCols[] = {0xFF4646, 0xFFD246, 0x50C878, 0x5AA0FF, 0xFF8C28};
+    auto wire_y = [](int x) { return 6 + int(10 * std::fabs(std::sin(M_PI * x / 160.0))); };
+    for (int x = 0; x < w; x += 2) rect(x, wire_y(x), 2, 2, Color::hex(0x1E3228));
+    for (int n = 0, x = 20; x < w; x += 40, ++n) {
+        int y = wire_y(x);
+        Color c = Color::hex(kCols[n % 5]);
+        glow(x, y + 8, 14, 14, c.with_alpha(110));
+        rect(x - 2, y - 1, 4, 4, Color::hex(0x3C463C));
+        round_rect(x - 4, y + 2, 8, 11, 4, c);
+        round_rect(x - 2, y + 4, 2, 3, 1, Color::hex(0xFFFFFF));
+    }
+    in_decor_ = false;
+}
+
+void Gfx::snow_lumps(int x, int y, int w) {
+    in_decor_ = true;
+    Rnd r{uint32_t(x * 13 + y * 3 + w)};
+    for (int xi = x; xi < x + w; xi += 6) {
+        double rr = r.next(2.5, 4);
+        int lw = int(rr * 2), lh = int(rr * 1.6);
+        round_rect(xi - lw / 2, int(y - rr), lw, lh, lh / 2, kSnow);
+    }
+    in_decor_ = false;
 }
 
 SDL_Texture* Gfx::shape(const std::vector<SDL_FPoint>& pts, int w, int h, Color fill, Color border,
@@ -411,6 +505,7 @@ namespace {
 struct Palette {
     Info info;
     unsigned bg, panel, panel_hi, line, accent, on_accent, text, muted;
+    int decor = 0;  // theme::Decor flags
 };
 // From the theme mockups: background, panel, raised panel, lines, accent,
 // text on the accent, text, muted text.
@@ -419,7 +514,11 @@ const Palette kPalettes[] = {
     {{"ocean", "Deep Ocean"}, 0x071722, 0x0E2433, 0x14304A, 0x1C3B50, 0x4CC9F0, 0x071722, 0xE8F4FA, 0x9DB8C8},
     {{"neon", "Neon Arcade"}, 0x120A1F, 0x1D1230, 0x28193F, 0x34224F, 0xF72585, 0xFFFFFF, 0xF4EAFB, 0xB9A6CC},
     {{"phosphor", "Phosphor"}, 0x050C06, 0x0C1A0E, 0x122516, 0x1B3420, 0x7BD88F, 0x050C06, 0xDFF5E3, 0x94B89B},
-    {{"christmas", "Christmas"}, 0x0A1712, 0x12261F, 0x183126, 0x24432F, 0xE23B4A, 0xFFFFFF, 0xF6F3EC, 0xA6BFB0},
+    {{"christmas", "Christmas 1"}, 0x0A1712, 0x12261F, 0x183126, 0x24432F, 0xE23B4A, 0xFFFFFF, 0xF6F3EC, 0xA6BFB0, kDecorSnow},
+    {{"christmas2", "Christmas 2"}, 0x0A1712, 0x12261F, 0x183126, 0x24432F, 0xE23B4A, 0xFFFFFF, 0xF6F3EC, 0xA6BFB0, kDecorLights},
+    {{"christmas3", "Christmas 3"}, 0x0A1712, 0x12261F, 0x183126, 0x24432F, 0xE23B4A, 0xFFFFFF, 0xF6F3EC, 0xA6BFB0, kDecorIcons},
+    {{"christmas4", "Christmas 4"}, 0x0A1712, 0x12261F, 0x183126, 0x24432F, 0xE23B4A, 0xFFFFFF, 0xF6F3EC, 0xA6BFB0,
+     kDecorSnow | kDecorLights | kDecorIcons},
     {{"daylight", "Daylight"}, 0xF4F1EA, 0xFFFFFF, 0xFFF7EE, 0xDDD6C8, 0xC2410C, 0xFFFFFF, 0x1E1B16, 0x5E574B},
 };
 
@@ -500,6 +599,7 @@ void apply(const std::string& id) {
     on_accent = Color::hex(p->on_accent);
     text = Color::hex(p->text);
     text_dim = Color::hex(p->muted);
+    decor = p->decor;
     text_faint = p == &kPalettes[0] ? Color::hex(0x5D6085) : mix(Color::hex(p->muted), bg, 0.45);
 }
 

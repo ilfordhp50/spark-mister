@@ -105,6 +105,44 @@ void App::draw_tile_icon(int i, int ix, int iy, Color ic) {
             break;
         case kTileApps: draw_apps_icon(ix, iy, 28, ic); break;
     }
+    if (theme::decor & theme::kDecorIcons) g_->snow_lumps(ix + 1, iy + 1, 27);
+}
+
+// Christmas 3 and 4: a Santa hat on the Spark mark and holly after the name.
+void App::draw_logo_decor() {
+    if (!(theme::decor & theme::kDecorIcons)) return;
+    const int cx = 40, cy = 39;
+    if (!xmas_hat_)
+        xmas_hat_ = g_->shape({{3, 24}, {25, 24}, {30, 6}, {16, 10}}, 34, 30, Color::hex(0xD62434), Color::hex(0xD62434), 0);
+    if (!xmas_holly_) {
+        std::vector<std::vector<SDL_FPoint>> leaves;
+        for (int ang : {-35, 35}) {
+            double a = ang * M_PI / 180;
+            std::vector<SDL_FPoint> pts, back;
+            for (int t = 0; t <= 10; ++t) {
+                double u = t / 10.0, along = 14 * u, side = 5 * std::sin(M_PI * u) * (1 + 0.25 * std::sin(u * M_PI * 6));
+                pts.push_back({float(4 + along * std::cos(a) - side * std::sin(a)), float(12 + along * std::sin(a) + side * std::cos(a))});
+                back.push_back({float(4 + along * std::cos(a) + side * std::sin(a)), float(12 + along * std::sin(a) - side * std::cos(a))});
+            }
+            pts.insert(pts.end(), back.rbegin(), back.rend());
+            leaves.push_back(pts);
+        }
+        xmas_holly_ = g_->shapes(leaves, 22, 24, Color::hex(0x248C46), Color::hex(0x248C46), 0);
+    }
+    if (xmas_hat_) {
+        SDL_Rect d{cx - 14, cy - 30, 34, 30};
+        SDL_RenderCopy(p_.renderer(), xmas_hat_, nullptr, &d);
+    }
+    const Color snow = Color::hex(0xF6FAFF);
+    g_->round_rect(cx - 13, cy - 9, 26, 6, 3, snow);
+    g_->round_rect(cx + 12, cy - 29, 9, 9, 4, snow);
+    int hx = 60 + g_->text_width("SPARK", Font::Pixel, 24) + 10, hy = 39;
+    if (xmas_holly_) {
+        SDL_Rect d{hx - 4, hy - 12, 22, 24};
+        SDL_RenderCopy(p_.renderer(), xmas_holly_, nullptr, &d);
+    }
+    for (auto [dx, dy] : {std::pair{-3, -2}, {3, -2}, {0, 3}})
+        g_->round_rect(hx + dx - 3, hy + dy - 3, 6, 6, 3, Color::hex(0xDC1E2D));
 }
 
 // Applications: four rounded squares, one of them a circle.
@@ -134,6 +172,7 @@ void App::draw_home_hero() {
     }
     g_->spark_icon(40, 37, 26, theme::accent);
     g_->text("SPARK", Font::Pixel, 24, 60, 21, theme::text);
+    draw_logo_decor();
     g_->text(plural(lib_.visible_count(), "game", "games"), Font::Semi, 16, kScreenW - 28, 29, theme::text_dim,
              Align::Right);
 
@@ -221,6 +260,7 @@ void App::draw_home() {
     // Header: the Spark mark.
     g_->spark_icon(40, 37, 26, theme::accent);
     g_->text("SPARK", Font::Pixel, 24, 60, 21, theme::text);
+    draw_logo_decor();
     g_->text(plural(lib_.visible_count(), "game", "games"), Font::Semi, 16, kScreenW - 28, 29,
              theme::text_dim, Align::Right);
 
