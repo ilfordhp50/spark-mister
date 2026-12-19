@@ -124,6 +124,11 @@ public:
         out.swap(pref_cmds_);
         return out;
     }
+    // A settings backup was put back: Spark reads its files again.
+    bool take_restored() { return restored_.exchange(false); }
+    // The files in a settings backup (in the spark folder). Accounts and keys
+    // are left out on purpose.
+    static const std::vector<std::string>& backup_files();
     // A gamelist.xml was added or removed: game details need reading again.
     bool take_details_changed() { return details_changed_.exchange(false); }
     int added() const { return added_; }
@@ -144,6 +149,7 @@ private:
     void handle_tgdb_key(int fd, const std::string& body);
     void handle_radio(int fd, const std::string& body);
     void handle_prefs(int fd, const std::string& body);
+    void handle_restore(int fd, const Request& r, const std::string& rest);
     void handle_remove(int fd, const std::string& body);
     void handle_saves(int fd);
     void handle_file(int fd, const std::string& rel);
@@ -172,7 +178,7 @@ private:
     int listen_fd_ = -1, port_ = 0;
     std::thread thread_;
     std::atomic<bool> stop_{false}, busy_{false}, library_changed_{false}, account_changed_{false}, tgdb_changed_{false},
-        details_changed_{false}, radio_changed_{false};
+        details_changed_{false}, radio_changed_{false}, restored_{false};
     std::atomic<int> added_{0};
     std::atomic<int> connections_{0};
     mutable std::mutex mu_;  // below

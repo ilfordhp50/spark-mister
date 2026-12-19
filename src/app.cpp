@@ -1522,6 +1522,7 @@ void App::update_web() {
         info_lines_game_ = -1;
         dirty_ = true;
     }
+    if (web_->take_restored()) reload_after_restore();
     if (web_->take_radio_changed()) {
         radio_->reload();
         dirty_ = true;
@@ -3386,6 +3387,35 @@ std::string App::art_progress_text() {
 }
 
 // Sources: tell box art and details what they may use, then start again.
+// A settings backup was put back on the upload page: read everything again.
+void App::reload_after_restore() {
+    lib_.load_recent(p_.spark_dir());
+    lib_.load_favorites(p_.spark_dir());
+    activity_.load(p_.spark_dir(), p_.root);
+    settings_ = Settings();
+    settings_.load(p_.spark_dir());
+    lib_.set_hidden(settings_.hidden_systems);
+    theme::apply(settings_.theme);
+    pad_maps_ = load_pad_maps(p_.spark_dir());
+    p_.set_pad_maps(pad_maps_);
+    hotkeys_.load(p_.spark_dir());
+    sync_hotkeys();
+    radio_->reload();
+    radio_->set_volume(settings_.radio_volume);
+    art_->set_composed(settings_.art_composed);
+    updater_->set_test_builds(settings_.test_builds);
+    saver_games_.clear();
+    apply_sources();
+    publish_prefs();
+    push_live();
+    // Back to Home, so no screen shows a list made before the restore.
+    if (!stack_.empty() && stack_.front().screen == Screen::Home)
+        while (stack_.size() > 1) stack_.pop_back();
+    show_message("Your settings are back",
+                 "Spark put back the settings, favorites, play history and controller setup from your backup.");
+    dirty_ = true;
+}
+
 void App::apply_sources() {
     meta_->set_sources(settings_.meta_libretro, settings_.meta_gamelist);
     art_->set_sources(settings_.art_libretro, settings_.art_ss);

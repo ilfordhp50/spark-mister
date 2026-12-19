@@ -842,6 +842,31 @@ void WebServer::serve(int fd) {
         handle_upload(fd, r, rest);
         return;
     }
+    if (r.method == "POST" && r.path == "/api/restore") {
+        handle_restore(fd, r, rest);
+        return;
+    }
+    if (r.method == "GET" && r.path == "/api/backup") {
+        std::string body = "{\"spark_backup\":1,\"version\":\"" SPARK_VERSION "\",\"files\":{";
+        bool first = true;
+        for (const std::string& name : backup_files()) {
+            std::ifstream f(spark_dir_ + "/" + name, std::ios::binary);
+            if (!f) continue;
+            std::stringstream ss;
+            ss << f.rdbuf();
+            body += std::string(first ? "" : ",") + json_str(name) + ":" + json_str(ss.str());
+            first = false;
+        }
+        body += "}}\n";
+        char day[16] = "";
+        time_t now = time(nullptr);
+        strftime(day, sizeof day, "%Y-%m-%d", localtime(&now));
+        send_all(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) +
+                         "\r\nContent-Disposition: attachment; filename=\"spark-backup-" + day +
+                         ".json\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        send_all(fd, body);
+        return;
+    }
     // Small JSON bodies.
     if (r.length > 65536) {
         reply_error(fd, 413, "Too big");
@@ -1202,6 +1227,61 @@ void WebServer::handle_tgdb_key(int fd, const std::string& body) {
 // ---- radio stations ---------------------------------------------------------
 
 // {"action":"add","name":..,"url":..,"about":..} or {"action":"remove","url":..}
+const std::vector<std::string>& WebServer::backup_files() {
+    static const std::vector<std::string> files = {"settings.ini", "favorites.txt",      "recent.txt",
+                                                   "activity.tsv", "controllers.ini",    "hotkeys.ini",
+                                                   "radio.tsv",    "radio-favorites.txt"};
+    return files;
+}
+
+// Puts a backup from GET /api/backup back. Only the backup's own files are
+// written, and only after the whole backup has been read and checked.
+void WebServer::handle_restore(int fd, const Request& r, const std::string& rest) {
+    if (busy_) {
+        reply_error(fd, 503, "A game is running. Quit it, then try again.");
+        return;
+    }
+    if (r.length <= 0 || r.length > 8LL * 1024 * 1024) {
+        reply_error(fd, 413, "That file is too big to be a Spark backup.");
+        return;
+    }
+    std::string body = rest;
+    char chunk[16384];
+    while ((long long)body.size() < r.length) {
+        ssize_t n = recv(fd, chunk, sizeof chunk, 0);
+        if (n <= 0) return;
+        body.append(chunk, size_t(n));
+    }
+    Json j;
+    if (!Json::parse(body, j) || j["spark_backup"].text().empty() || j["files"].type != Json::Object) {
+        reply_error(fd, 400, "That isn\xE2\x80\x99t a Spark backup. Choose a file Spark saved, named spark-backup-\xE2\x80\xA6.json.");
+        return;
+    }
+    std::vector<std::pair<std::string, std::string>> put;
+    for (const std::string& name : backup_files()) {
+        const Json& v = j["files"][name];
+        if (v.type == Json::String) put.push_back({name, v.str});
+    }
+    if (put.empty()) {
+        reply_error(fd, 400, "That backup is empty.");
+        return;
+    }
+    for (const auto& f : put) {
+        std::string path = spark_dir_ + "/" + f.first, tmp = path + ".restore";
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o || !(o << f.second) || !(o.flush())) {
+            reply_error(fd, 500, "Spark couldn\xE2\x80\x99t save to the SD card. Check that it isn\xE2\x80\x99t full.");
+            return;
+        }
+        o.close();
+        std::rename(tmp.c_str(), path.c_str());
+    }
+    std::fprintf(stderr, "spark: settings restored from a backup (%d files, made by Spark %s)\n", int(put.size()),
+                 j["version"].text().c_str());
+    restored_ = true;
+    reply(fd, 200, "{\"ok\":true,\"files\":" + std::to_string(put.size()) + "}");
+}
+
 // {"source": key, "on": bool} or {"system": id, "hidden": bool}.
 void WebServer::handle_prefs(int fd, const std::string& body) {
     Json j;

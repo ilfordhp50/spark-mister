@@ -446,6 +446,18 @@
       </div>
     </section>
 
+    <section data-tab="saves">
+      <h2>Spark's settings</h2>
+      <p class="sub">Keep a copy of your settings, favorites, play history, controller setup and radio stations on
+        this phone or computer. Your accounts and keys aren't included.</p>
+      <div class="zips">
+        <a class="btn" id="bk-dl" href="#">Download a backup</a>
+        <button class="ghost" id="bk-up">Restore from a backup…</button>
+        <input id="bk-file" type="file" accept=".json,application/json" class="hidden">
+      </div>
+      <div class="msg" id="bk-msg"></div>
+    </section>
+
     <section data-tab="network">
       <h2>Network</h2>
       <p class="sub" id="net-sub">The MiSTer's network connection, live.</p>
@@ -605,6 +617,23 @@ function api(path, opts = {}) {
     return j;
   });
 }
+
+// Settings backup: download, and put one back.
+$("bk-up").onclick = () => $("bk-file").click();
+$("bk-file").onchange = async () => {
+  const f = $("bk-file").files[0];
+  $("bk-file").value = "";
+  if (!f) return;
+  if (!confirm("Put back the settings from " + f.name + "? Spark's current settings, favorites and play history are replaced.")) return;
+  const msg = $("bk-msg");
+  msg.textContent = "Restoring…";
+  try {
+    const j = await api("/api/restore", {method: "POST", body: await f.text()});
+    msg.textContent = "Done. Spark put back " + j.files + (j.files === 1 ? " file." : " files.");
+  } catch (e) {
+    if (e.message !== "pin") msg.textContent = e.message;
+  }
+};
 
 // Sources and Hide systems: the TV's own switches.
 function swRow(label, about, on, can, click) {
@@ -1314,6 +1343,7 @@ function go(t) {
   if (t === "art" || t === "home") loadNoArt().then(showArtCount);
   if (t === "art") loadPrefs();
   if (t === "network") loadLog();
+  if (t === "saves") $("bk-dl").href = "/api/backup?pin=" + encodeURIComponent(pin);
   window.scrollTo(0, 0);
   setTimeout(netTick, 0);
 }
