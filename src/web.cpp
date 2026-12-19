@@ -905,11 +905,12 @@ void WebServer::serve(int fd, uint32_t peer) {
         return;
     }
     if (r.method == "GET" && r.path == "/api/log/download") {
-        bool old = query_param(r.query, "which") == "old";
-        std::string path = spark_dir_ + (old ? "/spark.log.old" : "/spark.log");
+        std::string which = query_param(r.query, "which");
+        bool old = which == "old", launches = which == "launch";
+        std::string path = spark_dir_ + (launches ? "/launch.log" : old ? "/spark.log.old" : "/spark.log");
         std::ifstream f(path, std::ios::binary);
         if (!f) {
-            reply_error(fd, 404, old ? "There's no earlier log." : "There's no log yet.");
+            reply_error(fd, 404, launches ? "No games have been started yet." : old ? "There's no earlier log." : "There's no log yet.");
             return;
         }
         std::stringstream ss;
@@ -917,7 +918,7 @@ void WebServer::serve(int fd, uint32_t peer) {
         std::string body = ss.str();
         std::string h = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
                         std::to_string(body.size()) + "\r\nContent-Disposition: attachment; filename=\"" +
-                        (old ? "spark.log.old.txt" : "spark.log.txt") +
+                        (launches ? "launch.log.txt" : old ? "spark.log.old.txt" : "spark.log.txt") +
                         "\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
         send_all(fd, h);
         send_all(fd, body);
