@@ -410,7 +410,7 @@ void App::open_systems() {
     push(v);
 }
 
-void App::launch(int game) {
+void App::launch(int game, int disc) {
     const Game& g = lib_.games()[game];
     std::string err;
     // A BIOS the core can't run without: say which file, and where it goes.
@@ -424,7 +424,21 @@ void App::launch(int game) {
                          (web_address_.empty() ? std::string(".") : ": " + web_address_));
         return;
     }
-    std::string path = lib_.prepare_launch(g, p_.temp_dir(), err);
+    if (g.discs.size() > 1 && disc < 0) {  // ask which disc, starting from the last one played
+        View v{Screen::DiscPick};
+        v.system = game;
+        for (int i = 0; i < int(g.discs.size()); ++i) v.items.push_back(i);
+        v.sel = std::max(0, std::min(last_disc(g), int(g.discs.size()) - 1));
+        push(v);
+        return;
+    }
+    Game one = g;
+    if (disc >= 0 && disc < int(g.discs.size())) {
+        one.path = g.discs[disc];
+        set_last_disc(g, disc);
+        std::fprintf(stderr, "spark: %s: disc %d of %d\n", g.title.c_str(), disc + 1, int(g.discs.size()));
+    }
+    std::string path = lib_.prepare_launch(one, p_.temp_dir(), err);
     if (path.empty()) {
         show_message("Can\xE2\x80\x99t start this game", err);
         return;
@@ -863,6 +877,9 @@ void App::handle(Button b) {
             break;
         case Screen::HideSystems:
             handle_hide_systems(b);
+            break;
+        case Screen::DiscPick:
+            handle_disc_pick(b);
             break;
         case Screen::ArtFinder:
             handle_art_finder(b);
@@ -1607,12 +1624,14 @@ void App::update_web() {
         };
         std::string json = "[";
         std::map<std::string, std::string> art, sys;
+        std::map<std::string, std::vector<std::string>> discs;
         for (int i : lib_.all_sorted(true)) {
             const Game& g = lib_.games()[i];
             const System& s = Library::systems()[g.system];
             std::string r = rel(g.path);
             art[r] = rel(art_->file_for(g));
             sys[r] = s.id;
+            for (size_t d = 1; d < g.discs.size(); ++d) discs[r].push_back(rel(g.discs[d]));
             if (json.size() > 1) json += ",";
             json += "{\"p\":" + js(r) + ",\"t\":" + js(g.title) + ",\"g\":" + js(g.tags) + ",\"s\":" + js(s.name) +
                     ",\"i\":" + js(s.id) + ",\"h\":" + js(s.short_name) + ",\"k\":\"" + [&] {
@@ -1622,6 +1641,7 @@ void App::update_web() {
                     }() + "\"}";
         }
         json += "]";
+        web_->set_discs(std::move(discs));
         web_->set_games(std::move(json), std::move(art), std::move(sys));
     }
     if (activity_.revision() != web_activity_rev_) {
@@ -2674,6 +2694,7 @@ void App::draw() {
         case Screen::Radio: draw_radio(); break;
         case Screen::Apps: draw_apps(); break;
         case Screen::HideSystems: draw_hide_systems(); break;
+        case Screen::DiscPick: draw_disc_pick(); break;
         case Screen::PadSetup: draw_pad_setup(); break;
         case Screen::Hotkeys: draw_hotkeys(); break;
         case Screen::ArtFinder: draw_art_finder(); break;
@@ -3373,6 +3394,7 @@ static const char* screen_name(Screen s) {
         case Screen::Radio: return "radio";
         case Screen::Apps: return "apps";
         case Screen::HideSystems: return "hide-systems";
+        case Screen::DiscPick: return "disc-pick";
     }
     return "?";
 }
@@ -5268,6 +5290,88 @@ void App::draw_hide_systems() {
         g_->round_rect(x + w + 6, top + pos, 4, bar, 2, theme::line);
     }
     draw_help({{"A", lib_.hidden(v.items[v.sel]) ? "Show" : "Hide"}, {"B", "Back"}});
+}
+
+// Which disc was played last, per game (spark/discs.txt: disc 1's path, tab,
+// the disc number counted from 0).
+int App::last_disc(const Game& g) {
+    std::ifstream f(p_.spark_dir() + "/discs.txt");
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t tab = line.rfind('\t');
+        if (tab != std::string::npos && line.compare(0, tab, g.path) == 0 && tab == g.path.size())
+            return std::max(0, std::atoi(line.c_str() + tab + 1));
+    }
+    return -1;
+}
+
+void App::set_last_disc(const Game& g, int disc) {
+    std::string path = p_.spark_dir() + "/discs.txt", out = g.path + "\t" + std::to_string(disc) + "\n";
+    {
+        std::ifstream f(path);
+        std::string line;
+        int kept = 0;
+        while (std::getline(f, line) && kept < 500) {
+            size_t tab = line.rfind('\t');
+            if (tab == std::string::npos || line.compare(0, tab, g.path) == 0) continue;
+            out += line + "\n";
+            ++kept;
+        }
+    }
+    std::ofstream o(path + ".new", std::ios::trunc);
+    if (o << out) {
+        o.close();
+        std::rename((path + ".new").c_str(), path.c_str());
+    }
+}
+
+void App::handle_disc_pick(Button b) {
+    View& v = top();
+    const int n = int(v.items.size());
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up:
+        case Button::Left: v.sel = (v.sel + n - 1) % n; break;
+        case Button::Down:
+        case Button::Right: v.sel = (v.sel + 1) % n; break;
+        case Button::A: {
+            int game = v.system, disc = v.items[v.sel];
+            pop();
+            launch(game, disc);
+            return;
+        }
+        default: return;
+    }
+    dirty_ = true;
+}
+
+void App::draw_disc_pick() {
+    View& v = top();
+    const Game& g = lib_.games()[v.system];
+    draw_header(g.title, Library::systems()[g.system].name);
+    if (settings_.box_art && art_->get(p_.renderer(), g)) {
+        draw_art(g, 24, 76, 240, 330);
+    } else {  // no picture: the system's color, as in the game lists
+        const System& s = Library::systems()[g.system];
+        g_->round_rect(44, 150, 200, 182, 12, Color::hex(s.color));
+        g_->text(s.short_name, Font::Pixel, 34, 144, 216, Color::hex(0x0D0E1A, 200), Align::Center);
+    }
+    const int x = 288, w = 328, h = 48, gap = 8;
+    g_->text("Which disc?", Font::Semi, 20, x, 82, theme::text);
+    g_->text("To change discs while you play, press Home", Font::Body, 14, x, 108, theme::text_dim);
+    g_->text("and load the next one from MiSTer\xE2\x80\x99s menu.", Font::Body, 14, x, 126, theme::text_dim);
+    int last = last_disc(g);
+    int rows = std::min(int(v.items.size()), 4), first = std::max(0, std::min(v.sel - 2, int(v.items.size()) - rows));
+    for (int r = 0; r < rows; ++r) {
+        int k = first + r;
+        bool sel = k == v.sel;
+        int y = 160 + r * (h + gap);
+        g_->round_rect(x, y, w, h, 12, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(x, y, w, h, 12, 2, theme::accent);
+        g_->text("Disc " + std::to_string(k + 1), Font::Semi, 18, x + 18, y + 12, theme::text);
+        if (k == last) g_->text("Played last", Font::Body, 14, x + w - 18, y + 15, theme::text_dim, Align::Right);
+    }
+    draw_help({{"A", "Play"}, {"B", "Back"}});
 }
 
 }  // namespace spark

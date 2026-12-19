@@ -53,6 +53,7 @@ enum class Screen {
     Radio,      // internet radio: stations, and what's playing
     Apps,       // Apps: Radio, 1Retro
     HideSystems,  // a checklist of systems to show or hide
+    DiscPick,     // "Which disc?" for a game on more than one disc (View::system = the game)
 };
 
 // A row in Settings.
@@ -119,7 +120,11 @@ private:
     void toggle_favorite();
     void open_systems();
     void show_message(const std::string& title, const std::string& body);
-    void launch(int game);
+    void launch(int game, int disc = -1);  // disc -1: ask, if the game has more than one
+    void handle_disc_pick(Button b);
+    void draw_disc_pick();
+    int last_disc(const Game& g);
+    void set_last_disc(const Game& g, int disc);
     void leave_to_mister();
 
     void draw_splash();

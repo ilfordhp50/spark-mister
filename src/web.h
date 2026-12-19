@@ -69,6 +69,12 @@ public:
 
     // The library, for the page's "Your games" list: a JSON array, and for
     // each game (path relative to the root) its box art file, also relative.
+    // The other discs of games on more than one disc (by disc 1's path), so
+    // removing a game removes all of it.
+    void set_discs(std::map<std::string, std::vector<std::string>> discs) {
+        std::lock_guard<std::mutex> l(mu_);
+        discs_ = std::move(discs);
+    }
     void set_games(std::string json, std::map<std::string, std::string> art_by_path,
                    std::map<std::string, std::string> system_by_path = {});
     // The box art finder's lookups and downloads (Spark's own BoxArt).
@@ -190,6 +196,7 @@ private:
     std::string live_ = "{}";
     std::vector<RadioCmd> radio_cmds_;
     std::string prefs_ = "{}";
+    std::map<std::string, std::vector<std::string>> discs_;
     std::vector<PrefCmd> pref_cmds_;
     std::string activity_json_ = "{\"sessions\":[],\"systems\":{}}";
     std::map<std::string, std::string> games_;  // relative path -> box art (relative)

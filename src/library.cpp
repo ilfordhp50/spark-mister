@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cctype>
 #include <fstream>
 #include <functional>
@@ -140,6 +141,70 @@ void split_title(const std::string& name, std::string& title, std::string& tags)
     if (title.empty()) title = name;
 }
 
+int disc_number(const std::string& tags, std::string* rest) {
+    std::string low = lower(tags);
+    for (const char* word : {"(disc ", "(disk ", "(cd "}) {
+        size_t at = low.find(word);
+        if (at == std::string::npos) continue;
+        size_t p = at + std::strlen(word);
+        while (p < low.size() && low[p] == ' ') ++p;
+        int n = 0;
+        while (p < low.size() && std::isdigit((unsigned char)low[p])) n = n * 10 + (low[p++] - '0');
+        if (n <= 0) continue;
+        size_t end = low.find(')', p);
+        if (end == std::string::npos) continue;
+        if (rest) {
+            std::string r = tags.substr(0, at) + tags.substr(end + 1);
+            // Tidy the gap left behind.
+            std::string out;
+            for (char c : r)
+                if (!(c == ' ' && (out.empty() || out.back() == ' '))) out += c;
+            while (!out.empty() && out.back() == ' ') out.pop_back();
+            *rest = out;
+        }
+        return n;
+    }
+    if (rest) *rest = tags;
+    return 0;
+}
+
+// Discs of the same game (same system, title and other tags) become one
+// game, listed once. `found` is sorted by title.
+static void group_discs(std::vector<Game>& found) {
+    std::unordered_map<std::string, std::vector<int>> groups;
+    std::vector<std::string> order;
+    for (int i = 0; i < int(found.size()); ++i) {
+        std::string rest;
+        if (disc_number(found[i].tags, &rest) <= 0) continue;
+        std::string key = std::to_string(found[i].system) + "\t" + lower(found[i].title) + "\t" + lower(rest);
+        auto& g = groups[key];
+        if (g.empty()) order.push_back(key);
+        g.push_back(i);
+    }
+    std::vector<bool> drop(found.size(), false);
+    for (const std::string& key : order) {
+        std::vector<int>& g = groups[key];
+        if (g.size() < 2) continue;
+        std::stable_sort(g.begin(), g.end(), [&](int a, int b) {
+            return disc_number(found[a].tags) < disc_number(found[b].tags);
+        });
+        // Two copies of the same disc (a .cue and a .chd): keep the first.
+        std::vector<int> uniq;
+        for (int i : g)
+            if (uniq.empty() || disc_number(found[i].tags) != disc_number(found[uniq.back()].tags)) uniq.push_back(i);
+        if (uniq.size() < 2) continue;
+        Game& first = found[uniq[0]];
+        for (int i : uniq) first.discs.push_back(found[i].path);
+        disc_number(first.tags, &first.tags);
+        for (size_t k = 1; k < uniq.size(); ++k) drop[uniq[k]] = true;
+    }
+    std::vector<Game> out;
+    out.reserve(found.size());
+    for (int i = 0; i < int(found.size()); ++i)
+        if (!drop[i]) out.push_back(std::move(found[i]));
+    found = std::move(out);
+}
+
 void Library::scan() {
     scanning_ = true;
     found_ = 0;
@@ -204,6 +269,7 @@ void Library::scan() {
         if (la != lb) return la < lb;
         return a.tags < b.tags;
     });
+    group_discs(found);
     pending_ = std::move(found);
     has_pending_ = true;
     scanning_ = false;
@@ -214,7 +280,7 @@ bool Library::apply_scan() {
     has_pending_ = false;
     bool same = pending_.size() == games_.size() &&
                 std::equal(pending_.begin(), pending_.end(), games_.begin(), [](const Game& a, const Game& b) {
-                    return a.path == b.path && a.system == b.system;
+                    return a.path == b.path && a.system == b.system && a.discs == b.discs;
                 });
     games_ = std::move(pending_);
     pending_.clear();
@@ -222,7 +288,7 @@ bool Library::apply_scan() {
 }
 
 namespace {
-constexpr const char* kCacheHeader = "spark-games 1";
+constexpr const char* kCacheHeader = "spark-games 2";
 }
 
 bool Library::load_cache(const std::string& spark_dir) {
@@ -233,7 +299,7 @@ bool Library::load_cache(const std::string& spark_dir) {
     for (int i = 0; i < int(systems().size()); ++i) sys_by_id[systems()[i].id] = i;
     std::vector<Game> out;
     while (std::getline(f, line)) {
-        // system id \t ext \t path \t title \t tags
+        // system id \t ext \t path \t title \t tags \t discs (joined by \x1f)
         std::vector<std::string> col;
         size_t start = 0;
         for (;;) {
@@ -242,7 +308,7 @@ bool Library::load_cache(const std::string& spark_dir) {
             if (tab == std::string::npos) break;
             start = tab + 1;
         }
-        if (col.size() != 5) continue;
+        if (col.size() != 6) continue;
         auto it = sys_by_id.find(col[0]);
         if (it == sys_by_id.end()) continue;
         Game g;
@@ -251,6 +317,12 @@ bool Library::load_cache(const std::string& spark_dir) {
         g.path = col[2];
         g.title = col[3];
         g.tags = col[4];
+        for (size_t s = 0; !col[5].empty() && s <= col[5].size();) {
+            size_t e = col[5].find('\x1f', s);
+            if (e == std::string::npos) e = col[5].size();
+            g.discs.push_back(col[5].substr(s, e - s));
+            s = e + 1;
+        }
         out.push_back(std::move(g));
     }
     if (out.empty()) return false;
@@ -267,7 +339,11 @@ void Library::save_cache(const std::string& spark_dir) const {
         for (const auto& g : games_) {
             auto bad = [](const std::string& s) { return s.find_first_of("\t\n") != std::string::npos; };
             if (bad(g.path) || bad(g.title) || bad(g.tags)) continue;
-            f << systems()[g.system].id << '\t' << g.ext << '\t' << g.path << '\t' << g.title << '\t' << g.tags << '\n';
+            std::string discs;
+            for (const std::string& d : g.discs) discs += (discs.empty() ? "" : "\x1f") + d;
+            if (bad(discs)) continue;
+            f << systems()[g.system].id << '\t' << g.ext << '\t' << g.path << '\t' << g.title << '\t' << g.tags << '\t'
+              << discs << '\n';
         }
         if (!f) return;
     }
@@ -399,8 +475,11 @@ void Library::load_favorites(const std::string& spark_dir) {
 }
 
 bool Library::is_favorite(const Game& g) const {
-    for (const auto& f : favorites_)
+    for (const auto& f : favorites_) {
         if (f.second == g.path) return true;
+        for (const std::string& d : g.discs)
+            if (f.second == d) return true;
+    }
     return false;
 }
 
@@ -408,7 +487,10 @@ bool Library::toggle_favorite(const Game& g, const std::string& spark_dir) {
     bool was = is_favorite(g);
     if (was)
         favorites_.erase(std::remove_if(favorites_.begin(), favorites_.end(),
-                                        [&](const auto& f) { return f.second == g.path; }),
+                                        [&](const auto& f) {
+                                            return f.second == g.path ||
+                                                   std::find(g.discs.begin(), g.discs.end(), f.second) != g.discs.end();
+                                        }),
                          favorites_.end());
     else
         favorites_.emplace_back(systems()[g.system].id, g.path);
@@ -421,8 +503,11 @@ std::vector<int> Library::favorites() const {
     if (favorites_.empty()) return out;
     std::unordered_map<std::string, bool> fav;
     for (const auto& f : favorites_) fav[f.second] = true;
-    for (int i = 0; i < int(games_.size()); ++i)  // games_ is sorted by title
-        if (fav.count(games_[i].path) && !hidden(games_[i].system)) out.push_back(i);
+    for (int i = 0; i < int(games_.size()); ++i) {  // games_ is sorted by title
+        bool on = fav.count(games_[i].path) > 0;
+        for (const std::string& d : games_[i].discs) on = on || fav.count(d);
+        if (on && !hidden(games_[i].system)) out.push_back(i);
+    }
     return out;
 }
 
@@ -438,11 +523,16 @@ void Library::add_recent(const Game& g, const std::string& spark_dir) {
 
 std::vector<int> Library::recent() const {
     std::unordered_map<std::string, int> by_path;
-    for (int i = 0; i < int(games_.size()); ++i) by_path.emplace(games_[i].path, i);
+    for (int i = 0; i < int(games_.size()); ++i) {
+        by_path.emplace(games_[i].path, i);
+        for (const std::string& d : games_[i].discs) by_path.emplace(d, i);  // played before discs were grouped
+    }
     std::vector<int> out;
     for (const auto& r : recent_) {
         auto it = by_path.find(r.second);
-        if (it != by_path.end() && !hidden(games_[it->second].system)) out.push_back(it->second);
+        if (it != by_path.end() && !hidden(games_[it->second].system) &&
+            std::find(out.begin(), out.end(), it->second) == out.end())
+            out.push_back(it->second);
     }
     return out;
 }

@@ -37,7 +37,13 @@ struct Game {
     std::string path;    // absolute path; may point inside a .zip
     std::string ext;     // lower case, with the dot
     int system = -1;     // index into Library::systems()
+    // A game on more than one disc: every disc's path, disc 1 first. `path` is
+    // disc 1 (box art, favorites and play time go by it). Empty for one disc.
+    std::vector<std::string> discs;
 };
+
+// "(USA) (Disc 2)" -> 2, and the tags without it ("(USA)"); 0 if no disc number.
+int disc_number(const std::string& tags, std::string* rest = nullptr);
 
 class Library {
 public:
