@@ -27,7 +27,7 @@ case "$cmd" in
         fi ;;
     login)
         case "$1" in
-            --start) rm -f "$st/polls"; res '{"link":"https://device.1retro.com/D8X4M2QA","device_code":"D8X4M2QA","user_code":"K7Q2","expires_in_seconds":900,"poll_interval_seconds":2}' ;;
+            --start) rm -f "$st/polls"; res '{"link":"https://device.1retro.com/D8X4M2QA","device_code":"D8X4M2QA","token":"SECRET-TOKEN-NEVER-SHOWN","user_code":"K7Q2","expires_in_seconds":900,"poll_interval_seconds":2}' ;;
             --poll)
                 n=$(( $(cat "$st/polls" 2>/dev/null || echo 0) + 1 )); echo $n > "$st/polls"
                 if [ $n -ge 2 ]; then touch "$st/linked"; res '{"linked":true,"account":{"username":"player"}}'

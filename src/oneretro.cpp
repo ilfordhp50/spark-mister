@@ -381,7 +381,10 @@ void OneRetro::do_link() {
     if (!expires && !d["expires_in_seconds"].text().empty()) expires = now() + std::atol(d["expires_in_seconds"].text().c_str());
     if (!expires) expires = now() + 15 * 60;
     int every = std::atoi(d["poll_interval_seconds"].text().c_str());
+    // The secret token in the answer is never read, shown or logged: only
+    // the public device ID (in the link) and the short code are.
     std::string url = find_url(d);
+    if (url.empty() && !device.empty()) url = "https://device.1retro.com/" + device;
     std::fprintf(stderr, "spark: 1retro: link code %s at %s (device %s)\n", code.c_str(), url.c_str(),
                  device.empty() ? "-" : device.c_str());
     {

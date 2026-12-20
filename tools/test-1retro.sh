@@ -34,6 +34,7 @@ fail() { echo "1retro: $1"; cat "$T/run.log"; cat "$T/sd/1retro/calls.log" 2>/de
 [ -f "$T/sd/downloader_1retro.ini" ] || fail "downloader_1retro.ini wasn't written"
 grep -q "spark: 1retro: installed" "$T/run.log" || fail "no install line in the log"
 grep -q "spark: 1retro: link code K7Q2 at https://device.1retro.com/D8X4M2QA (device D8X4M2QA)" "$T/run.log" || fail "the short code and the device ID got mixed up"
+grep -rq "SECRET-TOKEN" "$T/run.log" "$T"/*.bmp 2>/dev/null && fail "the secret token leaked into the log"
 grep -q "spark: 1retro: linked" "$T/run.log" || fail "never linked"
 C="$T/sd/1retro/calls.log"
 grep -q "^sync " "$C" || fail "no sync after linking"
