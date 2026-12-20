@@ -26,7 +26,7 @@ P
 export SPARK_1RETRO_DB="file://$T/rel/db.json.zip"
 apps="wait,wait,down,right,right,a,down,down,a,wait"
 "$SPARK" --headless --root "$T/sd" --fast \
-    --keys "$apps,a,wait,wait,wait,wait,wait,wait,wait,wait,wait,wait,shot:$T/linked.bmp,down,a,wait,shot:$T/activity.bmp,b,down,a,wait,wait,down,right,wait,wait,down,down,a,a,wait,wait,wait" \
+    --keys "$apps,a,wait,wait,wait,wait,wait,wait,wait,wait,wait,wait,shot:$T/linked.bmp,b,wait,wait,a,wait,wait,down,a,wait,shot:$T/activity.bmp,b,down,a,wait,wait,down,right,wait,wait,down,down,a,a,wait,wait,wait" \
     > "$T/run.log" 2>&1 || true
 fail() { echo "1retro: $1"; cat "$T/run.log"; cat "$T/sd/1retro/calls.log" 2>/dev/null; exit 1; }
 [ -x "$T/sd/Scripts/1retro-mister" ] || fail "the tool wasn't installed"
@@ -43,7 +43,9 @@ grep -q "spark: 1retro: sync done: 2 up, 1 down" "$T/run.log" || fail "the sync 
 [ "$(wc -l < "$T/sd/spark/1retro-activity.tsv" 2>/dev/null)" = 4 ] || fail "the sync's activity wasn't recorded"
 grep -q "SaveStateDownloaded	savestates/SNES/Super Metroid (USA)_1.ss" "$T/sd/spark/1retro-activity.tsv" || fail "the save state wasn't recorded"
 grep -q "^settings set watch_at_boot true" "$C" || fail "background sync wasn't turned on at boot after linking"
-grep -q "^daemon start" "$C" || fail "the watcher wasn't started"
+grep -q "^daemon start" "$C" || fail "the watcher wasn't started on leaving the screen"
+grep -q "^refused" "$C" && fail "Spark asked 1Retro something while the watcher was running"
+grep -q "paused background sync while the 1Retro screen is open" "$T/run.log" || fail "the watcher wasn't paused on opening the screen"
 grep -q "^daemon stop" "$C" || fail "background sync wasn't turned off"
 grep -q "^settings set screenshots on" "$C" || fail "Screenshots wasn't changed"
 grep -q "^logout" "$C" || fail "didn't sign out"

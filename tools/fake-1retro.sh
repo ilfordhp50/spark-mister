@@ -18,6 +18,11 @@ now=$(date +%s)
 res() { echo "{\"event\":\"result\",\"time\":$now,\"command\":\"$cmd\",\"ok\":true,\"data\":$1}"; }
 err() { echo "{\"event\":\"result\",\"time\":$now,\"command\":\"$cmd\",\"ok\":false,\"error\":{\"code\":\"$1\",\"message\":\"$2\"}}"; exit 1; }
 get() { [ -f "$st/set.$1" ] && cat "$st/set.$1" || echo "$2"; }
+# Like the real tool: while the watcher runs, it answers nothing else.
+if [ -f "$st/running" ] && [ "$cmd" != daemon ]; then
+    echo "refused $cmd" >> "$st/calls.log"
+    err daemon_running "The background watcher is running and holds this MiSTer's state."
+fi
 case "$cmd" in
     status)
         if [ -f "$st/linked" ]; then

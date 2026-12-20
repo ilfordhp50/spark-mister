@@ -230,6 +230,7 @@ OneRetro::~OneRetro() {
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
+    if (info_.paused) run({"daemon", "start", "--root", root_});  // don't leave it stopped
 }
 
 std::string OneRetro::bin() const {
@@ -333,6 +334,45 @@ OneRetro::Result OneRetro::run(const std::vector<std::string>& args, const Line&
 }
 
 void OneRetro::refresh() { post([this] { do_refresh(); }); }
+
+void OneRetro::pause() {
+    post([this] {
+        open_ = true;
+        if (installed()) {
+            Json dm;
+            Result rd = run({"daemon", "status", "--root", root_});
+            if (rd.ok) Json::parse(rd.json, dm);
+            if (rd.ok && truthy(dm["data"]["running"])) {
+                Result s = run({"daemon", "stop"});
+                r1log("spark: 1retro: paused background sync while the 1Retro screen is open%s\n", s.ok ? "" : " (didn't stop)");
+                if (s.ok) set([](Info& i) { i.paused = true; });
+            }
+        }
+        do_refresh();
+    });
+}
+
+void OneRetro::resume() {
+    post([this] {
+        open_ = false;
+        if (info().paused) start_watcher("started background sync again");
+    });
+}
+
+// Starts the watcher, or holds it until the 1Retro screen closes.
+void OneRetro::start_watcher(const char* why) {
+    if (open_) {
+        set([](Info& i) { i.paused = true; });
+        r1log("spark: 1retro: background sync starts when you leave the 1Retro screen\n");
+        return;
+    }
+    Result d = run({"daemon", "start", "--root", root_});
+    set([&](Info& i) {
+        i.paused = false;
+        if (d.ok) i.watching = true;
+    });
+    r1log("spark: 1retro: %s%s\n", why, d.ok ? "" : " (didn't start)");
+}
 void OneRetro::install() {
     set([](Info& i) { i.state = State::Installing; i.busy = "Installing 1Retro\xE2\x80\xA6"; i.problem.clear(); });
     post([this] { do_install(); });
@@ -350,8 +390,14 @@ void OneRetro::set_background(bool on) {
     set([&](Info& i) { i.busy = on ? "Turning on background sync\xE2\x80\xA6" : "Turning off background sync\xE2\x80\xA6"; });
     post([this, on] {
         Result r = run({"settings", "set", "watch_at_boot", on ? "true" : "false", "--root", root_});
-        Result d = on ? run({"daemon", "start", "--root", root_}) : run({"daemon", "stop"});
-        r1log("spark: 1retro: background sync %s\n", !r.ok || !d.ok ? "change failed" : on ? "on" : "off");
+        Result d;
+        d.ok = true;
+        if (on) start_watcher("background sync on");
+        else {
+            d = run({"daemon", "stop"});
+            set([](Info& i) { i.paused = false; i.watching = false; });
+            r1log("spark: 1retro: background sync off\n");
+        }
         set([&](Info& i) {
             i.busy.clear();
             if (!r.ok || !d.ok) i.problem = !r.ok ? r.message : d.message;
@@ -379,6 +425,7 @@ void OneRetro::sign_out() {
     set([](Info& i) { i.busy = "Signing out\xE2\x80\xA6"; });
     post([this] {
         run({"daemon", "stop"});
+        set([](Info& i) { i.paused = false; i.watching = false; });
         run({"settings", "set", "watch_at_boot", "false", "--root", root_});
         Result r = run({"logout"});
         set([&](Info& i) {
@@ -412,6 +459,21 @@ void OneRetro::do_refresh() {
     Json st, dm, sl;
     Result rd = run({"daemon", "status", "--root", root_});
     if (rd.ok) Json::parse(rd.json, dm);
+    if (rd.ok && truthy(dm["data"]["running"])) {
+        // The watcher only runs when signed in, and while it runs 1Retro
+        // answers nothing else; keep what Spark already knows.
+        set([&](Info& i) {
+            i.watching = true;
+            i.at_boot = truthy(dm["data"]["at_boot"]);
+            if (i.state != State::Linking && i.state != State::Installing) i.state = State::Linked;
+        });
+        std::string state = "signed in, background sync running";
+        if (state != last_state_) {
+            r1log("spark: 1retro: %s\n", state.c_str());
+            last_state_ = state;
+        }
+        return;
+    }
     Result rs = run({"status"});
     if (rs.ok) Json::parse(rs.json, st);
     Result rl = run({"settings", "list", "--root", root_});
@@ -568,8 +630,8 @@ void OneRetro::do_poll() {
         set([](Info& i) { i.busy = "Syncing\xE2\x80\xA6"; i.uploaded = i.downloaded = 0; });
         do_sync();
         Result b = run({"settings", "set", "watch_at_boot", "true", "--root", root_});
-        Result d = run({"daemon", "start", "--root", root_});
-        r1log("spark: 1retro: background sync %s\n", b.ok && d.ok ? "on" : "didn't start");
+        if (!b.ok) r1log("spark: 1retro: couldn't turn on background sync at boot\n");
+        start_watcher("background sync on");
         do_refresh();
     } else if (!r.ok && (r.code == "expired" || r.code == "code_expired")) {
         set([](Info& i) { i.code_expires = now(); });

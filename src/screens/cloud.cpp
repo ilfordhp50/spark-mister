@@ -39,7 +39,7 @@ std::string choice_label(const OneRetro::Setting* s) {
 void App::open_cloud() {
     View v{Screen::Cloud};
     push(v);
-    oneretro_->refresh();
+    oneretro_->pause();
 }
 
 std::string App::cloud_status() {
@@ -48,7 +48,9 @@ std::string App::cloud_status() {
     switch (in.state) {
         case OneRetro::State::Installing: return "Installing\xE2\x80\xA6";
         case OneRetro::State::Linked:
-            return in.busy.empty() ? (in.watching ? "On \xC2\xB7 synced " + ago(in.last_sync) : "Synced " + ago(in.last_sync))
+            return in.busy.empty() ? (in.watching || in.paused
+                                          ? (in.last_sync ? "On \xC2\xB7 synced " + ago(in.last_sync) : "On")
+                                          : "Synced " + ago(in.last_sync))
                                    : "Syncing\xE2\x80\xA6";
         case OneRetro::State::Linking:
         case OneRetro::State::NotLinked: return "Not linked yet";
@@ -61,6 +63,7 @@ void App::handle_cloud(Button b) {
     OneRetro::Info in = oneretro_->info();
     if (b == Button::B) {
         pop();
+        oneretro_->resume();
         return;
     }
     if (!in.busy.empty() && b != Button::Up && b != Button::Down &&
@@ -105,7 +108,7 @@ void App::handle_cloud(Button b) {
         case kRowActivity:
             if (b == Button::A) push(View{Screen::CloudLog});
             break;
-        case kRowBackground: oneretro_->set_background(!in.watching); break;
+        case kRowBackground: oneretro_->set_background(!(in.watching || in.paused)); break;
         case kRowScreens: cycle("screenshots"); break;
         case kRowStates: cycle("savestates"); break;
         case kRowSignOut:
@@ -241,7 +244,7 @@ void App::draw_cloud() {
         spin(126, 104, 8);
         g_->text(in.busy, Font::Heavy, 18, 142, 94, theme::text);
     } else {
-        g_->text(in.watching ? "Your saves are syncing" : "Background sync is off", Font::Heavy, 18, 116, 92, theme::text);
+        g_->text(in.watching || in.paused ? "Your saves are syncing" : "Background sync is off", Font::Heavy, 18, 116, 92, theme::text);
     }
     std::string line = plural(in.saves, "save", "saves") + " backed up  \xC2\xB7  last sync " + ago(in.last_sync);
     g_->text(line, Font::Body, 14, 116, 122, theme::text_dim);
@@ -255,7 +258,7 @@ void App::draw_cloud() {
         {"Sync now", "", "Send what changed here, and bring back what changed on your other devices."},
         {"Recent activity", oneretro_->activity().empty() ? "" : plural(int(oneretro_->activity().size()), "item", "items"),
          "Saves, save states and screenshots that went up or came down."},
-        {"Background sync", in.watching ? "On" : "Off",
+        {"Background sync", in.watching || in.paused ? "On" : "Off",
          "Keep syncing while you play, and start again whenever the MiSTer is switched on."},
         {"Screenshots", choice_label(find_setting(in, "screenshots")),
          "Send screenshots along with your saves. \"Same as website\" follows your 1Retro settings."},

@@ -31,6 +31,7 @@ public:
         int saves = 0;              // saves it tracks
         bool watching = false;      // the background watcher is running
         bool at_boot = false;       // and starts when the MiSTer does
+        bool paused = false;        // stopped while the 1Retro screen is open; starts again on leaving
         std::vector<Setting> settings;
         std::string version;
         // Linking
@@ -60,6 +61,11 @@ public:
 
     // All of these return at once; the work runs on a thread of its own.
     void refresh();
+    // The background watcher holds 1Retro's state, so nothing else can ask
+    // about it while it runs. Like 1Retro's own menu, Spark pauses it while
+    // its 1Retro screen is open and starts it again on the way out.
+    void pause();
+    void resume();
     void install();
     void start_link();         // a new code
     void sync_now();
@@ -86,7 +92,9 @@ private:
     std::string bin() const;
 
     std::string root_, spark_dir_;
-    std::string last_state_;  // the last state line written to the 1Retro log
+    std::string last_state_;
+    bool open_ = false;  // the 1Retro screen is open (worker thread only)
+    void start_watcher(const char* why);  // the last state line written to the 1Retro log
     std::vector<Activity> activity_;  // oldest first, at most kMaxActivity
     void record(const Activity& a);
     mutable std::mutex mu_;
