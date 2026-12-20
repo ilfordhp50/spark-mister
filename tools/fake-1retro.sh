@@ -37,6 +37,7 @@ case "$cmd" in
     logout) rm -f "$st/linked"; res '{}' ;;
     sync)
         [ -f "$st/linked" ] || err not_signed_in "Not logged in."
+        for i in 1 2 3; do echo "{\"event\":\"progress\",\"message\":\"Hashing local ROMs\",\"pos\":$i,\"len\":3}"; done
         echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"Uploaded\",\"save_path\":\"saves/SNES/Chrono Trigger (USA).sav\"}"
         echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"Uploaded\",\"save_path\":\"saves/GBA/Metroid Fusion (USA).sav\"}"
         echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"Downloaded\",\"save_path\":\"saves/PSX/Final Fantasy VII (USA).sav\"}"

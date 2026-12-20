@@ -8,6 +8,8 @@
 #include "updates.h"        // Updater::md5_file
 
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -31,7 +33,10 @@ const char* kDbUrl = "https://raw.githubusercontent.com/one-retro/1retro-mister/
 long now() { return long(std::time(nullptr)); }
 
 // Runs a program; its output goes to on_line a line at a time. Returns the exit code (-1 if it didn't start).
-int spawn_read(const std::vector<std::string>& args, const std::function<void(const std::string&)>& on_line) {
+// Runs a program and hands back its output line by line. With quiet_secs,
+// a program that says nothing for that long is stopped (returns -2).
+int spawn_read(const std::vector<std::string>& args, const std::function<void(const std::string&)>& on_line,
+               int quiet_secs = 0) {
     int fds[2];
     if (pipe(fds) != 0) return -1;
     posix_spawn_file_actions_t fa;
@@ -57,11 +62,29 @@ int spawn_read(const std::vector<std::string>& args, const std::function<void(co
     std::string buf;
     char tmp[4096];
     ssize_t n;
-    while ((n = read(fds[0], tmp, sizeof tmp)) != 0) {
+    bool stalled = false;
+    time_t heard = time(nullptr);
+    for (;;) {
+        if (quiet_secs > 0) {
+            pollfd p{fds[0], POLLIN, 0};
+            int pr = poll(&p, 1, 1000);
+            if (pr == 0) {
+                if (time(nullptr) - heard >= quiet_secs) {
+                    stalled = true;
+                    kill(pid, SIGTERM);
+                    break;
+                }
+                continue;
+            }
+            if (pr < 0 && errno == EINTR) continue;
+        }
+        n = read(fds[0], tmp, sizeof tmp);
+        if (n == 0) break;
         if (n < 0) {
             if (errno == EINTR) continue;
             break;
         }
+        heard = time(nullptr);
         buf.append(tmp, size_t(n));
         size_t nl;
         while ((nl = buf.find('\n')) != std::string::npos) {
@@ -74,6 +97,7 @@ int spawn_read(const std::vector<std::string>& args, const std::function<void(co
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
+    if (stalled) return -2;
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
@@ -166,7 +190,7 @@ void OneRetro::worker() {
     }
 }
 
-OneRetro::Result OneRetro::run(const std::vector<std::string>& args, const Line& on_line) {
+OneRetro::Result OneRetro::run(const std::vector<std::string>& args, const Line& on_line, int quiet_secs) {
     std::vector<std::string> a = {bin(), "--json", "--state-dir", root_ + "/1retro"};
     a.insert(a.end(), args.begin(), args.end());
     Result r;
@@ -174,9 +198,14 @@ OneRetro::Result OneRetro::run(const std::vector<std::string>& args, const Line&
     int rc = spawn_read(a, [&](const std::string& line) {
         if (line.find("\"result\"") != std::string::npos) last = line;
         if (on_line) on_line(line);
-    });
+    }, quiet_secs);
     std::string cmd;
     for (auto& s : args) cmd += " " + s;
+    if (rc == -2) {
+        r.message = "1Retro's tool stopped answering, so Spark stopped it. Try Sync now again.";
+        std::fprintf(stderr, "spark: 1retro:%s: no output for %d s, stopped it\n", cmd.c_str(), quiet_secs);
+        return r;
+    }
     if (rc < 0) {
         r.message = "1Retro's tool didn't start";
         std::fprintf(stderr, "spark: 1retro:%s: didn't start\n", cmd.c_str());
@@ -434,6 +463,8 @@ void OneRetro::do_sync() {
     if (was) run({"daemon", "stop"});
     int up = 0, down = 0, lines = 0;
     std::string events;  // the kinds of progress line 1Retro sends, for the log
+    std::string last_what;
+    int logged = 0;
     Result r = run({"sync", "--root", root_}, [&](const std::string& line) {
         ++lines;
         Json lj;
@@ -441,6 +472,29 @@ void OneRetro::do_sync() {
         std::string ev = lj["event"].text();
         if (!ev.empty() && ev != "result" && events.find(" " + ev + " ") == std::string::npos && events.size() < 200)
             events += " " + ev + " ";
+        // What 1Retro says it's doing, such as "Hashing local ROMs", with a
+        // count when it gives one. The first sync reads every game file.
+        if (ev != "result") {
+            std::string what;
+            for (const char* k : {"message", "phase", "step", "label", "title", "text"})
+                if (what.empty() && lj[k].type == Json::String) what = lj[k].text();
+            std::string pos, len;
+            for (const char* k : {"pos", "done", "current", "count"})
+                if (pos.empty()) pos = lj[k].text();
+            for (const char* k : {"len", "total", "of"})
+                if (len.empty()) len = lj[k].text();
+            if (what.size() > 60) what = what.substr(0, 57) + "...";
+            if (!what.empty() && what != last_what && logged < 40) {
+                std::fprintf(stderr, "spark: 1retro: sync: %s\n", what.c_str());
+                ++logged;
+            }
+            if (!what.empty()) last_what = what;
+            if (!last_what.empty() && !(up || down)) {
+                std::string b = "Syncing\xE2\x80\xA6 " + last_what;
+                if (!pos.empty() && !len.empty() && len != "0") b += " (" + pos + " of " + len + ")";
+                set([&](Info& i) { i.busy = b; });
+            }
+        }
         bool u = line.find("\"Uploaded\"") != std::string::npos || line.find("\"uploaded\"") != std::string::npos;
         bool dn = line.find("\"Downloaded\"") != std::string::npos || line.find("\"downloaded\"") != std::string::npos;
         if (!u && !dn) return;
@@ -451,7 +505,7 @@ void OneRetro::do_sync() {
             i.downloaded = down;
             i.busy = "Syncing\xE2\x80\xA6 " + std::to_string(up) + " up, " + std::to_string(down) + " down";
         });
-    });
+    }, 15 * 60);  // the first sync can take hours, but never 15 minutes of silence
     if (was) run({"daemon", "start", "--root", root_});
     std::fprintf(stderr, "spark: 1retro: sync %s: %d up, %d down (%d lines;%s)\n", r.ok ? "done" : "failed", up, down, lines,
                  events.empty() ? " no progress lines" : events.c_str());

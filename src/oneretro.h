@@ -65,7 +65,7 @@ public:
 private:
     struct Result { bool ok = false; std::string json; std::string code, message; };
     using Line = std::function<void(const std::string& json)>;
-    Result run(const std::vector<std::string>& args, const Line& on_line = nullptr);
+    Result run(const std::vector<std::string>& args, const Line& on_line = nullptr, int quiet_secs = 0);
     void post(std::function<void()> job);
     void worker();
     void do_refresh();

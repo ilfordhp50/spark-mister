@@ -38,6 +38,8 @@ grep -rq "SECRET-TOKEN" "$T/run.log" "$T"/*.bmp 2>/dev/null && fail "the secret 
 grep -q "spark: 1retro: linked" "$T/run.log" || fail "never linked"
 C="$T/sd/1retro/calls.log"
 grep -q "^sync " "$C" || fail "no sync after linking"
+grep -q "spark: 1retro: sync: Hashing local ROMs" "$T/run.log" || fail "1Retro's progress wasn't logged"
+grep -q "spark: 1retro: sync done: 2 up, 1 down" "$T/run.log" || fail "the sync result wasn't logged"
 grep -q "^settings set watch_at_boot true" "$C" || fail "background sync wasn't turned on at boot after linking"
 grep -q "^daemon start" "$C" || fail "the watcher wasn't started"
 grep -q "^daemon stop" "$C" || fail "background sync wasn't turned off"
