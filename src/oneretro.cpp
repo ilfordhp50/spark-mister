@@ -1,0 +1,454 @@
+// Spark - a games-first front end for MiSTer FPGA
+// Copyright (C) 2026 ilfordhp50
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "oneretro.h"
+
+#include "net.h"
+#include "screenscraper.h"  // Json
+#include "updates.h"        // Updater::md5_file
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <fstream>
+#include <sstream>
+
+extern char** environ;
+
+namespace spark {
+
+namespace {
+
+const char* kDbUrl = "https://raw.githubusercontent.com/one-retro/1retro-mister/db/db.json.zip";
+
+long now() { return long(std::time(nullptr)); }
+
+// Runs a program; its output goes to on_line a line at a time. Returns the exit code (-1 if it didn't start).
+int spawn_read(const std::vector<std::string>& args, const std::function<void(const std::string&)>& on_line) {
+    int fds[2];
+    if (pipe(fds) != 0) return -1;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid = -1;
+    int sp;
+    {
+        std::lock_guard<std::mutex> env(env_lock());
+        sp = posix_spawnp(&pid, argv[0], &fa, nullptr, argv.data(), environ);
+    }
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (sp != 0) {
+        close(fds[0]);
+        return -1;
+    }
+    std::string buf;
+    char tmp[4096];
+    ssize_t n;
+    while ((n = read(fds[0], tmp, sizeof tmp)) != 0) {
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        buf.append(tmp, size_t(n));
+        size_t nl;
+        while ((nl = buf.find('\n')) != std::string::npos) {
+            if (on_line) on_line(buf.substr(0, nl));
+            buf.erase(0, nl + 1);
+        }
+    }
+    if (!buf.empty() && on_line) on_line(buf);
+    close(fds[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+int curl_get(const std::string& url, const std::string& dest) {
+    std::vector<std::string> args = {"curl", "-sfL", "--connect-timeout", "10", "--max-time", "300", "-o", dest};
+    add_tls_args(args, false);
+    args.push_back(url);
+    return spawn_read(args, nullptr);
+}
+
+// The first string under j that looks like a web address.
+std::string find_url(const Json& j) {
+    if (j.type == Json::String && (j.str.rfind("https://", 0) == 0 || j.str.rfind("http://", 0) == 0)) return j.str;
+    for (const auto& f : j.fields)
+        if (f.first != "api_url") {
+            std::string u = find_url(f.second);
+            if (!u.empty()) return u;
+        }
+    for (const auto& i : j.items) {
+        std::string u = find_url(i);
+        if (!u.empty()) return u;
+    }
+    return "";
+}
+
+bool truthy(const Json& j) { return j.type == Json::Bool && j.str == "true"; }
+
+std::string account_name(const Json& a) {
+    if (a.type == Json::String) return a.str;
+    for (const char* k : {"username", "name", "display_name", "email", "id"})
+        if (!a[k].text().empty()) return a[k].text();
+    return a.type == Json::Object ? "your account" : "";
+}
+
+}  // namespace
+
+OneRetro::OneRetro(std::string root, std::string spark_dir) : root_(std::move(root)), spark_dir_(std::move(spark_dir)) {
+    thread_ = std::thread([this] { worker(); });
+}
+
+OneRetro::~OneRetro() {
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        stop_ = true;
+        jobs_.clear();
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+std::string OneRetro::bin() const {
+    const char* e = std::getenv("SPARK_1RETRO_BIN");
+    return e && *e ? e : root_ + "/Scripts/1retro-mister";
+}
+
+bool OneRetro::installed() const { return access(bin().c_str(), X_OK) == 0; }
+
+OneRetro::Info OneRetro::info() const {
+    std::lock_guard<std::mutex> l(mu_);
+    return info_;
+}
+
+void OneRetro::set(const std::function<void(Info&)>& f) {
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        f(info_);
+    }
+    ++rev_;
+}
+
+void OneRetro::post(std::function<void()> job) {
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        jobs_.push_back(std::move(job));
+    }
+    cv_.notify_all();
+}
+
+void OneRetro::worker() {
+    for (;;) {
+        std::function<void()> job;
+        {
+            std::unique_lock<std::mutex> l(mu_);
+            cv_.wait(l, [&] { return stop_ || !jobs_.empty(); });
+            if (stop_) return;
+            job = std::move(jobs_.front());
+            jobs_.pop_front();
+        }
+        job();
+    }
+}
+
+OneRetro::Result OneRetro::run(const std::vector<std::string>& args, const Line& on_line) {
+    std::vector<std::string> a = {bin(), "--json", "--state-dir", root_ + "/1retro"};
+    a.insert(a.end(), args.begin(), args.end());
+    Result r;
+    std::string last;
+    int rc = spawn_read(a, [&](const std::string& line) {
+        if (line.find("\"result\"") != std::string::npos) last = line;
+        if (on_line) on_line(line);
+    });
+    std::string cmd;
+    for (auto& s : args) cmd += " " + s;
+    if (rc < 0) {
+        r.message = "1Retro's tool didn't start";
+        std::fprintf(stderr, "spark: 1retro:%s: didn't start\n", cmd.c_str());
+        return r;
+    }
+    r.json = last;
+    Json j;
+    if (last.empty() || !Json::parse(last, j)) {
+        r.message = "1Retro's tool gave no answer";
+        std::fprintf(stderr, "spark: 1retro:%s: no answer (exit %d)\n", cmd.c_str(), rc);
+        return r;
+    }
+    r.ok = truthy(j["ok"]);
+    r.code = j["error"]["code"].text();
+    r.message = j["error"]["message"].text();
+    if (!r.ok) std::fprintf(stderr, "spark: 1retro:%s: %s %s\n", cmd.c_str(), r.code.c_str(), r.message.c_str());
+    return r;
+}
+
+void OneRetro::refresh() { post([this] { do_refresh(); }); }
+void OneRetro::install() {
+    set([](Info& i) { i.state = State::Installing; i.busy = "Installing 1Retro\xE2\x80\xA6"; i.problem.clear(); });
+    post([this] { do_install(); });
+}
+void OneRetro::start_link() {
+    set([](Info& i) { i.busy = "Getting a code\xE2\x80\xA6"; i.problem.clear(); });
+    post([this] { do_link(); });
+}
+void OneRetro::sync_now() {
+    set([](Info& i) { i.busy = "Syncing\xE2\x80\xA6"; i.problem.clear(); i.uploaded = i.downloaded = 0; });
+    post([this] { do_sync(); });
+}
+
+void OneRetro::set_background(bool on) {
+    set([&](Info& i) { i.busy = on ? "Turning on background sync\xE2\x80\xA6" : "Turning off background sync\xE2\x80\xA6"; });
+    post([this, on] {
+        Result r = run({"settings", "set", "watch_at_boot", on ? "true" : "false", "--root", root_});
+        Result d = on ? run({"daemon", "start", "--root", root_}) : run({"daemon", "stop"});
+        set([&](Info& i) {
+            i.busy.clear();
+            if (!r.ok || !d.ok) i.problem = !r.ok ? r.message : d.message;
+        });
+        do_refresh();
+    });
+}
+
+void OneRetro::set_setting(const std::string& key, const std::string& value) {
+    set([&](Info& i) {
+        for (auto& s : i.settings)
+            if (s.key == key) s.value = value;
+    });
+    post([this, key, value] {
+        bool was = info().watching;
+        if (was) run({"daemon", "stop"});
+        Result r = run({"settings", "set", key, value, "--root", root_});
+        if (was) run({"daemon", "start", "--root", root_});
+        if (!r.ok) set([&](Info& i) { i.problem = r.message; });
+        do_refresh();
+    });
+}
+
+void OneRetro::sign_out() {
+    set([](Info& i) { i.busy = "Signing out\xE2\x80\xA6"; });
+    post([this] {
+        run({"daemon", "stop"});
+        run({"settings", "set", "watch_at_boot", "false", "--root", root_});
+        Result r = run({"logout"});
+        set([&](Info& i) {
+            i.busy.clear();
+            if (!r.ok) i.problem = r.message;
+        });
+        do_refresh();
+    });
+}
+
+void OneRetro::tick() {
+    long t = now();
+    bool go = false;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (info_.state == State::Linking && !info_.code.empty() && !polling_ && jobs_.empty() && t >= next_poll_ &&
+            (info_.code_expires == 0 || t < info_.code_expires)) {
+            polling_ = true;
+            next_poll_ = t + poll_every_;
+            go = true;
+        }
+    }
+    if (go) post([this] { do_poll(); });
+}
+
+void OneRetro::do_refresh() {
+    if (!installed()) {
+        set([](Info& i) { if (i.state != State::Installing) i.state = State::NotInstalled; });
+        return;
+    }
+    Json st, dm, sl;
+    Result rd = run({"daemon", "status", "--root", root_});
+    if (rd.ok) Json::parse(rd.json, dm);
+    Result rs = run({"status"});
+    if (rs.ok) Json::parse(rs.json, st);
+    Result rl = run({"settings", "list", "--root", root_});
+    if (rl.ok) Json::parse(rl.json, sl);
+    set([&](Info& i) {
+        if (rd.ok) {
+            i.watching = truthy(dm["data"]["running"]);
+            i.at_boot = truthy(dm["data"]["at_boot"]);
+        }
+        if (rs.ok) {
+            const Json& d = st["data"];
+            bool in = truthy(d["signed_in"]);
+            if (in) i.state = State::Linked;
+            else if (i.state != State::Linking) i.state = State::NotLinked;
+            i.account = in ? account_name(d["account"]) : "";
+            i.last_sync = std::atol(d["last_sync_at"].text().c_str());
+            i.saves = std::atoi(d["saves_tracked"].text().c_str());
+            i.version = d["version"].text();
+        } else if (i.state == State::Unknown || i.state == State::NotInstalled || i.state == State::Installing) {
+            i.state = State::Problem;
+            i.problem = rs.message;
+        }
+        if (rl.ok) {
+            i.settings.clear();
+            for (const Json& s : sl["data"]["settings"].items) {
+                Setting x;
+                x.key = s["key"].text();
+                x.label = s["label"].text();
+                x.type = s["type"].text();
+                x.value = s["value"].text();
+                for (const Json& c : s["choices"].items) x.choices.push_back({c["value"].text(), c["label"].text()});
+                i.settings.push_back(x);
+            }
+        }
+    });
+}
+
+void OneRetro::do_install() {
+    const char* e = std::getenv("SPARK_1RETRO_DB");
+    std::string db_url = e && *e ? e : kDbUrl;
+    std::string zip = spark_dir_ + "/1retro-db.zip";
+    int rc = curl_get(db_url, zip);
+    std::string body;
+    if (rc == 0) spawn_read({"unzip", "-p", zip}, [&](const std::string& l) { body += l + "\n"; });
+    std::remove(zip.c_str());
+    Json db;
+    auto fail = [&](const std::string& why) {
+        std::fprintf(stderr, "spark: 1retro: install failed: %s\n", why.c_str());
+        set([&](Info& i) { i.state = State::NotInstalled; i.busy.clear(); i.problem = why; });
+    };
+    if (rc != 0) return fail("Couldn't reach GitHub to download 1Retro (curl " + std::to_string(rc) + ").");
+    if (!Json::parse(body, db) || db["files"].fields.empty()) return fail("1Retro's download list didn't make sense.");
+    std::vector<std::pair<std::string, std::string>> ready;
+    for (const auto& f : db["files"].fields) {
+        const std::string& rel = f.first;
+        if (rel != "Scripts/1retro-mister" && rel != "Scripts/1retro.sh") continue;  // only what we know
+        std::string dest = root_ + "/" + rel, part = dest + ".new";
+        mkdir((root_ + "/Scripts").c_str(), 0755);
+        if (curl_get(f.second["url"].text(), part) != 0 || Updater::md5_file(part) != f.second["hash"].text()) {
+            std::remove(part.c_str());
+            for (auto& r : ready) std::remove(r.first.c_str());
+            return fail("A 1Retro file didn't download properly. Try again.");
+        }
+        chmod(part.c_str(), 0755);
+        ready.emplace_back(part, dest);
+    }
+    if (ready.empty()) return fail("1Retro's download list had nothing for the MiSTer.");
+    for (auto& r : ready) std::rename(r.first.c_str(), r.second.c_str());
+    // So update_all keeps 1Retro up to date from now on, the way 1Retro's own instructions set it up.
+    std::string ini = root_ + "/downloader_1retro.ini";
+    if (access(ini.c_str(), F_OK) != 0) {
+        std::string base = db_url.substr(0, db_url.rfind('/') + 1);
+        if (curl_get(base + "downloader_1retro.ini", ini + ".new") == 0) std::rename((ini + ".new").c_str(), ini.c_str());
+        else std::remove((ini + ".new").c_str());
+    }
+    sync();
+    std::fprintf(stderr, "spark: 1retro: installed\n");
+    set([](Info& i) { i.state = State::NotLinked; i.busy.clear(); });
+    do_refresh();
+    if (info().state == State::NotLinked) do_link();
+}
+
+void OneRetro::do_link() {
+    Result r = run({"login", "--start"});
+    Json j;
+    Json::parse(r.json, j);
+    const Json& d = j["data"];
+    if (!r.ok) {
+        set([&](Info& i) { i.busy.clear(); i.problem = r.message.empty() ? "Couldn't get a code." : r.message; });
+        return;
+    }
+    if (truthy(d["signed_in"]) || truthy(d["linked"])) {  // already linked
+        set([](Info& i) { i.busy.clear(); });
+        return do_refresh();
+    }
+    // The big letters are only the short code you type. The device ID
+    // (device_code, 8 characters) belongs in the link, never on screen.
+    std::string code;
+    for (const char* k : {"user_code", "code"})
+        if (code.empty()) code = d[k].text();
+    std::string device = d["device_code"].text();
+    if (!device.empty() && code == device) code.clear();
+    long expires = std::atol(d["expires_at"].text().c_str());
+    if (!expires && !d["expires_in_seconds"].text().empty()) expires = now() + std::atol(d["expires_in_seconds"].text().c_str());
+    if (!expires) expires = now() + 15 * 60;
+    int every = std::atoi(d["poll_interval_seconds"].text().c_str());
+    std::string url = find_url(d);
+    std::fprintf(stderr, "spark: 1retro: link code %s at %s (device %s)\n", code.c_str(), url.c_str(),
+                 device.empty() ? "-" : device.c_str());
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        poll_every_ = every > 0 ? std::max(2, every) : 4;
+        next_poll_ = now() + poll_every_;
+        info_.state = State::Linking;
+        info_.code = code;
+        info_.link_url = url;
+        info_.code_expires = expires;
+        info_.busy.clear();
+        info_.problem = code.empty() ? "1Retro didn't give a code." : "";
+    }
+    ++rev_;
+}
+
+void OneRetro::do_poll() {
+    Result r = run({"login", "--poll"});
+    Json j;
+    Json::parse(r.json, j);
+    const Json& d = j["data"];
+    bool linked = r.ok && (truthy(d["linked"]) || truthy(d["signed_in"]) || d["phase"].text() == "linked" ||
+                           (d["account"].type != Json::Null && !account_name(d["account"]).empty()));
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        polling_ = false;
+    }
+    if (linked) {
+        std::fprintf(stderr, "spark: 1retro: linked\n");
+        set([](Info& i) { i.state = State::Linked; i.code.clear(); i.link_url.clear(); });
+        do_refresh();
+        // Sync right away, then keep syncing in the background (and from every boot).
+        set([](Info& i) { i.busy = "Syncing\xE2\x80\xA6"; i.uploaded = i.downloaded = 0; });
+        do_sync();
+        run({"settings", "set", "watch_at_boot", "true", "--root", root_});
+        run({"daemon", "start", "--root", root_});
+        do_refresh();
+    } else if (!r.ok && (r.code == "expired" || r.code == "code_expired")) {
+        set([](Info& i) { i.code_expires = now(); });
+    }
+}
+
+void OneRetro::do_sync() {
+    bool was = info().watching;
+    if (was) run({"daemon", "stop"});
+    int up = 0, down = 0;
+    Result r = run({"sync", "--root", root_}, [&](const std::string& line) {
+        bool u = line.find("\"Uploaded\"") != std::string::npos || line.find("\"uploaded\"") != std::string::npos;
+        bool dn = line.find("\"Downloaded\"") != std::string::npos || line.find("\"downloaded\"") != std::string::npos;
+        if (!u && !dn) return;
+        up += u;
+        down += dn;
+        set([&](Info& i) {
+            i.uploaded = up;
+            i.downloaded = down;
+            i.busy = "Syncing\xE2\x80\xA6 " + std::to_string(up) + " up, " + std::to_string(down) + " down";
+        });
+    });
+    if (was) run({"daemon", "start", "--root", root_});
+    set([&](Info& i) {
+        i.busy.clear();
+        i.last_result = now();
+        if (!r.ok) i.problem = r.message.empty() ? "The sync didn't finish." : r.message;
+        else if (!up && !down) i.last_summary = "Everything was already in sync";
+        else i.last_summary = std::to_string(up) + (up == 1 ? " save" : " saves") + " up, " + std::to_string(down) + " down";
+    });
+    do_refresh();
+}
+
+}  // namespace spark

@@ -38,10 +38,7 @@ void App::handle_apps(Button b) {
         case Button::A:
             if (v.sel == kAppRadio) open_radio();
             else if (v.sel == kAppCores) open_core_browse();
-            else
-                show_message("1Retro isn't set up yet",
-                             "Cloud saves with 1Retro are on the way. Once it's ready, your saves will sync "
-                             "here without any extra steps.");
+            else open_cloud();
             return;
         default: return;
     }
@@ -64,7 +61,7 @@ void App::draw_apps() {
         {"Cores", "Start a computer or console with nothing loaded, then use its own menu.",
          ncores ? plural(ncores, "core", "cores") : "None found", true},
         {"Radio", "Internet radio while you browse your games.", rstatus, true},
-        {"1Retro", "Your saves, backed up and synced across your devices.", "Coming soon", false},
+        {"1Retro", "Your saves, backed up and synced across your devices.", cloud_status(), true},
     };
     const int x = 24, w = 592, h = 92, gap = 12, top = 74;
     for (int i = 0; i < kAppCount; ++i) {

@@ -81,6 +81,7 @@ set(SPARK_SOURCES
   src/app.cpp
   src/screens/activity.cpp
   src/screens/apps.cpp
+  src/screens/cloud.cpp
   src/screens/controllers.cpp
   src/screens/details.cpp
   src/screens/home.cpp
@@ -105,6 +106,8 @@ set(SPARK_SOURCES
   ${EMBED_LINES_CPP}
   src/pictures.cpp
   src/saves.cpp
+  src/oneretro.cpp
+  third_party/qrcodegen/qrcodegen.cpp
   ${EMBED_WEB_CPP})
 
 # ---------------------------------------------------------------------------

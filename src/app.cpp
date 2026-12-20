@@ -60,6 +60,8 @@ int App::run() {
     wiki_ = std::make_unique<Wiki>(p_.spark_dir());
     tgdb_ = std::make_unique<TheGamesDB>(p_.spark_dir());
     radio_ = std::make_unique<Radio>(p_.spark_dir());
+    oneretro_ = std::make_unique<OneRetro>(p_.root, p_.spark_dir());
+    if (oneretro_->installed()) oneretro_->refresh();
     radio_->set_volume(settings_.radio_volume);
     if (const char* sa = std::getenv("SPARK_SAVER_AFTER")) saver_after_ = std::chrono::seconds(std::atoi(sa));
     if (const char* se = std::getenv("SPARK_STATUS_EVERY")) status_every_ = std::chrono::seconds(std::max(1, std::atoi(se)));
@@ -378,6 +380,16 @@ void App::leave_to_mister() {
 // ---------------------------------------------------------------------------
 
 void App::tick() {
+    // 1Retro: poll a link code, and redraw when something changed (or each second for the countdown).
+    oneretro_->tick();
+    if (oneretro_->revision() != oneretro_rev_) {
+        oneretro_rev_ = oneretro_->revision();
+        dirty_ = true;
+    }
+    if (top().screen == Screen::Cloud && long(std::time(nullptr)) != cloud_second_) {
+        cloud_second_ = long(std::time(nullptr));
+        dirty_ = true;
+    }
     // Box art finder: a picture was picked, so back to the list, which shows it.
     if (top().screen == Screen::ArtFinder) {
         BoxArt::Finder f = art_->finder();
@@ -587,6 +599,9 @@ void App::handle(Button b) {
         case Screen::Apps:
             handle_apps(b);
             break;
+        case Screen::Cloud:
+            handle_cloud(b);
+            break;
         case Screen::HideSystems:
             handle_hide_systems(b);
             break;
@@ -710,6 +725,7 @@ void App::draw() {
         case Screen::Settings: draw_settings(); break;
         case Screen::Activity: draw_activity(); break;
         case Screen::Radio: draw_radio(); break;
+        case Screen::Cloud: draw_cloud(); break;
         case Screen::Apps: draw_apps(); break;
         case Screen::HideSystems: draw_hide_systems(); break;
         case Screen::Cores: draw_cores(); break;
@@ -887,6 +903,7 @@ static const char* screen_name(Screen s) {
         case Screen::Cores: return "cores";
         case Screen::CoreBrowse: return "core-browse";
         case Screen::DiscPick: return "disc-pick";
+        case Screen::Cloud: return "1retro";
     }
     return "?";
 }

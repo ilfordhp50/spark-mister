@@ -131,6 +131,8 @@ jobs:
         run: tools/test-artrounds.sh build/desktop/spark
       - name: Saves and jumping back in
         run: tools/test-saves.sh build/desktop/spark
+      - name: 1Retro cloud saves test
+        run: tools/test-1retro.sh build/desktop/spark
       - name: Upload page
         run: tools/test-web.sh build/desktop/spark
       - name: Play history

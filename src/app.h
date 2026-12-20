@@ -12,6 +12,7 @@
 #include "boxart.h"
 #include "metadata.h"
 #include "tgdb.h"
+#include "oneretro.h"
 #include "radio.h"
 #include "wiki.h"
 #include "consoles.h"
@@ -58,6 +59,7 @@ enum class Screen {
     DiscPick,     // "Which disc?" for a game on more than one disc (View::system = the game)
     Cores,        // Settings > Library > Cores: which core each system uses
     CoreBrowse,   // Apps > Cores: start a core with nothing loaded
+    Cloud,        // Apps > 1Retro: cloud saves
 };
 
 // A row in Settings.
@@ -197,6 +199,11 @@ private:
     SDL_Texture* xmas_holly_ = nullptr;
     void draw_cloud_icon(int cx, int cy, int size, Color c);
     void open_radio();
+    void open_cloud();
+    void handle_cloud(Button b);
+    void draw_cloud();
+    void draw_qr(const std::string& text, int x, int y, int size);
+    std::string cloud_status();
     void draw_apps();
     void handle_apps(Button b);
     void open_hide_systems();
@@ -256,6 +263,9 @@ private:
     std::unique_ptr<Wiki> wiki_;
     std::unique_ptr<TheGamesDB> tgdb_;
     std::unique_ptr<Radio> radio_;
+    std::unique_ptr<OneRetro> oneretro_;
+    int oneretro_rev_ = -1;
+    long cloud_second_ = 0;
     std::string radio_resume_;  // the station a game stopped, to start again after
     bool radio_status_ = false;  // the bottom-right status is the radio's
     Clock::time_point next_radio_frame_{};
