@@ -60,6 +60,7 @@ enum class Screen {
     Cores,        // Settings > Library > Cores: which core each system uses
     CoreBrowse,   // Apps > Cores: start a core with nothing loaded
     Cloud,        // Apps > 1Retro: cloud saves
+    CloudLog,     // Apps > 1Retro > Recent activity
 };
 
 // A row in Settings.
@@ -202,6 +203,8 @@ private:
     void open_cloud();
     void handle_cloud(Button b);
     void draw_cloud();
+    void handle_cloud_log(Button b);
+    void draw_cloud_log();
     void draw_qr(const std::string& text, int x, int y, int size);
     std::string cloud_status();
     void draw_apps();

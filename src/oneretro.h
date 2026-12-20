@@ -43,6 +43,15 @@ public:
         std::string last_summary;   // "3 saves up, 1 down"
     };
 
+    // One thing a sync moved, for Apps > 1Retro > Recent activity.
+    struct Activity {
+        long time = 0;      // unix time
+        std::string kind;   // 1Retro's name: Uploaded, Downloaded, SaveStateUploaded, ...
+        std::string path;   // saves/SNES/Chrono Trigger (USA).sav
+        std::string name;   // the game's name, when 1Retro gives one
+    };
+    std::vector<Activity> activity() const;  // newest first
+
     OneRetro(std::string root, std::string spark_dir);
     ~OneRetro();
 
@@ -77,6 +86,9 @@ private:
     std::string bin() const;
 
     std::string root_, spark_dir_;
+    std::string last_state_;  // the last state line written to the 1Retro log
+    std::vector<Activity> activity_;  // oldest first, at most kMaxActivity
+    void record(const Activity& a);
     mutable std::mutex mu_;
     Info info_;
     std::atomic<int> rev_{0};

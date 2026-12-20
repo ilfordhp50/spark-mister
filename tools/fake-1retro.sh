@@ -41,6 +41,7 @@ case "$cmd" in
         echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"Uploaded\",\"save_path\":\"saves/SNES/Chrono Trigger (USA).sav\"}"
         echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"Uploaded\",\"save_path\":\"saves/GBA/Metroid Fusion (USA).sav\"}"
         echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"Downloaded\",\"save_path\":\"saves/PSX/Final Fantasy VII (USA).sav\"}"
+        echo "{\"event\":\"activity\",\"time\":$now,\"kind\":\"SaveStateDownloaded\",\"save_path\":\"savestates/SNES/Super Metroid (USA)_1.ss\"}"
         echo $now > "$st/last_sync"; echo 23 > "$st/saves"
         res '{}' ;;
     daemon)

@@ -528,6 +528,7 @@
         <a class="btn" id="log-dl" href="#">Download log</a>
         <a class="btn ghost-a" id="log-dl-old" href="#">Download the run before</a>
         <a class="btn ghost-a" id="log-dl-launch" href="#">Download the game-start log</a>
+        <a class="btn ghost-a" id="log-dl-1retro" href="#">Download the 1Retro log</a>
       </div>
       <pre class="log" id="log"></pre>
     </section>
@@ -1664,6 +1665,7 @@ async function loadLog() {
   $("log-dl").href = "/api/log/download?pin=" + encodeURIComponent(pin);
   $("log-dl-old").href = "/api/log/download?which=old&pin=" + encodeURIComponent(pin);
   $("log-dl-launch").href = "/api/log/download?which=launch&pin=" + encodeURIComponent(pin);
+  $("log-dl-1retro").href = "/api/log/download?which=1retro&pin=" + encodeURIComponent(pin);
   try {
     const j = await api("/api/log");
     const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40;

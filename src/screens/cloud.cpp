@@ -11,7 +11,7 @@ namespace spark {
 
 namespace {
 // Rows on the signed-in screen.
-enum CloudRow { kRowSync, kRowBackground, kRowScreens, kRowStates, kRowSignOut, kRowCount };
+enum CloudRow { kRowSync, kRowActivity, kRowBackground, kRowScreens, kRowStates, kRowSignOut, kRowCount };
 
 std::string ago(long t) {
     if (t <= 0) return "never";
@@ -31,7 +31,7 @@ const OneRetro::Setting* find_setting(const OneRetro::Info& in, const char* key)
 std::string choice_label(const OneRetro::Setting* s) {
     if (!s) return "";
     for (const auto& c : s->choices)
-        if (c.value == s->value) return c.value == "default" ? "Like your account" : c.label;
+        if (c.value == s->value) return c.value == "default" ? "Same as website" : c.label;
     return s->value;
 }
 }  // namespace
@@ -63,7 +63,9 @@ void App::handle_cloud(Button b) {
         pop();
         return;
     }
-    if (!in.busy.empty() && b != Button::Up && b != Button::Down) return;  // let it finish
+    if (!in.busy.empty() && b != Button::Up && b != Button::Down &&
+        !(b == Button::A && v.sel == kRowActivity && in.state == OneRetro::State::Linked))
+        return;  // let it finish
     bool installed = oneretro_->installed();
     if (!installed || in.state == OneRetro::State::NotInstalled) {
         if (b == Button::A) oneretro_->install();
@@ -99,6 +101,9 @@ void App::handle_cloud(Button b) {
     switch (v.sel) {
         case kRowSync:
             if (b == Button::A) oneretro_->sync_now();
+            break;
+        case kRowActivity:
+            if (b == Button::A) push(View{Screen::CloudLog});
             break;
         case kRowBackground: oneretro_->set_background(!in.watching); break;
         case kRowScreens: cycle("screenshots"); break;
@@ -248,31 +253,125 @@ void App::draw_cloud() {
     struct Row { std::string label, value, about; };
     Row rows[kRowCount] = {
         {"Sync now", "", "Send what changed here, and bring back what changed on your other devices."},
+        {"Recent activity", oneretro_->activity().empty() ? "" : plural(int(oneretro_->activity().size()), "item", "items"),
+         "Saves, save states and screenshots that went up or came down."},
         {"Background sync", in.watching ? "On" : "Off",
          "Keep syncing while you play, and start again whenever the MiSTer is switched on."},
-        {"Screenshots", choice_label(find_setting(in, "screenshots")), "Send screenshots to 1Retro along with your saves."},
+        {"Screenshots", choice_label(find_setting(in, "screenshots")),
+         "Send screenshots along with your saves. \"Same as website\" follows your 1Retro settings."},
         {"Save states", choice_label(find_setting(in, "savestates")),
-         "Sync save states too, on plans that include them."},
+         "Sync save states too, on plans that include them. \"Same as website\" follows your 1Retro settings."},
         {"Sign out", "", v.confirm == 1 ? "Press A again to sign out. Your saves stay on this MiSTer."
                                      : "Stop syncing, and forget the account on this MiSTer."},
     };
-    const int top = 178, rh = 40, gap = 4;
+    const int top = 172, rh = 34, gap = 4;
     for (int i = 0; i < kRowCount; ++i) {
         bool sel = i == v.sel;
         int y = top + i * (rh + gap);
         g_->round_rect(24, y, 592, rh, 10, sel ? theme::panel_hi : theme::panel);
         if (sel) g_->round_frame(24, y, 592, rh, 10, 2, theme::accent);
         Color lc = i == kRowSignOut && sel && v.confirm == 1 ? theme::danger : theme::text;
-        g_->text(rows[i].label, Font::Semi, 16, 42, y + 10, lc);
+        g_->text(rows[i].label, Font::Semi, 16, 42, y + 7, lc);
         if (!rows[i].value.empty()) {
-            bool cyc = i != kRowSync && i != kRowSignOut;
+            bool cyc = i != kRowSync && i != kRowSignOut && i != kRowActivity;
             std::string val = cyc && sel ? "\xE2\x80\xB9  " + rows[i].value + "  \xE2\x80\xBA" : rows[i].value;
-            g_->text(val, Font::Semi, 15, 598, y + 11, sel ? theme::accent : theme::text_dim, Align::Right);
+            g_->text(val, Font::Semi, 15, 598, y + 8, sel ? theme::accent : theme::text_dim, Align::Right);
         }
     }
     g_->text_lines(rows[v.sel].about, Font::Body, 13, 28, top + kRowCount * (rh + gap) + 4, theme::text_faint, 584, 2,
                    g_->line_height(Font::Body, 13));
-    draw_help({{"A", v.sel == kRowSync ? "Sync" : v.sel == kRowSignOut ? "Sign out" : "Change"}, {"B", "Back"}});
+    draw_help({{"A", v.sel == kRowSync       ? "Sync"
+                     : v.sel == kRowSignOut  ? "Sign out"
+                     : v.sel == kRowActivity ? "Open"
+                                             : "Change"},
+               {"B", "Back"}});
+}
+
+namespace {
+// "saves/SNES/Chrono Trigger (USA).sav" -> "Chrono Trigger (USA)", "SNES"
+void split_path(const std::string& path, std::string& name, std::string& system) {
+    std::string p = path;
+    size_t s = p.rfind('/');
+    name = s == std::string::npos ? p : p.substr(s + 1);
+    size_t dot = name.rfind('.');
+    if (dot != std::string::npos && dot > 0) name = name.substr(0, dot);
+    system.clear();
+    for (const char* top : {"saves/", "savestates/", "screenshots/"}) {
+        size_t t = p.find(top);
+        if (t == std::string::npos) continue;
+        size_t a = t + std::strlen(top), e = p.find('/', a);
+        if (e != std::string::npos) system = p.substr(a, e - a);
+        break;
+    }
+}
+}  // namespace
+
+void App::handle_cloud_log(Button b) {
+    View& v = top();
+    int n = int(oneretro_->activity().size());
+    switch (b) {
+        case Button::B: pop(); return;
+        case Button::Up: if (v.sel > 0) --v.sel; break;
+        case Button::Down: if (v.sel + 1 < n) ++v.sel; break;
+        case Button::L: v.sel = std::max(0, v.sel - 7); break;
+        case Button::R: v.sel = std::max(0, std::min(n - 1, v.sel + 7)); break;
+        default: return;
+    }
+}
+
+void App::draw_cloud_log() {
+    View& v = top();
+    std::vector<OneRetro::Activity> all = oneretro_->activity();
+    draw_header("Recent activity", "1Retro");
+    if (all.empty()) {
+        g_->round_rect(24, 76, 592, 120, 16, theme::panel);
+        g_->text("Nothing yet", Font::Heavy, 20, 48, 100, theme::text);
+        g_->text_lines("Saves, save states and screenshots show up here after Spark syncs them with Sync now. "
+                       "Background sync keeps its own record on 1Retro's website.",
+                       Font::Body, 14, 48, 132, theme::text_dim, 544, 3, g_->line_height(Font::Body, 14));
+        draw_help({{"B", "Back"}});
+        return;
+    }
+    const int rows = 7, top = 76, rh = 48, gap = 4;
+    if (v.sel < v.top) v.top = v.sel;
+    if (v.sel >= v.top + rows) v.top = v.sel - rows + 1;
+    for (int r = 0; r < rows && v.top + r < int(all.size()); ++r) {
+        const OneRetro::Activity& a = all[size_t(v.top + r)];
+        int y = top + r * (rh + gap);
+        bool sel = v.top + r == v.sel;
+        g_->round_rect(24, y, 592, rh, 10, sel ? theme::panel_hi : theme::panel);
+        if (sel) g_->round_frame(24, y, 592, rh, 10, 2, theme::accent);
+        bool up = a.kind.find("Uploaded") != std::string::npos;
+        bool down = a.kind.find("Downloaded") != std::string::npos;
+        std::string badge = up ? "Up" : down ? "Down" : a.kind == "Conflict" ? "Conflict" : "Removed";
+        Color bc = up ? theme::accent : down ? Color::hex(0x3E8BFF) : theme::danger;
+        int bw = g_->text_width(badge, Font::Semi, 12) + 16;
+        g_->round_rect(38, y + 14, bw, 20, 10, bc);
+        g_->text(badge, Font::Semi, 12, 38 + bw / 2, y + 16, theme::on_accent, Align::Center);
+        std::string name, system;
+        split_path(a.path, name, system);
+        if (!a.name.empty()) name = a.name;
+        bool state = a.kind.find("SaveState") != std::string::npos;
+        std::string slot;
+        if (state && a.name.empty()) {  // "Super Metroid (USA)_1" -> "Super Metroid (USA)", slot 1
+            size_t u = name.rfind('_');
+            if (u != std::string::npos && u + 1 < name.size() &&
+                name.find_first_not_of("0123456789", u + 1) == std::string::npos) {
+                slot = " " + name.substr(u + 1);
+                name = name.substr(0, u);
+            }
+        }
+        std::string what = state                                             ? "Save state" + slot
+                           : a.kind.find("Screenshot") != std::string::npos ? "Screenshot"
+                                                                            : "Save";
+        int x = 38 + bw + 12;
+        g_->text(g_->ellipsize(name, Font::Semi, 15, 470 - bw), Font::Semi, 15, x, y + 6, theme::text);
+        g_->text(what + (system.empty() ? "" : "  \xC2\xB7  " + system), Font::Body, 13, x, y + 26, theme::text_dim);
+        g_->text(ago(a.time), Font::Body, 13, 598, y + 16, theme::text_faint, Align::Right);
+    }
+    std::string count = std::to_string(v.sel + 1) + " of " + std::to_string(all.size());
+    draw_help({{"L1", "Page up"}, {"R1", "Page down"}, {"B", "Back"}});
+    g_->text(count, Font::Body, 13, 616, kHelpY + 12, theme::text_faint, Align::Right);
 }
 
 }  // namespace spark

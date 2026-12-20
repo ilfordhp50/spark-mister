@@ -602,6 +602,9 @@ void App::handle(Button b) {
         case Screen::Cloud:
             handle_cloud(b);
             break;
+        case Screen::CloudLog:
+            handle_cloud_log(b);
+            break;
         case Screen::HideSystems:
             handle_hide_systems(b);
             break;
@@ -726,6 +729,7 @@ void App::draw() {
         case Screen::Activity: draw_activity(); break;
         case Screen::Radio: draw_radio(); break;
         case Screen::Cloud: draw_cloud(); break;
+        case Screen::CloudLog: draw_cloud_log(); break;
         case Screen::Apps: draw_apps(); break;
         case Screen::HideSystems: draw_hide_systems(); break;
         case Screen::Cores: draw_cores(); break;
@@ -904,6 +908,7 @@ static const char* screen_name(Screen s) {
         case Screen::CoreBrowse: return "core-browse";
         case Screen::DiscPick: return "disc-pick";
         case Screen::Cloud: return "1retro";
+        case Screen::CloudLog: return "1retro-activity";
     }
     return "?";
 }

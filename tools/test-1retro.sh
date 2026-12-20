@@ -26,7 +26,7 @@ P
 export SPARK_1RETRO_DB="file://$T/rel/db.json.zip"
 apps="wait,wait,down,right,right,a,down,down,a,wait"
 "$SPARK" --headless --root "$T/sd" --fast \
-    --keys "$apps,a,wait,wait,wait,wait,wait,wait,wait,wait,wait,wait,shot:$T/linked.bmp,down,a,wait,wait,down,right,wait,wait,down,down,a,a,wait,wait,wait" \
+    --keys "$apps,a,wait,wait,wait,wait,wait,wait,wait,wait,wait,wait,shot:$T/linked.bmp,down,a,wait,shot:$T/activity.bmp,b,down,a,wait,wait,down,right,wait,wait,down,down,a,a,wait,wait,wait" \
     > "$T/run.log" 2>&1 || true
 fail() { echo "1retro: $1"; cat "$T/run.log"; cat "$T/sd/1retro/calls.log" 2>/dev/null; exit 1; }
 [ -x "$T/sd/Scripts/1retro-mister" ] || fail "the tool wasn't installed"
@@ -40,10 +40,18 @@ C="$T/sd/1retro/calls.log"
 grep -q "^sync " "$C" || fail "no sync after linking"
 grep -q "spark: 1retro: sync: Hashing local ROMs" "$T/run.log" || fail "1Retro's progress wasn't logged"
 grep -q "spark: 1retro: sync done: 2 up, 1 down" "$T/run.log" || fail "the sync result wasn't logged"
+[ "$(wc -l < "$T/sd/spark/1retro-activity.tsv" 2>/dev/null)" = 4 ] || fail "the sync's activity wasn't recorded"
+grep -q "SaveStateDownloaded	savestates/SNES/Super Metroid (USA)_1.ss" "$T/sd/spark/1retro-activity.tsv" || fail "the save state wasn't recorded"
 grep -q "^settings set watch_at_boot true" "$C" || fail "background sync wasn't turned on at boot after linking"
 grep -q "^daemon start" "$C" || fail "the watcher wasn't started"
 grep -q "^daemon stop" "$C" || fail "background sync wasn't turned off"
 grep -q "^settings set screenshots on" "$C" || fail "Screenshots wasn't changed"
 grep -q "^logout" "$C" || fail "didn't sign out"
 [ ! -f "$T/sd/1retro/linked" ] || fail "still linked after signing out"
+L="$T/sd/spark/1retro.log"
+[ -f "$L" ] || fail "no 1Retro log"
+grep -q "\] 1retro: installed" "$L" || fail "the 1Retro log doesn't say it installed"
+grep -q "\] 1retro: sync done: 2 up, 1 down" "$L" || fail "the 1Retro log doesn't have the sync"
+grep -q "\] 1retro: signed in, 23 saves" "$L" || fail "the 1Retro log doesn't say how things stand"
+grep -q "pad \|games from the cache" "$L" && fail "the 1Retro log has Spark's other lines in it"
 echo "1retro: ok"
