@@ -215,6 +215,7 @@ void OneRetro::set_background(bool on) {
     post([this, on] {
         Result r = run({"settings", "set", "watch_at_boot", on ? "true" : "false", "--root", root_});
         Result d = on ? run({"daemon", "start", "--root", root_}) : run({"daemon", "stop"});
+        std::fprintf(stderr, "spark: 1retro: background sync %s\n", !r.ok || !d.ok ? "change failed" : on ? "on" : "off");
         set([&](Info& i) {
             i.busy.clear();
             if (!r.ok || !d.ok) i.problem = !r.ok ? r.message : d.message;
@@ -419,8 +420,9 @@ void OneRetro::do_poll() {
         // Sync right away, then keep syncing in the background (and from every boot).
         set([](Info& i) { i.busy = "Syncing\xE2\x80\xA6"; i.uploaded = i.downloaded = 0; });
         do_sync();
-        run({"settings", "set", "watch_at_boot", "true", "--root", root_});
-        run({"daemon", "start", "--root", root_});
+        Result b = run({"settings", "set", "watch_at_boot", "true", "--root", root_});
+        Result d = run({"daemon", "start", "--root", root_});
+        std::fprintf(stderr, "spark: 1retro: background sync %s\n", b.ok && d.ok ? "on" : "didn't start");
         do_refresh();
     } else if (!r.ok && (r.code == "expired" || r.code == "code_expired")) {
         set([](Info& i) { i.code_expires = now(); });
@@ -430,8 +432,15 @@ void OneRetro::do_poll() {
 void OneRetro::do_sync() {
     bool was = info().watching;
     if (was) run({"daemon", "stop"});
-    int up = 0, down = 0;
+    int up = 0, down = 0, lines = 0;
+    std::string events;  // the kinds of progress line 1Retro sends, for the log
     Result r = run({"sync", "--root", root_}, [&](const std::string& line) {
+        ++lines;
+        Json lj;
+        Json::parse(line, lj);
+        std::string ev = lj["event"].text();
+        if (!ev.empty() && ev != "result" && events.find(" " + ev + " ") == std::string::npos && events.size() < 200)
+            events += " " + ev + " ";
         bool u = line.find("\"Uploaded\"") != std::string::npos || line.find("\"uploaded\"") != std::string::npos;
         bool dn = line.find("\"Downloaded\"") != std::string::npos || line.find("\"downloaded\"") != std::string::npos;
         if (!u && !dn) return;
@@ -444,6 +453,8 @@ void OneRetro::do_sync() {
         });
     });
     if (was) run({"daemon", "start", "--root", root_});
+    std::fprintf(stderr, "spark: 1retro: sync %s: %d up, %d down (%d lines;%s)\n", r.ok ? "done" : "failed", up, down, lines,
+                 events.empty() ? " no progress lines" : events.c_str());
     set([&](Info& i) {
         i.busy.clear();
         i.last_result = now();
