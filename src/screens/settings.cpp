@@ -88,6 +88,11 @@ void App::change_setting(SetRow row, Button b) {
             settings_.save(p_.spark_dir());
             break;
         }
+        case SetRow::ConsoleArt:
+            settings_.console_art = settings_.console_art == "lines" ? "photos" : "lines";
+            consoles_.set_lines(settings_.console_art == "lines");
+            settings_.save(p_.spark_dir());
+            break;
         case SetRow::HomeLayout:
             settings_.home_layout = settings_.home_layout == "hero" ? "classic" : "hero";
             home_card_ = 0;
@@ -724,6 +729,13 @@ void App::row_text(SetRow row, std::string& label, std::string& value, std::stri
                     : sv == "stripes"   ? "A colored stripe for each console. The one you're on opens up."
                                         : "A grid of console pictures.";
         }
+            break;
+        case SetRow::ConsoleArt:
+            label = "Console pictures";
+            value = settings_.console_art == "lines" ? "Line art" : "Photos";
+            about = settings_.console_art == "lines"
+                        ? "Drawings of each console and its controller, in your theme's color. By MinUIfied."
+                        : "Photos of each console.";
             break;
         case SetRow::ArtStyle:
             label = "Box art style";

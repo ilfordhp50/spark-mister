@@ -700,6 +700,8 @@ void App::draw() {
     if (saver_on_) return draw_saver();
     g_->clear(theme::bg);
     draw_wallpaper();
+    consoles_.set_lines(settings_.console_art == "lines");
+    consoles_.set_tint(theme::accent.r, theme::accent.g, theme::accent.b);
     switch (top().screen) {
         case Screen::Splash: draw_splash(); break;
         case Screen::Home: draw_home(); break;

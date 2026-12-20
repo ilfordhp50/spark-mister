@@ -32,6 +32,7 @@ struct Settings {
     std::string saver_games = "mixed";      // mixed, recent, favorites, or a system id
     std::vector<std::string> hidden_systems;  // system ids left out of Spark
     bool art_composed = true;  // box art with a region flag and a cartridge or disc, or the plain box
+    std::string console_art = "photos";   // console pictures: photos or lines (MinUIfied line art)
     std::string systems_view = "icons";  // Systems screen: icons, list, carousel, shelf, spotlight or stripes
     std::string home_layout = "classic";  // Home: "classic" or "hero"
     std::string list_view = "names";      // game lists: "names" or "covers"

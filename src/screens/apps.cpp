@@ -405,6 +405,7 @@ void App::draw_core_browse() {
             g_->round_frame(x, y, cw, chh, 12, sel ? 3 : 1, sel ? theme::accent : theme::line);
             int pw = 0, ph = 0;
             SDL_Texture* t = ci && *ci->system ? consoles_.get(p_.renderer(), ci->system, &pw, &ph) : nullptr;
+            if (!t && ci && consoles_.lines()) t = consoles_.get(p_.renderer(), ci->base, &pw, &ph);
             if (t) {
                 double kk = std::min(double(cw - 24) / pw, 40.0 / ph);
                 SDL_Rect dst{0, 0, int(pw * kk), int(ph * kk)};

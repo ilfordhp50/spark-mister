@@ -62,6 +62,8 @@ void Settings::load(const std::string& spark_dir) {
             time_zone = v.size() < 64 ? v : "";
         } else if (k == "list_view") {
             list_view = v == "covers" ? "covers" : "names";
+        } else if (k == "console_art") {
+            console_art = v == "lines" ? "lines" : "photos";
         } else if (k == "systems_view") {
             systems_view = (v == "list" || v == "carousel" || v == "shelf" || v == "spotlight" || v == "stripes") ? v : "icons";
         } else if (k == "box_art") {
@@ -141,6 +143,7 @@ void Settings::save(const std::string& spark_dir) const {
              return j;
          }() << "\n"
       << "systems_view=" << systems_view << "\n"
+      << "console_art=" << console_art << "\n"
       << "home_layout=" << home_layout << "\n"
       << "list_view=" << list_view << "\n"
       << "time_zone=" << time_zone << "\n"

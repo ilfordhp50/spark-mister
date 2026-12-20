@@ -52,6 +52,18 @@ add_custom_command(
   COMMENT "Embedding console pictures"
   VERBATIM)
 
+file(GLOB SPARK_LINES ${CMAKE_SOURCE_DIR}/assets/console-lines/*.png)
+list(SORT SPARK_LINES)
+set(EMBED_LINES_CPP ${CMAKE_BINARY_DIR}/embedded_lines.cpp)
+string(REPLACE ";" "," SPARK_LINES_ARG "${SPARK_LINES}")
+add_custom_command(
+  OUTPUT ${EMBED_LINES_CPP}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${EMBED_LINES_CPP} "-DFILES=${SPARK_LINES_ARG}" -DPREFIX=line_ -DTABLE=console_lines
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  DEPENDS ${SPARK_LINES} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+  COMMENT "Embedding console line art"
+  VERBATIM)
+
 file(GLOB SPARK_PICTURES ${CMAKE_SOURCE_DIR}/assets/pictures/*.png)
 list(SORT SPARK_PICTURES)
 set(EMBED_PIC_CPP ${CMAKE_BINARY_DIR}/embedded_pictures.cpp)
@@ -90,6 +102,7 @@ set(SPARK_SOURCES
   ${EMBED_CPP}
   ${EMBED_IMG_CPP}
   ${EMBED_PIC_CPP}
+  ${EMBED_LINES_CPP}
   src/pictures.cpp
   src/saves.cpp
   ${EMBED_WEB_CPP})

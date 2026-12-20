@@ -36,7 +36,7 @@ head -n 1 "$T/sd/spark/boxart/last-round.txt" | grep -q '^[0-9]\{9,\}$' || fail 
 # games that have box art aren't asked about again.
 before=$(grep -c "mock: /api2/jeuInfos.php Duck Tales" "$T/mock.log" || true)
 "$SPARK" --headless --root "$T/sd" --fast \
-    --keys "$wait5,down,right,a,right,down,down,down,down,down,down,down,down,a,$wait5" > "$T/2.log" 2>&1 || true
+    --keys "$wait5,down,right,a,right,down,down,down,down,down,down,down,down,down,a,$wait5" > "$T/2.log" 2>&1 || true
 grep -q "looking again for box art" "$T/2.log" || fail "Find missing box art wasn't pressed"
 after=$(grep -c "mock: /api2/jeuInfos.php Duck Tales" "$T/mock.log" || true)
 [ "$before" = "$after" ] || fail "Duck Tales (has box art) was asked about again ($before then $after)"

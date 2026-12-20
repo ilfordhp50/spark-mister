@@ -211,6 +211,9 @@ writing an `.mgl` file and sending `load_core` to `/dev/MiSTer_cmd`. When
   [libretro-database](https://github.com/libretro/libretro-database), downloaded
   on your MiSTer. Descriptions come from your own Skraper `gamelist.xml` files,
   from [TheGamesDB](https://thegamesdb.net) (with an API key), or from Wikipedia.
+- The line art console pictures (Settings › Appearance › Console pictures ›
+  Line art) are from MinUIfied-Console-Artworks, released under CC0 1.0.
+  Spark recolors them to your theme.
 - Console pictures in the Discord status come from this repository's
   `assets/consoles` folder.
 

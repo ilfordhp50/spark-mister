@@ -209,3 +209,5 @@ Themes (the owner, Dec 2026)
 - ~~Qt vs. SDL2~~ → SDL2 + C++.
 - Output of `1retro-mister --help`.
 - Hardware results of Stage 1 (see the test plan).
+
+- Console line art (built 20 Dec 2026, from the owner; not tried on hardware): Settings › Appearance › Console pictures, Photos (default) or Line art (`console_art=lines`). 34 drawings in `assets/console-lines/` from MinUIfied-Console-Artworks ("Artwork with Controller", black; CC0), cropped, with console and controller put side by side for the home consoles so they fit Spark's landscape boxes, kept as grayscale. Embedded with a name table (`cmake/embed.cmake` TABLE). `ConsolePictures` turns the brightness into alpha and tints with `SDL_SetTextureColorMod` to `theme::accent` every frame, so it follows any theme. Works in every Systems layout and in Apps › Cores (looked up by core name too: N64, Saturn, C64, Amiga, MSX…). Systems without a drawing fall back to the photo.
