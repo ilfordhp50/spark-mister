@@ -88,6 +88,10 @@ public:
         return true;
     }
     void exit_to_mister_menu() override { std::printf("exit to MiSTer menu\n"); }
+    bool load_state(int slot) override {
+        std::printf("load state: slot %d\n", slot);
+        return true;
+    }
     std::string temp_dir() const override { return root + "/tmp"; }
 
 private:

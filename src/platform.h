@@ -104,6 +104,10 @@ public:
     // Leave Spark and show the stock MiSTer menu.
     virtual void exit_to_mister_menu() = 0;
 
+    // While a game runs: load its save state slot 1-4, as the cores take it
+    // from a keyboard (F1-F4). False if there's no way to.
+    virtual bool load_state(int slot) { (void)slot; return false; }
+
     // False once MiSTer Main has taken the screen while Spark thought it had
     // it (the player opened Main's menu with the controller's menu button or
     // F12, or Main started a script). Spark then calls hidden() and waits.

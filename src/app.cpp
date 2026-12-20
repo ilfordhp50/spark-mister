@@ -53,6 +53,8 @@ int App::run() {
     if (!pad_maps_.empty()) p_.set_pad_maps(pad_maps_);
     hotkeys_.load(p_.spark_dir());
     sync_hotkeys();
+    saves_ = std::make_unique<SaveIndex>(p_.root);
+    saves_->refresh();
     art_ = std::make_unique<BoxArt>(p_.spark_dir());
     meta_ = std::make_unique<Metadata>(p_.spark_dir());
     wiki_ = std::make_unique<Wiki>(p_.spark_dir());
@@ -235,7 +237,7 @@ void App::show_message(const std::string& title, const std::string& body) {
     push(v);
 }
 
-void App::launch(int game, int disc) {
+void App::launch(int game, int disc, int state_slot) {
     const Game& g = lib_.games()[game];
     std::string err;
     // A BIOS the core can't run without: say which file, and where it goes.
@@ -308,6 +310,8 @@ void App::launch(int game, int disc) {
     }
     sync_hotkeys();  // controllers connected since
     launching_game_ = game;
+    pending_state_ = state_slot;
+    if (state_slot) launch_log("then loading save state %d", state_slot);
     push(View{Screen::Launching});
     state_since_ = Clock::now();
 
@@ -417,6 +421,7 @@ void App::tick() {
                          have_cache_ ? (changed ? " (the list changed)" : " (no change)") : "");
         }
         if (changed || first) {
+            refresh_saves();  // indexes into games() changed
             lib_.save_cache(p_.spark_dir());
             start_art_downloads();
             start_metadata();
@@ -454,6 +459,18 @@ void App::tick() {
                                std::chrono::duration<double>(Clock::now() - state_since_).count(), p_.core_name().c_str());
                     game_phase_ = 1;
                     begin_session();
+                    if (pending_state_) {
+                        // The core loads the game (and its save states) after it
+                        // starts: CD systems take longer.
+                        int ms = 5000;
+                        if (launching_game_ >= 0 && launching_game_ < int(lib_.games().size())) {
+                            const std::string& id = Library::systems()[lib_.games()[launching_game_].system].id;
+                            if (id == "PSX" || id == "Saturn" || id == "MegaCD" || id == "TGFX16CD" || id == "NeoGeoCD")
+                                ms = 10000;
+                        }
+                        if (const char* t = std::getenv("SPARK_STATE_DELAY_MS")) ms = std::atoi(t);  // tests
+                        state_at_ = Clock::now() + std::chrono::milliseconds(ms);
+                    }
                 } else if ((launching_game_ >= 0 || !launching_core_.empty()) && since(state_since_) > kCoreStartTimeout) {
                     // Main never left the menu: the load failed.
                     launch_log("the core didn't start within %d s (MiSTer still says \"%s\")",
@@ -473,7 +490,13 @@ void App::tick() {
                                  "it needs, are on the SD card. If that all looks right, try it from MiSTer\xE2\x80\x99s "
                                  "own menu (press Home).");
                 }
+            } else if (pending_state_ && h == HostState::Game && Clock::now() >= state_at_) {
+                int slot = pending_state_;
+                pending_state_ = 0;
+                bool ok = p_.load_state(slot);
+                launch_log("loading save state %d: %s", slot, ok ? "key pressed" : "couldn\xE2\x80\x99t press the key");
             } else if (h == HostState::Menu && game_phase_ == 1) {
+                pending_state_ = 0;
                 launch_log("back to Spark after %d min", int(std::chrono::duration_cast<std::chrono::minutes>(
                                                                  Clock::now() - state_since_).count()));
                 launching_core_.clear();
@@ -487,6 +510,7 @@ void App::tick() {
                     break;
                 }
                 v.screen = Screen::Returning;
+                refresh_saves();  // the game may have saved
                 state_since_ = Clock::now();
                 dirty_ = true;
             }

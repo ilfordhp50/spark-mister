@@ -8,6 +8,7 @@
 
 #include "activity.h"
 #include "hotkeys.h"
+#include "saves.h"
 #include "boxart.h"
 #include "metadata.h"
 #include "tgdb.h"
@@ -130,7 +131,17 @@ private:
     void toggle_favorite();
     void open_systems();
     void show_message(const std::string& title, const std::string& body);
-    void launch(int game, int disc = -1);  // disc -1: ask, if the game has more than one
+    void launch(int game, int disc = -1, int state_slot = 0);  // disc -1: ask, if the game has more than one
+    // Starts the game and loads save state `slot` once the core is ready.
+    void jump_back_in(int game, const SaveState& s);
+    // The game's saves (cached; read again after each game).
+    const SaveInfo& saves_for(int game);
+    void refresh_saves();
+    void draw_saves_box(const SaveInfo& si, int x, int y, int w, int h, int sel, bool fav);
+    std::unique_ptr<SaveIndex> saves_;
+    std::map<int, SaveInfo> saves_cache_;
+    int pending_state_ = 0;          // a state slot to load once the game is running
+    Clock::time_point state_at_;
     void handle_disc_pick(Button b);
     void load_wallpapers();
     void draw_wallpaper();

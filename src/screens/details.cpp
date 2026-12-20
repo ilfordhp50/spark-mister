@@ -14,6 +14,9 @@ void App::open_info(int game) {
     std::fprintf(stderr, "spark: game details for %s\n", lib_.games()[game].title.c_str());
     View v(Screen::GameInfo);
     v.system = game;
+    // With save states, the newest one is picked: A jumps straight back in.
+    const SaveInfo& si = saves_for(game);
+    if (const SaveState* s = si.newest()) v.sel = 1 + int(s - si.states.data());
     info_lines_game_ = -1;
     const Game& g = lib_.games()[game];
     const std::string& id = Library::systems()[g.system].id;
@@ -33,10 +36,20 @@ void App::handle_info(Button b) {
         case Button::Down: v.top = std::min(max_top, v.top + 1); break;
         case Button::L: v.top = std::max(0, v.top - info_rows_); break;
         case Button::R: v.top = std::min(max_top, v.top + info_rows_); break;
+        case Button::Left:
+        case Button::Right: {
+            int n = 1 + int(saves_for(v.system).states.size());
+            if (n < 2) return;
+            v.sel = b == Button::Left ? std::max(0, v.sel - 1) : std::min(n - 1, v.sel + 1);
+            break;
+        }
         case Button::A: {
             int game = v.system;
+            const SaveInfo si = saves_for(game);
+            int sel = v.sel;
             pop();
-            launch(game);
+            if (sel > 0 && sel <= int(si.states.size())) jump_back_in(game, si.states[sel - 1]);
+            else launch(game);
             return;
         }
         case Button::X: {
@@ -181,12 +194,22 @@ void App::draw_info() {
     if (!info.players.empty()) facts.push_back({"Players", info.players});
     long long played = activity_.seconds_for(gm.path);
     if (played) facts.push_back({"Played", Activity::duration(played)});
+    // Saves take the lower part of the right side: fewer facts above them.
+    const SaveInfo& si = saves_for(v.system);
+    const bool saves = !si.empty();
+    if (saves)
+        for (const char* drop : {"Developer", "Publisher", "Players"})
+            if (facts.size() > 4)
+                facts.erase(std::remove_if(facts.begin(), facts.end(), [&](auto& f) { return f.first == drop; }),
+                            facts.end());
+    if (saves && facts.size() > 4) facts.resize(4);
     const int fx = tall ? 372 : 330, fw = tall ? 240 : 282;
     int fy;
     if (tall) {
         // Stacked: the label, then the value under it; the block centred beside the picture.
-        int block = int(facts.size()) * 48 + (info.empty() ? 64 : 0) + (lib_.is_favorite(gm) ? 40 : 0);
-        fy = std::max(pic_y + 12, pic_y + (pic_h - block) / 2);
+        int block = int(facts.size()) * 48 + (info.empty() ? 64 : 0) + (lib_.is_favorite(gm) && !saves ? 40 : 0);
+        const int area = saves ? 292 - pic_y : pic_h;
+        fy = std::max(pic_y + 12, pic_y + (area - block) / 2);
         for (auto& f : facts) {
             g_->text(f.first, Font::Body, 15, fx, fy, theme::text_faint);
             g_->text(f.second, Font::Semi, 19, fx, fy + 18, theme::text, Align::Left, fw);
@@ -210,11 +233,14 @@ void App::draw_info() {
             fy += n * (g_->line_height(Font::Body, 14) - 1) + 4;
         }
     }
-    if (tall && wiki_pending) {
+    if (tall && wiki_pending && !saves) {
         g_->text("Looking for a description\xE2\x80\xA6", Font::Body, 14, fx, fy + 2, theme::text_faint, Align::Left, fw);
         fy += 24;
     }
-    if (lib_.is_favorite(gm)) {
+    if (saves) {
+        if (tall) draw_saves_box(si, 364, 300, 256, 128, v.sel, lib_.is_favorite(gm));
+        else draw_saves_box(si, 322, 198, 298, 96, v.sel, lib_.is_favorite(gm));
+    } else if (lib_.is_favorite(gm)) {
         int pw = 26 + g_->text_width("Favorite", Font::Semi, 15) + 18;
         g_->round_rect(fx, fy + 8, pw, 28, 14, theme::panel_hi);
         g_->spark_icon(fx + 16, fy + 22, 14, theme::accent);
@@ -243,7 +269,12 @@ void App::draw_info() {
     }
 
     bool fav = lib_.is_favorite(gm);
-    if (n > info_rows_)
+    if (!si.states.empty()) {
+        std::string a = v.sel > 0 && v.sel <= int(si.states.size())
+                             ? "Load state " + std::to_string(si.states[v.sel - 1].slot)
+                             : std::string("Play");
+        draw_help({{"A", a}, {"\xE2\x86\x90\xE2\x86\x92", "Choose"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"B", "Back"}});
+    } else if (n > info_rows_)
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"\xE2\x86\x95", "Read more"}, {"B", "Back"}});
     else
         draw_help({{"A", "Play"}, {"X", fav ? "Unfavorite" : "Favorite"}, {"B", "Back"}});
@@ -420,4 +451,99 @@ void App::draw_art_finder() {
     if (art_find_has_) draw_help({{"A", "Use this"}, {"X", "No box art"}, {"B", "Back"}});
     else draw_help({{"A", "Use this"}, {"B", "Back"}});
 }
+}  // namespace spark
+
+// ---------------------------------------------------------------------------
+// Saves: a game's own save and its save states, on its details screen and on
+// Continue playing.
+// ---------------------------------------------------------------------------
+
+namespace spark {
+
+void App::refresh_saves() {
+    saves_->refresh();
+    saves_cache_.clear();
+}
+
+const SaveInfo& App::saves_for(int game) {
+    auto it = saves_cache_.find(game);
+    if (it != saves_cache_.end()) return it->second;
+    const Game& g = lib_.games()[game];
+    return saves_cache_[game] = saves_->find(g, Library::systems()[g.system]);
+}
+
+void App::jump_back_in(int game, const SaveState& s) {
+    std::fprintf(stderr, "spark: %s: starting it and loading save state %d\n", lib_.games()[game].title.c_str(), s.slot);
+    launch(game, s.disc, s.slot);
+}
+
+// "Today, 8:42", "Yesterday, 21:15", "16 Dec, 20:10", "16 Dec 2025"
+static std::string save_when(long t) {
+    if (t <= 0) return "";
+    time_t tt = time_t(t), now = std::time(nullptr);
+    struct tm a, b;
+    localtime_r(&tt, &a);
+    localtime_r(&now, &b);
+    char hm[16], day[24];
+    std::strftime(hm, sizeof hm, "%H:%M", &a);
+    if (hm[0] == '0') std::memmove(hm, hm + 1, std::strlen(hm));
+    time_t yest = now - 86400;
+    struct tm y;
+    localtime_r(&yest, &y);
+    if (a.tm_year == b.tm_year && a.tm_yday == b.tm_yday) return std::string("Today, ") + hm;
+    if (a.tm_year == y.tm_year && a.tm_yday == y.tm_yday) return std::string("Yesterday, ") + hm;
+    std::strftime(day, sizeof day, a.tm_year == b.tm_year ? "%e %b" : "%e %b %Y", &a);
+    std::string d = day[0] == ' ' ? day + 1 : day;
+    return a.tm_year == b.tm_year ? d + ", " + hm : d;
+}
+
+// Short, for a button: "8:42" (today), "Yesterday", "16 Dec".
+static std::string save_when_short(long t) {
+    std::string w = save_when(t);
+    if (w.rfind("Today, ", 0) == 0) return w.substr(7);
+    if (w.rfind("Yesterday", 0) == 0) return "Yesterday";
+    size_t c = w.find(',');
+    return c == std::string::npos ? w : w.substr(0, c);
+}
+
+// The box: "SAVES", the game's own save, and a row of buttons: Play, then
+// each save state. `sel` is the button picked (0 = Play).
+void App::draw_saves_box(const SaveInfo& si, int x, int y, int w, int h, int sel, bool fav) {
+    g_->round_rect(x, y, w, h, 14, theme::panel);
+    g_->text("SAVES", Font::Semi, 12, x + 16, y + 11, theme::text_faint);
+    if (fav) {
+        int fw = g_->text_width("Favorite", Font::Semi, 13);
+        g_->spark_icon(x + w - 16 - fw - 10, y + 18, 11, theme::accent);
+        g_->text("Favorite", Font::Semi, 13, x + w - 16, y + 10, theme::accent, Align::Right);
+    }
+    int ly = y + 32;
+    if (si.save_time) {
+        g_->round_rect(x + 16, ly + 4, 11, 11, 5, Color::hex(0x6EC88C));
+        g_->text("Game save \xC2\xB7 " + save_when(si.save_time), Font::Body, 14, x + 34, ly, theme::text, Align::Left,
+                 w - 50);
+        ly += 24;
+    }
+    const int n = 1 + int(si.states.size());
+    const int gap = 8, bx0 = x + 12, bw = (w - 24 - gap * (n - 1)) / n;
+    const int by = ly + 2, bh = y + h - 10 - by;
+    const bool two_lines = bh >= 40 && n <= 3;
+    for (int i = 0; i < n; ++i) {
+        int bx = bx0 + i * (bw + gap);
+        bool lit = i == sel;
+        g_->round_rect(bx, by, bw, bh, 10, lit ? theme::accent : theme::panel_hi);
+        if (!lit) g_->round_frame(bx, by, bw, bh, 10, 1, theme::line);
+        Color tc = lit ? theme::on_accent : theme::text;
+        std::string label = i == 0 ? "Play" : (n <= 3 ? "State " : "") + std::to_string(si.states[i - 1].slot);
+        if (two_lines && i > 0) {
+            std::string sub = save_when_short(si.states[i - 1].time);
+            g_->text(label, Font::Semi, 15, bx + bw / 2, by + bh / 2 - 18, tc, Align::Center, bw - 8);
+            g_->text(sub, Font::Body, 12, bx + bw / 2, by + bh / 2 + 1, lit ? theme::on_accent : theme::text_dim,
+                     Align::Center, bw - 8);
+        } else {
+            g_->text(label, Font::Semi, 15, bx + bw / 2, by + (bh - g_->line_height(Font::Semi, 15)) / 2, tc,
+                     Align::Center, bw - 8);
+        }
+    }
+}
+
 }  // namespace spark

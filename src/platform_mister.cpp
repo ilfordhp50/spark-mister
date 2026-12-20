@@ -479,6 +479,13 @@ public:
         sleep_ms(300);
     }
 
+    bool load_state(int slot) override {
+        if (uinput_ < 0 || slot < 1 || slot > 4) return false;
+        log("pressing F%d: load state slot %d", slot, slot);
+        tap(KEY_F1 + slot - 1);
+        return true;
+    }
+
 private:
     bool create_uinput(std::string& error) {
         uinput_ = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
@@ -490,6 +497,7 @@ private:
         ioctl(uinput_, UI_SET_EVBIT, EV_SYN);
         ioctl(uinput_, UI_SET_KEYBIT, KEY_F9);
         ioctl(uinput_, UI_SET_KEYBIT, KEY_F12);
+        for (int k = KEY_F1; k <= KEY_F4; ++k) ioctl(uinput_, UI_SET_KEYBIT, k);  // load state slots 1-4
         uinput_user_dev dev{};
         std::snprintf(dev.name, sizeof(dev.name), "%s", kUinputName);
         dev.id.bustype = BUS_VIRTUAL;

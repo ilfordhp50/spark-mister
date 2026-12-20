@@ -91,6 +91,7 @@ set(SPARK_SOURCES
   ${EMBED_IMG_CPP}
   ${EMBED_PIC_CPP}
   src/pictures.cpp
+  src/saves.cpp
   ${EMBED_WEB_CPP})
 
 # ---------------------------------------------------------------------------

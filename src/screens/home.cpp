@@ -19,6 +19,9 @@ void App::handle_home(Button b) {
             case Button::Down: home_area_ = 1; home_tile_ = std::min(2, home_card_); break;
             case Button::A: launch(recent[home_card_]); break;
             case Button::Y: open_info(recent[home_card_]); break;
+            case Button::X:
+                if (const SaveState* s = saves_for(recent[home_card_]).newest()) jump_back_in(recent[home_card_], *s);
+                break;
             default: break;
         }
         return;
@@ -60,6 +63,9 @@ void App::handle_home_hero(Button b) {
             case Button::Down: home_area_ = 1; home_tile_ = std::min(kTileCount - 1, home_card_); break;
             case Button::A: launch(recent[home_card_]); break;
             case Button::Y: open_info(recent[home_card_]); break;
+            case Button::X:
+                if (const SaveState* s = saves_for(recent[home_card_]).newest()) jump_back_in(recent[home_card_], *s);
+                break;
             default: break;
         }
         return;
@@ -206,6 +212,15 @@ void App::draw_home_hero() {
         g_->round_frame(tx + 138, 196, 116, 40, 20, 1, theme::line);
         g_->text("Y  Details", Font::Semi, 16, tx + 196, 196 + (40 - g_->line_height(Font::Semi, 16)) / 2, theme::text,
                  Align::Center);
+        // A save state: X jumps straight back to it.
+        if (const SaveState* st = saves_for(hero).newest()) {
+            std::string t = "X  Jump back in \xC2\xB7 state " + std::to_string(st->slot);
+            int w = g_->text_width(t, Font::Semi, 14) + 28;
+            g_->round_rect(tx, 244, w, 28, 14, theme::panel_hi);
+            g_->round_frame(tx, 244, w, 28, 14, 1, lit ? theme::accent : theme::line);
+            g_->text(t, Font::Semi, 14, tx + 14, 244 + (28 - g_->line_height(Font::Semi, 14)) / 2,
+                     lit ? theme::accent : theme::text);
+        }
     } else {
         g_->text("Welcome to Spark", Font::Heavy, 30, kScreenW / 2, 110, theme::text, Align::Center);
         g_->text("Games you play show up here.", Font::Body, 17, kScreenW / 2, 156, theme::text_dim, Align::Center);
@@ -249,7 +264,9 @@ void App::draw_home_hero() {
                  focus ? theme::text : theme::text_dim, Align::Left, tw - 32);
     }
 
-    if (home_area_ == 0 && cards) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
+    if (home_area_ == 0 && cards && saves_for(recent[std::min(home_card_, cards - 1)]).newest())
+        draw_help({{"A", "Play"}, {"X", "Jump back in"}, {"Y", "Info"}, {"Start", "Search"}});
+    else if (home_area_ == 0 && cards) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
     else draw_help({{"A", "Select"}, {"Start", "Search"}});
     if (!art_status_shown())
         g_->text(pretty_version("v" SPARK_VERSION), Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
@@ -295,6 +312,14 @@ void App::draw_home() {
             g_->rect(x, cy + pic_h - 14, cw, 14, band);
             g_->text(sys.short_name, Font::Pixel, 30, x + cw / 2, cy + 38, Color::hex(0x0D0E1A, 200), Align::Center);
             g_->text(sys.name, Font::Semi, 15, x + cw / 2, cy + 88, Color::hex(0x0D0E1A, 200), Align::Center, cw - 20);
+        }
+        if (const SaveState* st = saves_for(recent[i]).newest()) {
+            // A save state to jump back to (X).
+            std::string t = "State " + std::to_string(st->slot);
+            int bw = g_->text_width(t, Font::Semi, 12) + 16;
+            g_->round_rect(x + cw - 8 - bw, cy + 8, bw, 20, 10, focus ? theme::accent : theme::panel_hi);
+            g_->text(t, Font::Semi, 12, x + cw - 8 - bw / 2, cy + 8 + (20 - g_->line_height(Font::Semi, 12)) / 2,
+                     focus ? theme::on_accent : theme::text, Align::Center);
         }
         const int name_w = cw - 24, tw = g_->text_width(gm.title, Font::Semi, 17);
         if (focus && tw > name_w) {
@@ -350,7 +375,10 @@ void App::draw_home() {
                      theme::text_faint, Align::Right);
     }
 
-    if (home_area_ == 0 && !lib_.recent().empty()) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
+    if (home_area_ == 0 && !recent.empty() &&
+        saves_for(recent[std::min<int>(home_card_, int(recent.size()) - 1)]).newest())
+        draw_help({{"A", "Play"}, {"X", "Jump back in"}, {"Y", "Info"}, {"Start", "Search"}});
+    else if (home_area_ == 0 && !lib_.recent().empty()) draw_help({{"A", "Play"}, {"Y", "Info"}, {"Start", "Search"}});
     else draw_help({{"A", "Select"}, {"Start", "Search"}});
     if (!art_status_shown())
         g_->text(pretty_version("v" SPARK_VERSION), Font::Body, 16, kScreenW - 24, kHelpY + 10, theme::text_faint, Align::Right);
