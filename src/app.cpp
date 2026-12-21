@@ -1093,27 +1093,10 @@ void App::draw_wallpaper() {
 void App::draw_message() {
     View& v = top();
     int y = 196;
-    if (v.about) {  // Settings > About: the author's picture and name, then the text
+    if (v.about) {  // Settings > About: the Spark mark and the author, then the text
         g_->round_rect(60, 40, 520, 386, 18, theme::panel);
         g_->text(v.title, Font::Heavy, 26, kScreenW / 2, 62, theme::text, Align::Center, 480);
-        if (!about_pic_) {
-            const uint8_t* data = nullptr;
-            size_t size = 0;
-            int iw = 0, ih = 0, n = 0;
-            if (picture("about-photo", &data, &size))
-                if (unsigned char* px = stbi_load_from_memory(data, int(size), &iw, &ih, &n, 4)) {
-                    about_pic_ = SDL_CreateTexture(p_.renderer(), SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, iw, ih);
-                    if (about_pic_) {
-                        SDL_UpdateTexture(about_pic_, nullptr, px, iw * 4);
-                        SDL_SetTextureBlendMode(about_pic_, SDL_BLENDMODE_BLEND);
-                    }
-                    stbi_image_free(px);
-                }
-        }
-        if (about_pic_) {
-            SDL_Rect d{kScreenW / 2 - 60, 106, 120, 120};
-            SDL_RenderCopy(p_.renderer(), about_pic_, nullptr, &d);
-        }
+        g_->spark_icon(kScreenW / 2, 166, 96, theme::accent);
         g_->text("ilfordhp5", Font::Semi, 18, kScreenW / 2, 236, theme::accent, Align::Center);
         y = 288;
     } else {

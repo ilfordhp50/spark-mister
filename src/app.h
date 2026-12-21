@@ -196,7 +196,6 @@ private:
     void draw_apps_icon(int x, int y, int size, Color c);
     void draw_logo_decor();
     SDL_Texture* xmas_hat_ = nullptr;
-    SDL_Texture* about_pic_ = nullptr;
     SDL_Texture* xmas_holly_ = nullptr;
     void draw_cloud_icon(int cx, int cy, int size, Color c);
     void open_radio();
