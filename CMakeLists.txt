@@ -82,6 +82,7 @@ set(SPARK_SOURCES
   src/screens/activity.cpp
   src/screens/apps.cpp
   src/screens/cloud.cpp
+  src/screens/looks.cpp
   src/screens/controllers.cpp
   src/screens/details.cpp
   src/screens/home.cpp
@@ -99,6 +100,7 @@ set(SPARK_SOURCES
   src/boxart.cpp src/artmatch.cpp src/artcompose.cpp src/metadata.cpp src/wiki.cpp src/tgdb.cpp src/radio.cpp src/screenscraper.cpp src/web.cpp src/updates.cpp src/activity.cpp src/log.cpp
     src/hotkeys.cpp
   src/consoles.cpp
+  src/screenlook.cpp
   src/platform_headless.cpp
   ${EMBED_CPP}
   ${EMBED_IMG_CPP}

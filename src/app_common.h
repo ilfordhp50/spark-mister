@@ -57,7 +57,7 @@ struct SetGroup {
     std::vector<SetRow> rows;
 };
 const SetGroup kSetGroups[] = {
-    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::Wallpapers, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::ConsoleArt, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
+    {"Appearance", "Colors, layouts, box art and the screensaver.", {SetRow::Theme, SetRow::Wallpapers, SetRow::TextSize, SetRow::HomeLayout, SetRow::ListView, SetRow::SystemsView, SetRow::ConsoleArt, SetRow::ScreenLook, SetRow::BoxArt, SetRow::ArtStyle, SetRow::ArtRefresh, SetRow::Screensaver, SetRow::SaverStyle, SetRow::SaverGames}},
     {"Start-up", "What you see first, and starting Spark when the MiSTer turns on.", {SetRow::StartWith, SetRow::BootStart}},
     {"Controllers", "Set up your controllers and the button shortcuts for games.", {SetRow::Controller, SetRow::ResetPads, SetRow::Hotkeys}},
     {"Network", "The upload page, your accounts, Discord and the radio.", {SetRow::Upload, SetRow::ScreenScraper, SetRow::Discord, SetRow::RadioInGames}},

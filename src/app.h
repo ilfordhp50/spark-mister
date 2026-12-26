@@ -16,6 +16,7 @@
 #include "radio.h"
 #include "wiki.h"
 #include "consoles.h"
+#include "screenlook.h"
 #include "gfx.h"
 #include "library.h"
 #include "platform.h"
@@ -61,10 +62,11 @@ enum class Screen {
     CoreBrowse,   // Apps > Cores: start a core with nothing loaded
     Cloud,        // Apps > 1Retro: cloud saves
     CloudLog,     // Apps > 1Retro > Recent activity
+    Looks,        // Settings > Appearance > Filters: MiSTer's filters per system
 };
 
 // A row in Settings.
-enum class SetRow { Wallpapers, TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, ConsoleArt, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Cores, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
+enum class SetRow { Wallpapers, TextSize, TimeZone, Updates, Channel, UpdateAll, Uninstall, StartWith, Theme, HomeLayout, ListView, SystemsView, ConsoleArt, ScreenLook, BootStart, BoxArt, ArtStyle, ArtRefresh, ScreenScraper, Upload, Discord, RadioInGames, Controller, ResetPads, Hotkeys, Rescan, HideSystems, Cores, Details, TheGamesDB, Wiki, SrcArtLibretro, SrcArtSS, SrcGuess, SrcMetaLibretro, SrcGamelist, Screensaver, SaverStyle, SaverGames, DetailedLog, Exit, About };
 
 constexpr int kFavoritesList = -2;  // View::system for the Favorites list
 
@@ -209,6 +211,17 @@ private:
     void draw_apps();
     void handle_apps(Button b);
     void open_hide_systems();
+    void open_looks();
+    void handle_looks(Button b);
+    void draw_looks();
+    void draw_look_preview(const std::string& kind, int x, int y, int w, int h);
+    ScreenLooks& looks();
+    std::unique_ptr<ScreenLooks> looks_;
+    std::map<std::string, SDL_Texture*> look_tex_;  // preview pictures, by kind
+    std::vector<std::string> look_sections_;        // Filters: the sections the picker changes
+    std::string look_for_;                          // ...and what it's for: "Super Nintendo"
+    int look_sel_ = 0, look_top_ = 0;
+    bool look_focus_ = false;                       // the picker is open
     void open_cores();
     void handle_cores(Button b);
     void draw_cores();

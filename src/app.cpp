@@ -16,6 +16,8 @@ App::~App() {
         if (w.second.tex) SDL_DestroyTexture(w.second.tex);
     if (pad_body_) SDL_DestroyTexture(pad_body_);
     if (pad_back_) SDL_DestroyTexture(pad_back_);
+    for (auto& t : look_tex_)
+        if (t.second) SDL_DestroyTexture(t.second);
 }
 
 double App::since(Clock::time_point t) const {
@@ -470,6 +472,8 @@ void App::tick() {
                     launch_log("core running after %.1f s (MiSTer says \"%s\")",
                                std::chrono::duration<double>(Clock::now() - state_since_).count(), p_.core_name().c_str());
                     game_phase_ = 1;
+                    if (launching_game_ >= 0 && launching_game_ < int(lib_.games().size()))
+                        looks().learn(Library::systems()[lib_.games()[launching_game_].system].id, p_.core_name());
                     begin_session();
                     if (pending_state_) {
                         // The core loads the game (and its save states) after it
@@ -605,6 +609,9 @@ void App::handle(Button b) {
         case Screen::CloudLog:
             handle_cloud_log(b);
             break;
+        case Screen::Looks:
+            handle_looks(b);
+            break;
         case Screen::HideSystems:
             handle_hide_systems(b);
             break;
@@ -730,6 +737,7 @@ void App::draw() {
         case Screen::Radio: draw_radio(); break;
         case Screen::Cloud: draw_cloud(); break;
         case Screen::CloudLog: draw_cloud_log(); break;
+        case Screen::Looks: draw_looks(); break;
         case Screen::Apps: draw_apps(); break;
         case Screen::HideSystems: draw_hide_systems(); break;
         case Screen::Cores: draw_cores(); break;
@@ -909,6 +917,7 @@ static const char* screen_name(Screen s) {
         case Screen::DiscPick: return "disc-pick";
         case Screen::Cloud: return "1retro";
         case Screen::CloudLog: return "1retro-activity";
+        case Screen::Looks: return "screen-look";
     }
     return "?";
 }
@@ -1030,6 +1039,7 @@ void App::draw_wallpaper() {
         case Screen::Settings:
         case Screen::HideSystems:
         case Screen::Cores:
+        case Screen::Looks:
         case Screen::PadSetup:
         case Screen::Hotkeys: want = {"settings"}; break;
         default: break;

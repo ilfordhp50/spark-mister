@@ -243,6 +243,9 @@ void App::change_setting(SetRow row, Button b) {
         case SetRow::Cores:
             if (b == Button::A) open_cores();
             return;
+        case SetRow::ScreenLook:
+            if (b == Button::A) open_looks();
+            return;
         case SetRow::Rescan:
             if (b != Button::A) return;
             start_scan();
@@ -736,6 +739,11 @@ void App::row_text(SetRow row, std::string& label, std::string& value, std::stri
             about = settings_.console_art == "lines"
                         ? "Drawings of each console and its controller, in your theme's color. By MinUIfied."
                         : "Photos of each console.";
+            break;
+        case SetRow::ScreenLook:
+            label = "Filters";
+            value = "Choose";
+            about = "Scanlines, CRT and handheld looks for your games, using MiSTer\xE2\x80\x99s own filters. Press A to choose one for each system.";
             break;
         case SetRow::ArtStyle:
             label = "Box art style";
