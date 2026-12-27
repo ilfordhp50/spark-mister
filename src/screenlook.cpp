@@ -126,6 +126,19 @@ void list_presets(const std::string& base, const std::string& rel, std::vector<s
     closedir(d);
 }
 
+// MiSTer.ini at the top of the card, matched without caring about case. A
+// card without one is fine: MiSTer then uses its defaults for everything.
+std::string find_ini(const std::string& root) {
+    if (DIR* d = opendir(root.c_str())) {
+        std::string found;
+        while (dirent* e = readdir(d))
+            if (lower(e->d_name) == "mister.ini") found = root + "/" + e->d_name;
+        closedir(d);
+        if (!found.empty()) return found;
+    }
+    return root + "/MiSTer.ini";
+}
+
 }  // namespace
 
 ScreenLooks::ScreenLooks(std::string root, std::string spark_dir)
@@ -178,7 +191,7 @@ void ScreenLooks::load() {
 void ScreenLooks::read_ini() {
     chosen_.clear();
     std::string ini;
-    if (!read_file(root_ + "/MiSTer.ini", ini)) return;
+    if (!read_file(find_ini(root_), ini)) return;
     std::istringstream in(ini);
     std::string line, sec;
     while (std::getline(in, line)) {
@@ -247,10 +260,18 @@ bool ScreenLooks::apply(const std::vector<std::string>& sections, int look, std:
         return false;
     }
     std::string ini;
-    bool had = read_file(root_ + "/MiSTer.ini", ini);
+    const std::string ini_path = find_ini(root_);
+    bool had = read_file(ini_path, ini);
     if (!had) {
-        error = "Spark couldn\xE2\x80\x99t find MiSTer.ini on the SD card.";
-        return false;
+        // No MiSTer.ini: start one with only Spark's lines. MiSTer keeps its
+        // defaults for everything not in it.
+        if (l.preset.empty()) {  // MiSTer's own setting: nothing to take out
+            for (const std::string& s : sections) move_saved(s, true);
+            read_ini();
+            return true;
+        }
+        ini = "; Started by Spark for its Filters setting. MiSTer uses its defaults for everything else.\n";
+        std::fprintf(stderr, "spark: filters: no MiSTer.ini on the card, starting one\n");
     }
     std::string nl = ini.find("\r\n") != std::string::npos ? "\r\n" : "\n";
     // Split into lines, then edit each section in place, or add it at the end.
@@ -298,8 +319,8 @@ bool ScreenLooks::apply(const std::vector<std::string>& sections, int look, std:
     std::string out;
     for (const std::string& s : lines) out += s + nl;
     mkdirs(spark_dir_ + "/backup");
-    write_file(spark_dir_ + "/backup/MiSTer.ini", ini);
-    if (!write_file(root_ + "/MiSTer.ini", out)) {
+    if (had) write_file(spark_dir_ + "/backup/MiSTer.ini", ini);
+    if (!write_file(ini_path, out)) {
         error = "Spark couldn\xE2\x80\x99t save MiSTer.ini. Check that the SD card isn\xE2\x80\x99t full.";
         return false;
     }

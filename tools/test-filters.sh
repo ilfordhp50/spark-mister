@@ -57,5 +57,11 @@ grep -q "preset_default" "$S/MiSTer.ini" && fail "preset_default lines are left"
 # A preset that needs missing files says so instead of being used.
 run "$OPEN,down,a,wait,up,up,a,wait,shot:$T/broken.bmp"
 grep -q "filters:" "$T/run.log" && fail "a look with missing files was applied"
+# A card without MiSTer.ini: Spark starts one with only its own lines.
+rm "$S/MiSTer.ini"
+run "$OPEN,down,a,wait,down,down,down,down,a,wait"
+grep -q "no MiSTer.ini on the card, starting one" "$T/run.log" || fail "didn't say it started a MiSTer.ini"
+grep -q "preset_default=Spark/" "$S/MiSTer.ini" || fail "no MiSTer.ini was started"
+grep -q "Couldn" "$T/run.log" && fail "showed an error"
 echo "filters: ok"
 [ -n "${SHOTS:-}" ] && cp "$T"/*.bmp "$SHOTS"/ || true
