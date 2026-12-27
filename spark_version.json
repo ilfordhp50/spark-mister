@@ -1,0 +1,4 @@
+{
+ "version": "0.3.0-test.210",
+ "notes": "Filters: start a MiSTer.ini when the card has none, and find it whatever its case"
+}
